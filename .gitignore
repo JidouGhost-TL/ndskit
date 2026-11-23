@@ -8,3 +8,6 @@
 # local-only standing instructions and internal docs/plans
 AGENTS.md
 internal-docs/
+
+# local build overrides (e.g. unreleased formatkit path patch)
+.cargo/
