@@ -9,3 +9,4 @@ description = "Nintendo DS format toolkit facade"
 
 [dependencies]
 nds-rom.workspace = true
+nds-fs.workspace = true

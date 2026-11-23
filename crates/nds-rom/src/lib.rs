@@ -4,6 +4,10 @@
 //! checksums (header and logo), and derives the campaign's release identity
 //! (`release_key`, `header_family`). Bad checksums are reported as facts rather than
 //! errors so a damaged header stays inspectable.
+//!
+//! Field layout: `CARDRomHeader` in NitroSDK 3.0 `include/nitro/card/rom.h`, and
+//! `ROM_Header` in the NitroSDK technical note "NitroROM File System Specifications"
+//! (NTR-06-0037-002-A1).
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -16,6 +20,10 @@ use sha2::{Digest, Sha256};
 pub const HEADER_LEN: usize = 0x200;
 /// The header fields and both checksums lie inside this prefix.
 const PARSED_LEN: usize = 0x160;
+/// Offset of the header CRC-16, which covers `[0, HEADER_CRC_OFFSET)`.
+pub const HEADER_CRC_OFFSET: usize = 0x15E;
+/// Offset of the "application final ROM offset" field.
+pub const TOTAL_USED_ROM_SIZE_OFFSET: usize = 0x80;
 /// Expected CRC of the boot logo region on retail cartridges.
 pub const RETAIL_LOGO_CRC16: u16 = 0xCF56;
 
@@ -81,7 +89,12 @@ pub struct Header {
     pub file_allocation_table: Table,
     pub arm9_overlays: Table,
     pub arm7_overlays: Table,
+    /// ROM offset of the banner file (`CARDRomHeader::banner_offset`, 0x068); 0 when absent.
+    pub banner_offset: u32,
+    /// "Application final ROM offset" (`CARDRomHeader::rom_size`, 0x080).
     pub total_used_rom_size: u32,
+    /// ROM header size (`CARDRomHeader::header_size`, 0x084).
+    pub header_size: u32,
     pub logo_crc16: u16,
     pub header_crc16: u16,
     pub logo_crc16_ok: bool,
@@ -143,11 +156,13 @@ impl Header {
             file_allocation_table: table_at(b, 0x48)?,
             arm9_overlays: table_at(b, 0x50)?,
             arm7_overlays: table_at(b, 0x58)?,
+            banner_offset: u32_at(b, 0x68)?,
             total_used_rom_size: u32_at(b, 0x80)?,
+            header_size: u32_at(b, 0x84)?,
             logo_crc16,
             header_crc16,
             logo_crc16_ok: Crc16Params::MODBUS.compute(&b[0xC0..0x15C]) == logo_crc16,
-            header_crc16_ok: Crc16Params::MODBUS.compute(&b[..0x15E]) == header_crc16,
+            header_crc16_ok: self::header_crc16(b) == header_crc16,
         })
     }
 
@@ -160,6 +175,12 @@ impl Header {
     pub fn header_family(&self) -> &str {
         self.game_code.get(..3).unwrap_or(&self.game_code)
     }
+}
+
+/// CRC-16/MODBUS of the header bytes the header checksum covers (`image[..0x15E]`).
+/// Input shorter than [`HEADER_CRC_OFFSET`] is checksummed as given.
+pub fn header_crc16(image: &[u8]) -> u16 {
+    Crc16Params::MODBUS.compute(&image[..image.len().min(HEADER_CRC_OFFSET)])
 }
 
 /// `<GAMECODE>-r<revision>-<sha256 prefix16>`, the campaign's per-dump identity.

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/nds-rom",
+    "crates/nds-fs",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
@@ -17,4 +18,5 @@ publish = false
 formatkit-core = "=0.1.8"
 sha2 = "0.10"
 nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
+nds-fs = { path = "crates/nds-fs", version = "=0.1.0" }
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }
