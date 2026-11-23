@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nds-rom",
+    "crates/ndskit",
+    "crates/ndskit-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+formatkit-core = "=0.1.8"
+sha2 = "0.10"
+nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
+ndskit = { path = "crates/ndskit", version = "=0.1.0" }

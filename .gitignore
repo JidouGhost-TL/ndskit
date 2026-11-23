@@ -1,0 +1,10 @@
+/target
+/work
+*.nds
+*.srl
+*.sav
+*.dsv
+
+# local-only standing instructions and internal docs/plans
+AGENTS.md
+internal-docs/

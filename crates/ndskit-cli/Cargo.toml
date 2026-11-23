@@ -1,0 +1,15 @@
+[package]
+name = "ndskit-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Command-line front end for ndskit"
+
+[[bin]]
+name = "ndskit"
+path = "src/main.rs"
+
+[dependencies]
+ndskit.workspace = true
