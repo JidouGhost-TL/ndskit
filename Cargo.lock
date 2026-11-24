@@ -190,6 +190,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-g2d-cell"
+version = "0.1.0"
+dependencies = [
+ "formatkit-codec",
+ "formatkit-core",
+ "formatkit-pixel",
+ "nds-compress",
+ "nds-fs",
+ "nds-g2d",
+ "nds-nitro",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "nds-g3d"
 version = "0.1.0"
 dependencies = [

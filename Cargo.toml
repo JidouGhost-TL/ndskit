@@ -10,6 +10,7 @@ members = [
     "crates/nds-snd-wave",
     "crates/nds-g3d",
     "crates/nds-g2d",
+    "crates/nds-g2d-cell",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
