@@ -153,6 +153,9 @@ fn cell_bank_digest(b: &CellBank, coverage: &mut BTreeSet<String>) -> Value {
         if c.flip_h() || c.flip_v() || c.flip_hv() {
             coverage.insert("cell:flip-attr".into());
         }
+        if c.cell_attr & 0x0040 != 0 {
+            coverage.insert("cell:radius-carry-bit".into());
+        }
         words.extend_from_slice(&c.cell_attr.to_le_bytes());
         for o in &c.oams {
             oams += 1;

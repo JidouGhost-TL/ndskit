@@ -241,7 +241,11 @@ impl CellBank {
             let c = elem("cell", base, i, size)?;
             let num = r.u16("numOAMAttrs", c)? as usize;
             let cell_attr = r.u16("cellAttr", c + 2)?;
-            if cell_attr & 0xF0C0 != 0 {
+            // Lenient: one converter carries the bounding-sphere radius into bit 6 (the
+            // value it stores there grows with the cell's bounds; corpus-derived). The
+            // bit is kept as stored.
+            let reserved = if lenient { 0xF080 } else { 0xF0C0 };
+            if cell_attr & reserved != 0 {
                 return Err(Error::Invalid {
                     what: "cellAttr reserved bits",
                     value: cell_attr as u32,

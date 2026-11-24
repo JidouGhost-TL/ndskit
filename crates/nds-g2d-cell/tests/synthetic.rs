@@ -465,3 +465,19 @@ fn swapped_byte_order_mark_is_lenient_only() {
     let g = parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).unwrap();
     assert_eq!(g.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn cell_radius_carry_bit_is_lenient_only() {
+    let mut f = sample_ncer();
+    f.bank.cells[0].cell_attr |= 0x0040;
+    let bytes = f.to_bytes().unwrap();
+    assert!(parse_ncer(&bytes).is_err());
+    let g = parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).unwrap();
+    assert_eq!(g.bank.cells[0].cell_attr & 0x0040, 0x0040);
+    assert_eq!(g.to_bytes().unwrap(), bytes);
+    // Bit 7 stays reserved.
+    let mut f = sample_ncer();
+    f.bank.cells[0].cell_attr |= 0x0080;
+    let bytes = f.to_bytes().unwrap();
+    assert!(parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).is_err());
+}
