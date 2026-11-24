@@ -239,7 +239,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
     let mut jsonl = std::io::BufWriter::new(
         std::fs::File::create(out.join("assets.jsonl.part")).map_err(|e| e.to_string())?,
     );
-    let container_sigs = ["NARC", "SDAT"];
+    let container_sigs = ["NARC", "SDAT", "CONCAT"];
     for (i, (o, r)) in objs.iter().zip(results).enumerate() {
         let r = r.unwrap_or_default();
         let content = o.content.bytes(&rom);

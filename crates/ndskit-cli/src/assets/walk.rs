@@ -1,7 +1,9 @@
 //! Enumerate every object in a cartridge image: the filesystem files, then whatever they
 //! contain. Tagged-compressed streams are expanded (strict `nds_compress::probe`),
 //! `.blz` files are expanded with the backward codec, and NARC and SDAT archives are
-//! recursed into. Each object records the container chain that leads to it, so it can
+//! recursed into, and a buffer holding several NITRO-System files back to back (each
+//! `fileSize` ending where the next header starts) is split into its files (`CONCAT`).
+//! Each object records the container chain that leads to it, so it can
 //! be re-derived from the ROM bytes alone.
 
 use std::sync::Arc;
@@ -398,7 +400,10 @@ impl<'r> Walker<'r> {
         let r = match sig.as_str() {
             "NARC" => self.narc(idx, depth),
             "SDAT" => self.sdat(idx, depth),
-            _ => Ok(()),
+            _ => {
+                self.concat(idx, depth);
+                Ok(())
+            }
         };
         if let Err(e) = r {
             walk_errors.push(e);
@@ -481,6 +486,54 @@ impl<'r> Walker<'r> {
             self.add(content.slice(off, len), place, depth + 1);
         }
         Ok(())
+    }
+
+    /// Split a buffer of back-to-back NITRO-System files: every file's `fileSize` ends
+    /// exactly where the next well-formed header starts. The object becomes a `CONCAT`
+    /// container and each file a member (`#<k>`, chain step `{"concat": k, "offset": o}`);
+    /// bytes after the last file that start no header stay with the last member.
+    fn concat(&mut self, idx: usize, depth: usize) {
+        let content = self.objs[idx].content.clone();
+        let data = content.bytes(self.rom);
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        let mut off = 0;
+        while off < data.len() {
+            let d = &data[off..];
+            if !ndskit::nitro::looks_like_nitro(d) {
+                break;
+            }
+            let fs = u32::from_le_bytes(d[8..12].try_into().unwrap()) as usize;
+            if fs < 16 {
+                break;
+            }
+            parts.push((off, fs));
+            off += fs;
+        }
+        if parts.len() < 2 {
+            return;
+        }
+        // Leftover bytes that start no header belong to the last file.
+        if let Some(last) = parts.last_mut() {
+            last.1 = data.len() - last.0;
+        }
+        self.objs[idx].sig = "CONCAT".into();
+        let chain = self.member_chain(idx);
+        let (ppath, pkey) = (self.objs[idx].path.clone(), self.objs[idx].key.clone());
+        for (k, (start, len)) in parts.into_iter().enumerate() {
+            let mut ch = chain.clone();
+            ch.push(json!({"concat": k, "offset": start}));
+            let place = Place {
+                path: format!("{ppath}#{k}"),
+                key: format!("{pkey}/{k:04}"),
+                chain: ch,
+                group: format!("obj:{idx}"),
+                order: k,
+                name: String::new(),
+                parent: Some(idx),
+                meta: Value::Null,
+            };
+            self.add(content.slice(start, len), place, depth + 1);
+        }
     }
 
     fn sdat(&mut self, idx: usize, depth: usize) -> Result<(), String> {

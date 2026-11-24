@@ -144,6 +144,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     let mut out = match sig {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
+        "CONCAT" => concat(ctx, i),
         "SDAT" => sdat(ctx, i, data),
         "NCLR" | "NCPR" => nclr(ctx, i, data),
         "NCGR" | "NCBR" => ncgr(ctx, i, data),
@@ -302,6 +303,15 @@ fn banner(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     out
 }
 
+/// Back-to-back NITRO-System files: the members are their own rows.
+fn concat(ctx: &Ctx, i: usize) -> Outcome {
+    let mut out = Outcome::new("ndskit");
+    out.status = "container";
+    let members = ctx.objs.iter().filter(|o| o.parent == Some(i)).count();
+    out.info = json!({"members": members});
+    out
+}
+
 fn narc(ctx: &Ctx, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-narc");
     out.status = "container";
@@ -431,7 +441,7 @@ fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 
 /// The palette for `i`: a paired NCLR (or `nbfp` for headerless data).
 fn palette_for(ctx: &Ctx, i: usize, sigs: &[&str]) -> Option<(Vec<u16>, PaletteFileOrRaw, Pick)> {
-    for pick in pair::rank(ctx, i, sigs) {
+    for pick in pair::rank_best(ctx, i, sigs) {
         let d = ctx.bytes(pick.idx);
         if ctx.objs[pick.idx].sig == "NCLR" || ctx.objs[pick.idx].sig == "NCPR" {
             if let Ok((p, _)) = parse_palette(d) {
@@ -496,37 +506,81 @@ fn sheet(ctx: &Ctx, out: &mut Outcome, i: usize, chars: &CharacterData, pal_sigs
     }
 }
 
-/// Character data paired with `i`, choosing among the nearest candidates the one that
-/// leaves the fewest characters missing (`missing` scores a candidate).
+/// What a screen needs from its character data (for skipping incompatible candidates and
+/// for the title-wide fit).
+#[derive(Clone, Copy)]
+struct CharNeed {
+    bpp: Bpp,
+    /// Characters the screen names (highest name + 1).
+    chars: usize,
+}
+
+/// Bit depth and character count from a character file's `CHAR` header, without parsing
+/// the whole file.
+fn peek_chars(d: &[u8]) -> Option<(Bpp, usize)> {
+    let hs = u16::from_le_bytes(d.get(12..14)?.try_into().ok()?) as usize;
+    let b = d.get(hs..hs + 32)?;
+    if &b[..4] != b"RAHC" {
+        return None;
+    }
+    let bpp = match u32::from_le_bytes(b[12..16].try_into().ok()?) {
+        3 => Bpp::Four,
+        1 | 4 | 6 => Bpp::Eight,
+        _ => return None,
+    };
+    let size = u32::from_le_bytes(b[24..28].try_into().ok()?) as usize;
+    Some((bpp, size / bpp.char_bytes()))
+}
+
+fn load_chars(ctx: &Ctx, j: usize) -> Option<CharacterData> {
+    let d = ctx.bytes(j);
+    if ctx.objs[j].sig.starts_with("NC") {
+        parse_chars(d).ok().map(|(c, _)| c.characters().clone())
+    } else {
+        Some(CharacterData::new_1d(
+            Bpp::Four,
+            Mapping::Char1d32k,
+            d.to_vec(),
+        ))
+    }
+}
+
+/// Character data paired with `i`: same-name candidates when there are any, otherwise
+/// the nearest few, choosing the one that leaves the fewest characters missing
+/// (`missing` scores a candidate). With a `need`, candidates of the wrong bit depth are
+/// skipped and, when no candidate fits exactly, a title-wide fit is tried. Returns the
+/// data, the pick and its missing count.
 fn chars_for(
     ctx: &Ctx,
     i: usize,
     sigs: &[&str],
+    need: Option<CharNeed>,
     mut missing: impl FnMut(&CharacterData) -> usize,
-) -> Option<(CharacterData, Pick)> {
-    let ranked = pair::rank(ctx, i, sigs);
-    let basename: Vec<Pick> = ranked
+) -> Option<(CharacterData, Pick, usize)> {
+    let ranked = pair::rank_best(ctx, i, sigs);
+    let named: Vec<Pick> = ranked
         .iter()
-        .filter(|p| p.how == "basename")
+        .filter(|p| p.how == "basename" || p.how == "title-basename")
         .copied()
         .collect();
-    let pool: Vec<Pick> = if basename.is_empty() {
-        ranked.into_iter().take(6).collect()
+    // Same-name candidates are trusted on their name (some screens declare a color mode
+    // their character data does not match); others must have the needed bit depth.
+    let by_name = !named.is_empty();
+    let pool: Vec<Pick> = if by_name {
+        named
     } else {
-        basename
+        ranked.into_iter().take(6).collect()
     };
     let many = pool.len() > 1;
+    let tried: Vec<usize> = pool.iter().map(|p| p.idx).collect();
     let mut best: Option<(usize, CharacterData, Pick)> = None;
     for pick in pool {
-        let d = ctx.bytes(pick.idx);
-        let chars = if ctx.objs[pick.idx].sig.starts_with("NC") {
-            match parse_chars(d) {
-                Ok((c, _)) => c.characters().clone(),
-                Err(_) => continue,
-            }
-        } else {
-            CharacterData::new_1d(Bpp::Four, Mapping::Char1d32k, d.to_vec())
+        let Some(chars) = load_chars(ctx, pick.idx) else {
+            continue;
         };
+        if !by_name && need.is_some_and(|n| n.bpp != chars.bpp()) {
+            continue;
+        }
         let m = missing(&chars);
         if best.as_ref().is_none_or(|b| m < b.0) {
             best = Some((m, chars, pick));
@@ -535,12 +589,62 @@ fn chars_for(
             break;
         }
     }
-    best.map(|(_, c, mut p)| {
+    // Same-name candidates are never replaced by a fit found elsewhere.
+    if let Some(n) = need.filter(|_| !by_name && best.as_ref().is_none_or(|b| b.0 > 0)) {
+        if let Some(fit) = title_fit(ctx, i, sigs, n, &tried, &mut missing) {
+            best = Some(fit);
+        }
+    }
+    best.map(|(m, c, mut p)| {
         if many && p.how == "nearest" {
             p.how = "best-fit";
         }
-        (c, p)
+        (c, p, m)
     })
+}
+
+/// Title-wide character files of the needed bit depth whose character count is exactly
+/// what the screen names (the highest name + 1: a converter that writes one character
+/// file per screen stores just the characters it uses), nearest by shared directory
+/// names first; the first that leaves no character missing.
+fn title_fit(
+    ctx: &Ctx,
+    i: usize,
+    sigs: &[&str],
+    need: CharNeed,
+    tried: &[usize],
+    missing: &mut impl FnMut(&CharacterData) -> usize,
+) -> Option<(usize, CharacterData, Pick)> {
+    let me = &ctx.objs[i].path;
+    let mut cands: Vec<(usize, usize)> = sigs
+        .iter()
+        .filter(|s| s.starts_with("NC"))
+        .flat_map(|s| ctx.by_sig.get(s).map(Vec::as_slice).unwrap_or(&[]))
+        .copied()
+        .filter(|j| *j != i && !tried.contains(j))
+        .filter_map(|j| {
+            let (bpp, n) = peek_chars(ctx.bytes(j))?;
+            (bpp == need.bpp && n == need.chars)
+                .then(|| (usize::MAX - pair::shared_dirs(me, &ctx.objs[j].path), j))
+        })
+        .collect();
+    cands.sort_unstable();
+    for (_, j) in cands.into_iter().take(8) {
+        let Some(chars) = load_chars(ctx, j) else {
+            continue;
+        };
+        if chars.bpp() == need.bpp && missing(&chars) == 0 {
+            return Some((
+                0,
+                chars,
+                Pick {
+                    idx: j,
+                    how: "title-fit",
+                },
+            ));
+        }
+    }
+    None
 }
 
 fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
@@ -576,8 +680,20 @@ fn compose(
         .as_ref()
         .map(|p| p.0.clone())
         .unwrap_or_else(|| grey(256));
-    let chars = if s.format.is_character_based() {
-        chars_for(ctx, i, char_sigs, |c| {
+    let need = CharNeed {
+        bpp: match (s.format, s.color_mode) {
+            (g2d::ScreenFormat::Text, g2d::ColorMode::Color16x16) => Bpp::Four,
+            _ => Bpp::Eight,
+        },
+        chars: s
+            .entries()
+            .iter()
+            .map(|e| e.char_name as usize + 1)
+            .max()
+            .unwrap_or(0),
+    };
+    let mut chars = if s.format.is_character_based() {
+        chars_for(ctx, i, char_sigs, Some(need), |c| {
             g2d::render_screen(s, Some(c), &colors, PaletteOptions::default())
                 .map(|r| r.missing_chars)
                 .unwrap_or(usize::MAX)
@@ -585,6 +701,15 @@ fn compose(
     } else {
         None
     };
+    // A guessed pairing that leaves characters missing is not rendered: it is recorded
+    // as rejected instead.
+    let mut rejected = Value::Null;
+    if let Some((_, pick, m)) = &chars {
+        if *m > 0 && pick.confidence() == "low" {
+            rejected = json!({"characters": pick.json(ctx), "missing_chars": m});
+            chars = None;
+        }
+    }
     let conf = pair::combine(&[
         chars.as_ref().map(|c| c.1.confidence()),
         pal.as_ref().map(|p| p.2.confidence()),
@@ -596,9 +721,16 @@ fn compose(
     });
     if s.format.is_character_based() && chars.is_none() {
         pairing["confidence"] = json!("none");
+        pairing["needs"] =
+            json!({"bpp": match need.bpp { Bpp::Four => 4, Bpp::Eight => 8 }, "chars": need.chars});
+        let msg = if rejected.is_null() {
+            "no character data to compose the screen"
+        } else {
+            "no character data fits the screen"
+        };
+        pairing["rejected"] = rejected;
         out.pairing = pairing;
-        out.errors
-            .push("no character data to compose the screen".into());
+        out.errors.push(msg.into());
         return;
     }
     match g2d::render_screen(
@@ -610,6 +742,10 @@ fn compose(
         Ok(r) => {
             pairing["missing_chars"] = json!(r.missing_chars);
             pairing["missing_colors"] = json!(r.missing_colors);
+            if let Some((c, _, _)) = &chars {
+                pairing["needs"] = json!({"bpp": match need.bpp { Bpp::Four => 4, Bpp::Eight => 8 }, "chars": need.chars});
+                pairing["char_count"] = json!(c.char_count());
+            }
             png(ctx, out, ex(&ctx.objs[i], ".screen.png"), &r.image);
         }
         Err(e) => err(out, "screen", e),
@@ -628,7 +764,7 @@ fn cell_gfx(
         return None;
     };
     let pf = *pf;
-    let (chars, cpick) = chars_for(ctx, i, &["NCGR", "NCBR"], |c| {
+    let (chars, cpick, _) = chars_for(ctx, i, &["NCGR", "NCBR"], None, |c| {
         let gfx = cell_render::Graphics {
             chars: c,
             palette: pf.palette(),
