@@ -1,82 +1,149 @@
-//! Optional sweep over real samples: `NDS_G3D_ANIM_SAMPLES=<dir>` holding `BCA0/`,
-//! `BTP0/`, `BTA0/`, `BMA0/`, `BVA0/` subdirectories of extracted files (never committed).
+//! Golden-corpus tests over real G3D animation files (see `CONVENTIONS.md`,
+//! "Corpus tests").
 //!
-//! Every file that parses must write back byte-identically and export to JSON (and glTF
-//! for joint animations). Files the strict parser rejects are listed; the test fails if
-//! they exceed `NDS_G3D_ANIM_MAX_REJECTS` (default 0) in total.
+//! One key per file kind: `g3d-bca0`, `g3d-btp0`, `g3d-bta0`, `g3d-bma0`, `g3d-bva0`.
+//! The digest records the framing, per-animation header fields, whether the file
+//! writes back byte-identically, a hash of the JSON export and, for joint animations,
+//! a hash of the glTF document. Skips unless `FORMATKIT_CORPUS_DIR` is set; run
+//! through `tools/run-corpus-safe.sh`.
 
-use nds_g3d_anim::{gltf, AnyAnim, Kind};
+use std::collections::BTreeSet;
+
+use formatkit_corpus_test::{hash_bytes, with_file_hash, Args, Digest};
+use nds_g3d_anim::{gltf, AnimFile, AnmHeader, AnyAnim, Kind};
+use serde_json::{json, Value};
+
+fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
+    formatkit_core::Error::Malformed(format!("{what}: {e}"))
+}
+
+/// Framing and per-animation header facts shared by every kind.
+fn set_json<A>(
+    f: &AnimFile<A>,
+    header: impl Fn(&A) -> &AnmHeader,
+    coverage: &mut BTreeSet<String>,
+) -> Value {
+    if !f.frame.extra.is_empty() {
+        coverage.insert("framing:extra-blocks".into());
+    }
+    if !f.frame.filler.is_empty() {
+        coverage.insert("framing:filler".into());
+    }
+    if f.frame.tail_len != 0 {
+        coverage.insert("framing:tail".into());
+    }
+    if !f.residue.is_empty() {
+        coverage.insert("residue:present".into());
+    }
+    coverage.insert(format!("version:{:#06x}", f.frame.header.version));
+    let headers: Vec<Value> = f
+        .anims
+        .iter()
+        .map(|a| {
+            let h = header(a);
+            coverage.insert(format!("revision:{}", h.revision));
+            json!([h.category0, h.revision, h.category1])
+        })
+        .collect();
+    if f.anims.is_empty() {
+        coverage.insert("set:empty".into());
+    }
+    json!({
+        "version": f.frame.header.version,
+        "blocks": f.frame.offsets.len(),
+        "block_size": f.block_size,
+        "extra_blocks": f.frame.extra.len(),
+        "filler_bytes": f.frame.filler.len(),
+        "tail_len": f.frame.tail_len,
+        "residue_bytes": f.residue.len(),
+        "headers": headers,
+    })
+}
+
+struct AnimSubject(Kind);
+
+impl Digest for AnimSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        if Kind::sniff(bytes) != Some(self.0) {
+            return Err(malformed("signature", "not this key's animation kind"));
+        }
+        let parsed = AnyAnim::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let out = parsed.to_bytes().map_err(|e| malformed("write", e))?;
+        let roundtrip_ok = out == bytes;
+        let mut coverage = BTreeSet::new();
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let mut gltf_hash = Value::Null;
+        let set = match &parsed {
+            AnyAnim::Joint(f) => {
+                for a in &f.anims {
+                    for bit in 0..32 {
+                        if a.flag & (1 << bit) != 0 {
+                            coverage.insert(format!("joint-flag:{bit}"));
+                        }
+                    }
+                }
+                let (doc, stats) = gltf::nsbca_to_gltf(f, &gltf::GltfOptions::default());
+                if stats.reflections > 0 {
+                    coverage.insert("gltf:reflection".into());
+                }
+                if stats.base_tracks_skipped > 0 {
+                    coverage.insert("gltf:base-tracks-skipped".into());
+                }
+                gltf_hash = json!({
+                    "doc_hash": hash_bytes(doc.to_string().as_bytes()),
+                    "channels": stats.channels,
+                    "reflections": stats.reflections,
+                    "base_tracks_skipped": stats.base_tracks_skipped,
+                });
+                set_json(f, |a| &a.header, &mut coverage)
+            }
+            AnyAnim::TexPattern(f) => set_json(f, |a| &a.header, &mut coverage),
+            AnyAnim::TexSrt(f) => set_json(f, |a| &a.header, &mut coverage),
+            AnyAnim::MatColor(f) => set_json(f, |a| &a.header, &mut coverage),
+            AnyAnim::Visibility(f) => set_json(f, |a| &a.header, &mut coverage),
+        };
+        let exported = parsed.to_json();
+        let exported_count = exported["animations"].as_array().map(Vec::len);
+        if exported_count != Some(parsed.len()) {
+            return Err(malformed("json", "animation count differs from the set"));
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "roundtrip_ok": roundtrip_ok,
+                "animations": parsed.len(),
+                "set": set,
+                "json_hash": hash_bytes(exported.to_string().as_bytes()),
+                "gltf": gltf_hash,
+            }),
+            bytes,
+        )
+    }
+}
 
 #[test]
-fn corpus_round_trip() {
-    let Ok(dir) = std::env::var("NDS_G3D_ANIM_SAMPLES") else {
-        return;
-    };
-    let max_rejects: usize = std::env::var("NDS_G3D_ANIM_MAX_REJECTS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let root = std::path::Path::new(&dir);
-    let mut total_rejects = 0;
-    let mut total_files = 0;
-    for kind in Kind::ALL {
-        let sig = String::from_utf8_lossy(&kind.signature()).into_owned();
-        let Ok(rd) = std::fs::read_dir(root.join(&sig)) else {
-            eprintln!("{sig}: no samples");
-            continue;
-        };
-        let mut paths: Vec<_> = rd.map(|e| e.unwrap().path()).collect();
-        paths.sort();
-        let (mut ok, mut residue_files, mut residue_bytes, mut anims) = (0, 0, 0, 0);
-        let mut rejects = Vec::new();
-        for p in &paths {
-            let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            let data = std::fs::read(p).unwrap();
-            let parsed = match AnyAnim::parse(&data) {
-                Ok(a) => a,
-                Err(e) => {
-                    rejects.push(format!("{name}: {e}"));
-                    continue;
-                }
-            };
-            assert_eq!(parsed.kind(), kind, "{name}");
-            let out = parsed
-                .to_bytes()
-                .unwrap_or_else(|e| panic!("{sig} {name}: write: {e}"));
-            assert!(out == data, "{sig} {name}: write differs");
-            let json = parsed.to_json();
-            assert!(json["animations"]
-                .as_array()
-                .is_some_and(|a| a.len() == parsed.len()));
-            if let AnyAnim::Joint(f) = &parsed {
-                let (doc, _) = gltf::nsbca_to_gltf(f, &gltf::GltfOptions::default());
-                assert_eq!(doc["asset"]["version"], "2.0");
-            }
-            ok += 1;
-            anims += parsed.len();
-            if !parsed.residue().is_empty() {
-                residue_files += 1;
-                residue_bytes += parsed.residue().len();
-            }
-        }
-        eprintln!(
-            "{sig}: {} files, {ok} byte-identical ({anims} animations), {} rejected; \
-             residue in {residue_files} files ({residue_bytes} bytes)",
-            paths.len(),
-            rejects.len()
-        );
-        for r in &rejects {
-            eprintln!("  rejected {r}");
-        }
-        total_rejects += rejects.len();
-        total_files += paths.len();
-    }
-    assert!(
-        total_files > 0,
-        "NDS_G3D_ANIM_SAMPLES set but no samples found"
-    );
-    assert!(
-        total_rejects <= max_rejects,
-        "{total_rejects} files rejected (allowed {max_rejects})"
-    );
+fn g3d_bca0_matches_spec() {
+    formatkit_corpus_test::run_dir("g3d-bca0", &AnimSubject(Kind::Joint));
+}
+
+#[test]
+fn g3d_btp0_matches_spec() {
+    formatkit_corpus_test::run_dir("g3d-btp0", &AnimSubject(Kind::TexPattern));
+}
+
+#[test]
+fn g3d_bta0_matches_spec() {
+    formatkit_corpus_test::run_dir("g3d-bta0", &AnimSubject(Kind::TexSrt));
+}
+
+#[test]
+fn g3d_bma0_matches_spec() {
+    formatkit_corpus_test::run_dir("g3d-bma0", &AnimSubject(Kind::MatColor));
+}
+
+#[test]
+fn g3d_bva0_matches_spec() {
+    formatkit_corpus_test::run_dir("g3d-bva0", &AnimSubject(Kind::Visibility));
 }
