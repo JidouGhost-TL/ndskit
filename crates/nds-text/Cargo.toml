@@ -1,0 +1,21 @@
+[package]
+name = "nds-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Message resources (MESGbmg1), control tags, text encodings, encoding detection and string-table finding"
+
+[dependencies]
+formatkit-core.workspace = true
+nds-font = { path = "../nds-font", version = "=0.1.0" }
+serde_json.workspace = true
+
+[dev-dependencies]
+nds-fs.workspace = true
+nds-compress.workspace = true
+nds-narc.workspace = true
+nds-rom.workspace = true
+sha2.workspace = true
+formatkit-codec.workspace = true
