@@ -6,6 +6,7 @@ members = [
     "crates/nds-fs",
     "crates/nds-nitro",
     "crates/nds-font",
+    "crates/nds-snd-wave",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
@@ -31,4 +32,5 @@ nds-compress = { path = "crates/nds-compress", version = "=0.1.0" }
 nds-fs = { path = "crates/nds-fs", version = "=0.1.0" }
 nds-nitro = { path = "crates/nds-nitro", version = "=0.1.0" }
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }
+nds-snd-wave = { path = "crates/nds-snd-wave", version = "=0.1.0" }
 
