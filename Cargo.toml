@@ -9,6 +9,7 @@ members = [
     "crates/nds-snd",
     "crates/nds-snd-wave",
     "crates/nds-g3d",
+    "crates/nds-g3d-anim",
     "crates/nds-g2d",
     "crates/nds-g2d-cell",
     "crates/nds-narc",
@@ -37,6 +38,8 @@ nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
 nds-compress = { path = "crates/nds-compress", version = "=0.1.0" }
 nds-fs = { path = "crates/nds-fs", version = "=0.1.0" }
 nds-nitro = { path = "crates/nds-nitro", version = "=0.1.0" }
+nds-g3d = { path = "crates/nds-g3d", version = "=0.1.0" }
+nds-g3d-anim = { path = "crates/nds-g3d-anim", version = "=0.1.0" }
 nds-snd = { path = "crates/nds-snd", version = "=0.1.0" }
 nds-g2d = { path = "crates/nds-g2d", version = "=0.1.0" }
 nds-narc = { path = "crates/nds-narc", version = "=0.1.0" }

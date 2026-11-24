@@ -21,6 +21,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-g2d` | G2D images: NCLR/NCPR palettes (incl. compressed), NCGR/NCBR characters (4/8 bpp, 1D/2D, bitmap), NSCR screens (text, affine, bitmap); byte-identical write; PNG export |
 | `nds-g2d-cell` | G2D cells and animation: NCER, NANR, NMCR, NMAR, NENR; byte-identical write; JSON and PNG frame export |
 | `nds-g3d` | G3D models and textures: BMD0/BTX0 (MDL0 nodes, SBC, materials, shapes and display lists; TEX0, all texture formats incl. 4×4); byte-identical write; bind-pose evaluation; glTF and PNG export |
+| `nds-g3d-anim` | G3D animations: BCA0 joint, BTP0 texture pattern, BTA0 texture SRT, BMA0 material color, BVA0 visibility; byte-identical write; JSON per-frame export; glTF animation |
 | `nds-snd` | NITRO-Composer sound data: SDAT archives (symbols, info records, FAT/FILE; list, extract by name, byte-identical repack), SSEQ/SSAR sequence command streams with SMF export, SBNK instrument banks with JSON export |
 | `nds-snd-wave` | SWAV, SWAR and STRM over PCM8/PCM16/IMA-ADPCM; byte-identical write; WAV export with loop points |
 | `ndskit` | Facade re-exporting the format crates |
