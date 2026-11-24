@@ -12,6 +12,7 @@ pub mod error;
 pub mod gif;
 pub mod nimg;
 mod rd;
+pub mod rgca;
 #[doc(hidden)]
 pub mod survey;
 

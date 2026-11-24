@@ -336,7 +336,7 @@ pub struct CodePairs {
 fn role_sigs(role: &str) -> &'static [&'static str] {
     match role {
         "palette" => &["NCLR", "NCPR", "NCCL"],
-        "characters" => &["NCGR", "NCBR", "NCCG"],
+        "characters" => &["NCGR", "NCBR", "NCCG", "RGCA"],
         "cells" => &["NCER"],
         "model" | "models" => &["BMD0"],
         _ => &[],

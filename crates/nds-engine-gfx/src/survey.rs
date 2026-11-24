@@ -53,6 +53,34 @@ pub fn check(group: &str, d: &[u8]) -> Result<Check, String> {
                 atoms,
             })
         }
+        "RGCA" => {
+            let (g, lenient) = match crate::rgca::Rgca::parse(d) {
+                Ok(g) => (g, false),
+                Err(e) => (crate::rgca::Rgca::parse_lenient(d).map_err(|_| s(e))?, true),
+            };
+            let mut atoms = vec![
+                format!("bpp:{:?}", g.bpp()),
+                format!("mapping:{:#x}", g.mapping),
+            ];
+            if lenient {
+                atoms.push("lenient".into());
+            }
+            if g.is_cut() {
+                atoms.push("cut".into());
+            }
+            if !g.trailing.is_empty() {
+                atoms.push("trailing".into());
+            }
+            let c = g.characters();
+            let decode = nds_g2d::render_character_sheet(&c, &vec![0u16; 256], Default::default())
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            Ok(Check {
+                exact: g.to_bytes() == d,
+                decode,
+                atoms,
+            })
+        }
         _ => Err(format!("no checker for {group}")),
     }
 }

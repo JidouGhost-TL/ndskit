@@ -622,7 +622,13 @@ fn ncgr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     out
 }
 
-fn sheet(ctx: &Ctx, out: &mut Outcome, i: usize, chars: &CharacterData, pal_sigs: &[&str]) {
+pub(super) fn sheet(
+    ctx: &Ctx,
+    out: &mut Outcome,
+    i: usize,
+    chars: &CharacterData,
+    pal_sigs: &[&str],
+) {
     let pal = palette_for(ctx, i, pal_sigs);
     let n = match chars.bpp() {
         Bpp::Four => 16,
@@ -667,7 +673,9 @@ fn peek_chars(d: &[u8]) -> Option<(Bpp, usize)> {
 
 fn load_chars(ctx: &Ctx, j: usize) -> Option<CharacterData> {
     let d = ctx.bytes(j);
-    if ctx.objs[j].sig.starts_with("NC") {
+    if ctx.objs[j].sig == "RGCA" {
+        super::engine::rgca_chars(d)
+    } else if ctx.objs[j].sig.starts_with("NC") {
         parse_chars(d).ok().map(|(c, _)| c.characters().clone())
     } else {
         Some(CharacterData::new_1d(
@@ -972,7 +980,7 @@ fn cell_gfx(
         return None;
     };
     let pf = *pf;
-    let (chars, cpick, _) = chars_for(ctx, i, &["NCGR", "NCBR"], None, |c| {
+    let (chars, cpick, _) = chars_for(ctx, i, &["NCGR", "NCBR", "RGCA"], None, |c| {
         let gfx = cell_render::Graphics {
             chars: c,
             palette: pf.palette(),
