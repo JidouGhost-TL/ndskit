@@ -25,6 +25,8 @@ pub const NCLR_VERSION: u16 = 0x0100;
 pub const PAD16: u16 = 0xBEEF;
 
 const PLTT_HEADER: usize = 16;
+/// `NNSG2dPaletteData` without `pRawData` ([`PaletteData::short_header`]).
+const PLTT_SHORT_HEADER: usize = 12;
 const PCMP_HEADER: usize = 8;
 
 /// `NNSG2dPaletteData`: the palette colors of a `PLTT` block.
@@ -39,7 +41,12 @@ pub struct PaletteData {
     /// are the whole data area and this field is kept separately.
     pub size_bytes: u32,
     /// `pRawData`: offset of the colors from the start of the structure (normally 16).
+    /// 12 when the structure has no `pRawData` field ([`PaletteData::short_header`]).
     pub data_offset: u32,
+    /// The structure ends after `szByte`: no `pRawData` field, the colors follow at
+    /// offset 12. Corpus-derived (version 1.0 files); accepted only when `szByte` is
+    /// exactly the 12-byte-header data area, so the reading is unambiguous.
+    pub short_header: bool,
     /// Bytes between the 16-byte structure and `pRawData` (normally none).
     pub gap: Vec<u8>,
     /// BGR555 colors (`GXRgb`), bit 15 as stored.
@@ -56,6 +63,7 @@ impl PaletteData {
             extended: extended as u32,
             size_bytes: (colors.len() * 2) as u32,
             data_offset: PLTT_HEADER as u32,
+            short_header: false,
             gap: Vec::new(),
             colors,
             odd_byte: None,
@@ -94,7 +102,7 @@ impl PaletteData {
     }
 
     fn parse(payload: &[u8]) -> Result<Self> {
-        need("PLTT", payload, PLTT_HEADER)?;
+        need("PLTT", payload, PLTT_SHORT_HEADER)?;
         let format = TexFmt::from_u32(u32_at(payload, 0));
         if let TexFmt::Other(v) = format {
             return Err(G2dError::Field {
@@ -110,28 +118,66 @@ impl PaletteData {
             });
         }
         let size_bytes = u32_at(payload, 8);
-        let data_offset = u32_at(payload, 12);
+        let data_offset = if payload.len() >= PLTT_HEADER {
+            u32_at(payload, 12)
+        } else {
+            0
+        };
         let off = data_offset as usize;
+        if (off < PLTT_HEADER || off > payload.len())
+            && size_bytes as usize == payload.len() - PLTT_SHORT_HEADER
+            && size_bytes > 0
+        {
+            return Ok(Self::colors_from(
+                format,
+                extended,
+                size_bytes,
+                PLTT_SHORT_HEADER as u32,
+                true,
+                Vec::new(),
+                &payload[PLTT_SHORT_HEADER..],
+            ));
+        }
         if off < PLTT_HEADER || off > payload.len() {
             return Err(G2dError::Field {
                 what: "PLTT pRawData",
                 value: data_offset as u64,
             });
         }
-        let data = &payload[off..];
-        let (even, odd) = data.split_at(data.len() & !1);
-        Ok(Self {
+        Ok(Self::colors_from(
             format,
             extended,
             size_bytes,
             data_offset,
-            gap: payload[PLTT_HEADER..off].to_vec(),
+            false,
+            payload[PLTT_HEADER..off].to_vec(),
+            &payload[off..],
+        ))
+    }
+
+    fn colors_from(
+        format: TexFmt,
+        extended: u32,
+        size_bytes: u32,
+        data_offset: u32,
+        short_header: bool,
+        gap: Vec<u8>,
+        data: &[u8],
+    ) -> Self {
+        let (even, odd) = data.split_at(data.len() & !1);
+        Self {
+            format,
+            extended,
+            size_bytes,
+            data_offset,
+            short_header,
+            gap,
             colors: even
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect(),
             odd_byte: odd.first().copied(),
-        })
+        }
     }
 
     fn payload(&self) -> Vec<u8> {
@@ -139,7 +185,9 @@ impl PaletteData {
         p.extend_from_slice(&self.format.to_u32().to_le_bytes());
         p.extend_from_slice(&self.extended.to_le_bytes());
         p.extend_from_slice(&self.size_bytes.to_le_bytes());
-        p.extend_from_slice(&self.data_offset.to_le_bytes());
+        if !self.short_header {
+            p.extend_from_slice(&self.data_offset.to_le_bytes());
+        }
         p.extend_from_slice(&self.gap);
         for c in &self.colors {
             p.extend_from_slice(&c.to_le_bytes());

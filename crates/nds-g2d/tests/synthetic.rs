@@ -377,3 +377,30 @@ fn framing_variants_are_opt_in_and_exact() {
     assert_eq!(f.frame.missing_blocks, 1);
     assert_eq!(f.to_bytes(), bytes);
 }
+
+#[test]
+fn palette_without_raw_data_offset() {
+    // A 12-byte PLTT structure (fmt, bExtendedPlt, szByte) followed by the colors.
+    let colors = grad_colors(16);
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&3u32.to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    payload.extend_from_slice(&32u32.to_le_bytes());
+    for c in &colors {
+        payload.extend_from_slice(&c.to_le_bytes());
+    }
+    let mut bytes =
+        PaletteFile::new(PaletteData::new(TexFmt::Pltt16, false, vec![]), None).to_bytes();
+    bytes.truncate(16 + 8);
+    bytes.extend_from_slice(&payload);
+    let n = bytes.len() as u32;
+    bytes[8..12].copy_from_slice(&n.to_le_bytes());
+    bytes[20..24].copy_from_slice(&(8 + payload.len() as u32).to_le_bytes());
+    let f = PaletteFile::parse(&bytes).unwrap();
+    assert!(f.palette().short_header);
+    assert_eq!(f.palette().colors, colors);
+    assert_eq!(f.to_bytes(), bytes);
+    // A mismatched szByte keeps the invalid pRawData an error.
+    bytes[32..36].copy_from_slice(&30u32.to_le_bytes());
+    assert!(PaletteFile::parse(&bytes).is_err());
+}

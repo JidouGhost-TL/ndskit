@@ -147,6 +147,9 @@ impl Digest for PaletteSubject {
         if !p.gap.is_empty() {
             coverage.insert("palette:data-gap".into());
         }
+        if p.short_header {
+            coverage.insert("palette:short-header".into());
+        }
         if p.odd_byte.is_some() {
             coverage.insert("palette:odd-byte".into());
         }
