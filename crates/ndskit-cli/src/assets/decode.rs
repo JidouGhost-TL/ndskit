@@ -337,10 +337,80 @@ fn sdat(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 
 // ------------------------------------------------------------------ 2D
 
+/// Parse strictly, then once more with the format crate's documented framing variants
+/// (`lenient`). The flag is true when only the second reading succeeded; the strict
+/// error is returned when neither does.
+fn strict_then<T, E>(
+    parse: impl Fn(&g2d::ParseOptions) -> Result<T, E>,
+    lenient: g2d::ParseOptions,
+) -> Result<(T, bool), E> {
+    match parse(&g2d::ParseOptions::strict()) {
+        Ok(v) => Ok((v, false)),
+        Err(e) => parse(&lenient).map(|v| (v, true)).map_err(|_| e),
+    }
+}
+
+fn parse_palette(d: &[u8]) -> Result<(PaletteFile, bool), g2d::G2dError> {
+    strict_then(|o| PaletteFile::parse_with(d, o), g2d::lenient_options())
+}
+
+fn parse_chars(d: &[u8]) -> Result<(CharacterFile, bool), g2d::G2dError> {
+    strict_then(|o| CharacterFile::parse_with(d, o), g2d::lenient_options())
+}
+
+fn parse_screen(d: &[u8]) -> Result<(ScreenFile, bool), g2d::G2dError> {
+    strict_then(|o| ScreenFile::parse_with(d, o), g2d::lenient_options())
+}
+
+fn parse_ncer(d: &[u8]) -> Result<(g2d_cell::Ncer, bool), g2d_cell::Error> {
+    strict_then(
+        |o| g2d_cell::parse_ncer_with(d, o),
+        g2d_cell::lenient_options(),
+    )
+}
+
+/// The framing variants a G2D image file was read with (empty for the documented rule).
+fn frame_variants(f: &g2d::Frame) -> Vec<String> {
+    let mut v = Vec::new();
+    if f.byte_order != ndskit::nitro::BYTE_ORDER_LITTLE {
+        v.push(format!("byte-order:{:04x}", f.byte_order));
+    }
+    if f.missing_blocks > 0 {
+        v.push(format!("missing-blocks:{}", f.missing_blocks));
+    }
+    v
+}
+
+/// The framing variants a cell file was read with.
+fn cell_variants<B>(f: &g2d_cell::G2dFile<B>) -> Vec<String> {
+    let mut v = Vec::new();
+    if f.byte_order != ndskit::nitro::BYTE_ORDER_LITTLE {
+        v.push(format!("byte-order:{:04x}", f.byte_order));
+    }
+    if f.missing_blocks > 0 {
+        v.push(format!("missing-blocks:{}", f.missing_blocks));
+    }
+    if f.block_sizes != ndskit::nitro::BlockSizes::IncludeHeader {
+        v.push("block-sizes:exclude-header".into());
+    }
+    v
+}
+
+/// Record the framing variants in the row's info.
+fn note_variants(out: &mut Outcome, variants: Vec<String>) {
+    if variants.is_empty() {
+        return;
+    }
+    if !out.info.is_object() {
+        out.info = json!({});
+    }
+    out.info["framing_variants"] = json!(variants);
+}
+
 fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d");
-    match PaletteFile::parse(data) {
-        Ok(p) => {
+    match parse_palette(data) {
+        Ok((p, _)) => {
             let colors = p.expanded_colors();
             let pd = p.palette();
             out.info = json!({
@@ -352,6 +422,7 @@ fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 Err(e) => err(&mut out, "swatch", e),
             }
             verify(&mut out, ctx, data, Ok(p.to_bytes()));
+            note_variants(&mut out, frame_variants(&p.frame));
         }
         Err(e) => err(&mut out, "NCLR", e),
     }
@@ -363,7 +434,7 @@ fn palette_for(ctx: &Ctx, i: usize, sigs: &[&str]) -> Option<(Vec<u16>, PaletteF
     for pick in pair::rank(ctx, i, sigs) {
         let d = ctx.bytes(pick.idx);
         if ctx.objs[pick.idx].sig == "NCLR" || ctx.objs[pick.idx].sig == "NCPR" {
-            if let Ok(p) = PaletteFile::parse(d) {
+            if let Ok((p, _)) = parse_palette(d) {
                 return Some((
                     p.expanded_colors(),
                     PaletteFileOrRaw::File(Box::new(p)),
@@ -388,8 +459,8 @@ enum PaletteFileOrRaw {
 
 fn ncgr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d");
-    let cf = match CharacterFile::parse(data) {
-        Ok(c) => c,
+    let cf = match parse_chars(data) {
+        Ok((c, _)) => c,
         Err(e) => {
             err(&mut out, "NCGR", e);
             return out;
@@ -401,7 +472,9 @@ fn ncgr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         "bpp": match chars.bpp() { Bpp::Four => 4, Bpp::Eight => 8 },
         "chars": chars.char_count(), "size_in_chars": chars.size_in_chars(),
         "mapping_1d": chars.mapping.is_1d(), "vram_transfer": chars.is_vram_transfer(),
+        "compressed_set": chars.is_compressed_set(), "pixel_format": format!("{:?}", chars.pixel_format),
     });
+    note_variants(&mut out, frame_variants(&cf.frame));
     sheet(ctx, &mut out, i, chars, &["NCLR", "NCPR"]);
     out
 }
@@ -447,8 +520,8 @@ fn chars_for(
     for pick in pool {
         let d = ctx.bytes(pick.idx);
         let chars = if ctx.objs[pick.idx].sig.starts_with("NC") {
-            match CharacterFile::parse(d) {
-                Ok(c) => c.characters().clone(),
+            match parse_chars(d) {
+                Ok((c, _)) => c.characters().clone(),
                 Err(_) => continue,
             }
         } else {
@@ -472,8 +545,8 @@ fn chars_for(
 
 fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d");
-    let sf = match ScreenFile::parse(data) {
-        Ok(s) => s,
+    let sf = match parse_screen(data) {
+        Ok((s, _)) => s,
         Err(e) => {
             err(&mut out, "NSCR", e);
             return out;
@@ -485,6 +558,7 @@ fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         "width": s.width, "height": s.height, "format": format!("{:?}", s.format),
         "color_mode": format!("{:?}", s.color_mode),
     });
+    note_variants(&mut out, frame_variants(&sf.frame));
     compose(ctx, &mut out, i, s, &["NCGR", "NCBR"], &["NCLR", "NCPR"]);
     out
 }
@@ -573,8 +647,8 @@ fn cell_gfx(
 
 fn ncer(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d-cell");
-    let f = match g2d_cell::parse_ncer(data) {
-        Ok(f) => f,
+    let f = match parse_ncer(data) {
+        Ok((f, _)) => f,
         Err(e) => {
             err(&mut out, "NCER", e);
             return out;
@@ -589,6 +663,7 @@ fn ncer(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         &g2d_cell::json::ncer_json(&f),
     );
     out.info = json!({"cells": f.bank.cells.len()});
+    note_variants(&mut out, cell_variants(&f));
     let Some((chars, pf, pairing)) = cell_gfx(ctx, i, &f.bank) else {
         out.pairing = json!({"confidence": "none"});
         return out;
@@ -626,8 +701,11 @@ fn ncer(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 
 fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d-cell");
-    let f = match g2d_cell::parse_nanr(data) {
-        Ok(f) => f,
+    let f = match strict_then(
+        |o| g2d_cell::parse_nanr_with(data, o),
+        g2d_cell::lenient_options(),
+    ) {
+        Ok((f, _)) => f,
         Err(e) => {
             err(&mut out, "NANR", e);
             return out;
@@ -642,10 +720,11 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         &g2d_cell::json::nanr_json(&f),
     );
     out.info = json!({"sequences": f.bank.sequences.len()});
+    note_variants(&mut out, cell_variants(&f));
     // The cell bank this animation plays.
     let mut ncer = None;
     for pick in pair::rank(ctx, i, &["NCER"]) {
-        if let Ok(c) = g2d_cell::parse_ncer(ctx.bytes(pick.idx)) {
+        if let Ok((c, _)) = parse_ncer(ctx.bytes(pick.idx)) {
             ncer = Some((c, pick, pick.idx));
             break;
         }
@@ -735,30 +814,39 @@ fn g2d_cell_json(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
     let mut out = Outcome::new("nds-g2d-cell");
     let o = &ctx.objs[i];
     let r: Result<(Value, Result<Vec<u8>, String>), String> = match sig {
-        "NMCR" => g2d_cell::parse_nmcr(data)
-            .map(|f| {
-                (
-                    g2d_cell::json::nmcr_json(&f),
-                    f.to_bytes().map_err(|e| e.to_string()),
-                )
-            })
-            .map_err(|e| e.to_string()),
-        "NMAR" => g2d_cell::parse_nmar(data)
-            .map(|f| {
-                (
-                    g2d_cell::json::nanr_json(&f),
-                    f.to_bytes().map_err(|e| e.to_string()),
-                )
-            })
-            .map_err(|e| e.to_string()),
-        _ => g2d_cell::parse_nenr(data)
-            .map(|f| {
-                (
-                    g2d_cell::json::nenr_json(&f),
-                    f.to_bytes().map_err(|e| e.to_string()),
-                )
-            })
-            .map_err(|e| e.to_string()),
+        "NMCR" => strict_then(
+            |o| g2d_cell::parse_nmcr_with(data, o),
+            g2d_cell::lenient_options(),
+        )
+        .map(|(f, _)| {
+            (
+                g2d_cell::json::nmcr_json(&f),
+                f.to_bytes().map_err(|e| e.to_string()),
+            )
+        })
+        .map_err(|e| e.to_string()),
+        "NMAR" => strict_then(
+            |o| g2d_cell::parse_nmar_with(data, o),
+            g2d_cell::lenient_options(),
+        )
+        .map(|(f, _)| {
+            (
+                g2d_cell::json::nanr_json(&f),
+                f.to_bytes().map_err(|e| e.to_string()),
+            )
+        })
+        .map_err(|e| e.to_string()),
+        _ => strict_then(
+            |o| g2d_cell::parse_nenr_with(data, o),
+            g2d_cell::lenient_options(),
+        )
+        .map(|(f, _)| {
+            (
+                g2d_cell::json::nenr_json(&f),
+                f.to_bytes().map_err(|e| e.to_string()),
+            )
+        })
+        .map_err(|e| e.to_string()),
     };
     match r {
         Ok((v, w)) => {
