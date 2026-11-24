@@ -156,6 +156,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-font"
+version = "0.1.0"
+dependencies = [
+ "formatkit-codec",
+ "formatkit-core",
+ "formatkit-pixel",
+ "nds-compress",
+ "nds-fs",
+ "nds-nitro",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "nds-fs"
 version = "0.1.0"
 dependencies = [
