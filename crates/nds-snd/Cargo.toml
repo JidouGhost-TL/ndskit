@@ -9,6 +9,8 @@ description = "NITRO-Composer sound data: SDAT sound archives, SSEQ sequences, S
 
 [dependencies]
 nds-nitro.workspace = true
+formatkit-core.workspace = true
+formatkit-codec.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

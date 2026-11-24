@@ -32,11 +32,25 @@
 //!
 //! MIDI channel 10 (track 9) is the General MIDI drum channel in most players, and bank
 //! programs are not General MIDI instruments; both are inherent to the export.
+//!
+//! The file itself is written by `formatkit_codec::smf` (format 1, a conductor track plus
+//! one track per sequence track, no running status).
 
 use crate::error::{Result, SndError};
 use crate::seq::{Command, ParamOp, SeqData, SeqItem, Value, VarOp};
 use crate::{Ssar, Sseq};
+use formatkit_codec::smf::{
+    write_smf, SmfDivision, SmfEvent, SmfFormat, SmfTrack, SmfWriteOptions,
+};
 use std::collections::HashMap;
+
+fn note_on(channel: u8, key: u8, velocity: u8) -> SmfEvent {
+    SmfEvent::NoteOn {
+        channel,
+        key,
+        velocity,
+    }
+}
 
 /// Ticks per quarter note (Sequence Data Manual §2.1).
 pub const TIMEBASE: u16 = 48;
@@ -77,70 +91,48 @@ pub fn ssar_to_smf(s: &Ssar, index: usize) -> Result<Vec<u8>> {
     seq_to_smf(&s.data, off, &ExportOptions::default())
 }
 
-struct Ev {
-    tick: u64,
-    /// Order at equal ticks: note-offs (0) before everything else (1).
-    prio: u8,
-    seq: u64,
-    bytes: Vec<u8>,
-}
-
-/// Events of one MIDI track, encoded as they will be written (status byte first).
+/// Events of one MIDI track. Same-tick order: note-offs (rank 0) before everything else
+/// (rank 1), then insertion order (`formatkit_codec::smf` sorts stably).
 #[derive(Default)]
 struct TrackOut {
-    events: Vec<Ev>,
-    counter: u64,
+    track: SmfTrack,
 }
 
 impl TrackOut {
-    fn push(&mut self, tick: u64, prio: u8, bytes: &[u8]) {
-        self.counter += 1;
-        self.events.push(Ev {
+    fn is_empty(&self) -> bool {
+        self.track.events.is_empty()
+    }
+
+    fn push(&mut self, tick: u64, rank: u8, event: SmfEvent) {
+        self.track.push_ranked(tick, rank, event);
+    }
+
+    fn note_off(&mut self, tick: u64, channel: u8, key: u8) {
+        self.push(
             tick,
-            prio,
-            seq: self.counter,
-            bytes: bytes.to_vec(),
-        });
+            0,
+            SmfEvent::NoteOff {
+                channel,
+                key,
+                velocity: 0,
+            },
+        );
     }
 
-    fn meta(&mut self, tick: u64, kind: u8, payload: &[u8]) {
-        let mut b = vec![0xff, kind];
-        put_vlq(&mut b, payload.len() as u32);
-        b.extend_from_slice(payload);
-        self.push(tick, 1, &b);
+    fn marker(&mut self, tick: u64, text: &str) {
+        self.push(tick, 1, SmfEvent::marker(text));
     }
 
-    fn has_meta(&self, kind: u8) -> bool {
-        self.events
+    fn has_tempo(&self) -> bool {
+        self.track
+            .events
             .iter()
-            .any(|e| e.bytes[0] == 0xff && e.bytes[1] == kind)
-    }
-
-    fn chunk(mut self) -> Vec<u8> {
-        self.events.sort_by_key(|e| (e.tick, e.prio, e.seq));
-        let mut body = Vec::new();
-        let mut last = 0u64;
-        for e in &self.events {
-            put_vlq(&mut body, (e.tick - last).min(0x0fff_ffff) as u32);
-            last = e.tick;
-            body.extend_from_slice(&e.bytes);
-        }
-        body.extend_from_slice(&[0x00, 0xff, 0x2f, 0x00]);
-        let mut out = b"MTrk".to_vec();
-        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-        out.extend_from_slice(&body);
-        out
+            .any(|e| matches!(e.event, SmfEvent::Tempo { .. }))
     }
 }
 
-fn put_vlq(out: &mut Vec<u8>, v: u32) {
-    let mut groups = vec![(v & 0x7f) as u8];
-    let mut rest = v >> 7;
-    while rest > 0 {
-        groups.push((rest & 0x7f) as u8 | 0x80);
-        rest >>= 7;
-    }
-    out.extend(groups.iter().rev());
+fn smf_err(e: formatkit_core::Error) -> SndError {
+    SndError::Malformed(format!("MIDI export: {e}"))
 }
 
 fn clamp7(v: i32) -> u8 {
@@ -198,8 +190,8 @@ impl Machine<'_> {
             first_seen: HashMap::new(),
         };
         let mut out = self.tracks.remove(&no).unwrap_or_default();
-        if out.events.is_empty() {
-            out.meta(0, 0x03, format!("Track {no}").as_bytes());
+        if out.is_empty() {
+            out.push(0, 1, SmfEvent::track_name(format!("Track {no}")));
         }
         let ch = no & 0x0f;
         let mut steps = 0u64;
@@ -232,7 +224,7 @@ impl Machine<'_> {
             }
         }
         if let Some(k) = st.tie.take() {
-            out.push(st.tick, 0, &[0x80 | ch, k, 0]);
+            out.note_off(st.tick, ch, k);
         }
         self.tracks.insert(no, out);
         Ok(())
@@ -247,7 +239,15 @@ impl Machine<'_> {
         next: u32,
     ) -> Result<Flow> {
         let cc = |out: &mut TrackOut, tick: u64, n: u8, v: i32| {
-            out.push(tick, 1, &[0xb0 | ch, n, clamp7(v)]);
+            out.push(
+                tick,
+                1,
+                SmfEvent::ControlChange {
+                    channel: ch,
+                    controller: n,
+                    value: clamp7(v),
+                },
+            );
         };
         let depth = st.calls.len() + st.loops.len();
         match cmd {
@@ -261,13 +261,13 @@ impl Machine<'_> {
                 let vel = (*velocity).clamp(1, 127);
                 if st.tie_mode {
                     if let Some(old) = st.tie.take() {
-                        out.push(st.tick, 0, &[0x80 | ch, old, 0]);
+                        out.note_off(st.tick, ch, old);
                     }
-                    out.push(st.tick, 1, &[0x90 | ch, k, vel]);
+                    out.push(st.tick, 1, note_on(ch, k, vel));
                     st.tie = Some(k);
                 } else {
-                    out.push(st.tick, 1, &[0x90 | ch, k, vel]);
-                    out.push(st.tick + len.max(1), 0, &[0x80 | ch, k, 0]);
+                    out.push(st.tick, 1, note_on(ch, k, vel));
+                    out.note_off(st.tick + len.max(1), ch, k);
                 }
                 if st.note_wait {
                     st.tick += len;
@@ -279,15 +279,22 @@ impl Machine<'_> {
                 if p > 127 {
                     cc(out, st.tick, 0, p >> 7);
                 }
-                out.push(st.tick, 1, &[0xc0 | ch, (p & 0x7f) as u8]);
+                out.push(
+                    st.tick,
+                    1,
+                    SmfEvent::ProgramChange {
+                        channel: ch,
+                        program: (p & 0x7f) as u8,
+                    },
+                );
             }
             Command::OpenTrack { track, offset } => self.pending.push((*track, *offset, st.tick)),
             Command::Jump(t) => {
                 if let Some(&at) = st.first_seen.get(t) {
-                    out.meta(at, 0x06, b"loop_start");
+                    out.marker(at, "loop_start");
                     cc(out, at, 89, 0);
                     cc(out, st.tick, 90, 0);
-                    out.meta(st.tick, 0x06, b"loop_end");
+                    out.marker(st.tick, "loop_end");
                     return Ok(Flow::Stop);
                 }
                 st.pc = *t;
@@ -309,7 +316,7 @@ impl Machine<'_> {
                 if let Some((start, count, done)) = st.loops.pop() {
                     if count == 0 {
                         cc(out, st.tick, 90, 0);
-                        out.meta(st.tick, 0x06, b"loop_end");
+                        out.marker(st.tick, "loop_end");
                         return Ok(Flow::Stop);
                     }
                     if done + 1 < count {
@@ -359,8 +366,15 @@ impl Machine<'_> {
                 match op {
                     ParamOp::Tempo => {
                         if x > 0 {
-                            let us = 60_000_000u32 / x as u32;
-                            self.conductor.meta(t, 0x51, &us.to_be_bytes()[1..]);
+                            // Tempos below 4 BPM exceed the 24-bit field; clamp them.
+                            let us = (60_000_000u32 / x as u32).min(0x00ff_ffff);
+                            self.conductor.push(
+                                t,
+                                1,
+                                SmfEvent::Tempo {
+                                    micros_per_quarter: us,
+                                },
+                            );
                         }
                     }
                     ParamOp::Pan => cc(out, t, 10, x),
@@ -370,7 +384,14 @@ impl Machine<'_> {
                     ParamOp::Transpose => st.transpose = x,
                     ParamOp::PitchBend => {
                         let b = (8192 + 64 * x.clamp(-128, 127)).clamp(0, 16383) as u16;
-                        out.push(t, 1, &[0xe0 | ch, (b & 0x7f) as u8, (b >> 7) as u8]);
+                        out.push(
+                            t,
+                            1,
+                            SmfEvent::PitchBend {
+                                channel: ch,
+                                value: b,
+                            },
+                        );
                     }
                     ParamOp::BendRange => {
                         cc(out, t, 101, 0);
@@ -383,7 +404,7 @@ impl Machine<'_> {
                         st.tie_mode = x != 0;
                         if !st.tie_mode {
                             if let Some(k) = st.tie.take() {
-                                out.push(t, 0, &[0x80 | ch, k, 0]);
+                                out.note_off(t, ch, k);
                             }
                         }
                     }
@@ -405,7 +426,7 @@ impl Machine<'_> {
                         }
                         let count = x.clamp(0, 255) as u8;
                         if count == 0 {
-                            out.meta(t, 0x06, b"loop_start");
+                            out.marker(t, "loop_start");
                             cc(out, t, 89, 0);
                         }
                         st.loops.push((next, count, 0));
@@ -442,20 +463,28 @@ pub fn seq_to_smf(data: &SeqData, start: u32, opts: &ExportOptions) -> Result<Ve
     }
     let mut nos: Vec<u8> = m.tracks.keys().copied().collect();
     nos.sort();
-    let mut out = b"MThd".to_vec();
-    out.extend_from_slice(&6u32.to_be_bytes());
-    out.extend_from_slice(&1u16.to_be_bytes());
-    out.extend_from_slice(&(1 + nos.len() as u16).to_be_bytes());
-    out.extend_from_slice(&TIMEBASE.to_be_bytes());
     let mut conductor = std::mem::take(&mut m.conductor);
-    conductor.meta(0, 0x03, b"Conductor");
-    if !conductor.has_meta(0x51) {
+    conductor.push(0, 1, SmfEvent::track_name("Conductor"));
+    if !conductor.has_tempo() {
         // Default tempo 120 (Sequence Data Manual table 7-1).
-        conductor.meta(0, 0x51, &500_000u32.to_be_bytes()[1..]);
+        conductor.push(
+            0,
+            1,
+            SmfEvent::Tempo {
+                micros_per_quarter: 500_000,
+            },
+        );
     }
-    out.extend_from_slice(&conductor.chunk());
-    for no in nos {
-        out.extend_from_slice(&m.tracks.remove(&no).unwrap().chunk());
-    }
-    Ok(out)
+    let mut tracks = vec![conductor.track];
+    tracks.extend(
+        nos.into_iter()
+            .map(|no| m.tracks.remove(&no).unwrap().track),
+    );
+    write_smf(
+        SmfFormat::MultiTrack,
+        SmfDivision::TicksPerQuarter(TIMEBASE),
+        &tracks,
+        &SmfWriteOptions::default(),
+    )
+    .map_err(smf_err)
 }
