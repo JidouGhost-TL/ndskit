@@ -7,8 +7,8 @@
 //!   (`.ntft`/`.ntfp`/`.ntfi`), from the ntexconv and TXLib manuals, with documented
 //!   inference rules for the format and size the files do not record.
 //! - [`framed`]: exact models of other NITRO-framed 2D files with no official layout
-//!   (`NTBG`, `NTPL`, `NTTX`, `GRPH`, `BXML`, `DSFT`, `SE3B`, …), plus corpus-derived
-//!   decoders for the `NTBG`/`NTPL` palette and BG blocks.
+//!   (`NTBG`, `NTPL`, `NTTX`, `GRPH`, `BXML`, `DSFT`, `SE3B`, …), plus typed `NTBG`
+//!   blocks (palette, BG, OBJ grid, tile palette numbers) and the `NTPL` palette.
 //! - [`render`] and [`json`]: PNG-ready images and JSON.
 //!
 //! Every parser is strict and every `to_bytes()` reproduces its input exactly.
@@ -23,7 +23,9 @@ pub mod nc;
 pub mod raw;
 pub mod render;
 
-pub use framed::{BgData, CountedPalette, FramedBody, FramedFile, StoredHeader};
+pub use framed::{
+    BgData, CountedPalette, FramedBody, FramedFile, ObjData, StoredHeader, TilePalettes,
+};
 pub use framing::{parse_blocks, parse_blocks_cut, write_blocks, Frame};
 pub use nc::{NcBlock, NcFile, NcKind};
 pub use raw::{
