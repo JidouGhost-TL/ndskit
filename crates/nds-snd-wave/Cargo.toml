@@ -10,6 +10,7 @@ description = "NITRO-Composer wave data: SWAV, SWAR and STRM over PCM8, PCM16 an
 [dependencies]
 formatkit-core.workspace = true
 nds-nitro.workspace = true
+nds-snd.workspace = true
 
 [dev-dependencies]
 nds-fs.workspace = true

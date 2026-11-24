@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use nds_snd_wave::{sdat_walk, Strm, Swar, Swav, WaveFormat};
+use nds_snd::Sdat;
+use nds_snd_wave::{Strm, Swar, Swav, WaveFormat};
 
 #[derive(Default)]
 struct Tally {
@@ -189,15 +190,19 @@ fn corpus_sweep() {
                     Item::Sdat(p) => {
                         let b = std::fs::read(p).unwrap();
                         let title = title_of(p);
-                        let Ok(files) = sdat_walk::files(&b) else {
-                            tally
-                                .lock()
-                                .unwrap()
-                                .failures
-                                .push(format!("sdat {}: walk", p.display()));
-                            continue;
+                        let sdat = match Sdat::parse(&b) {
+                            Ok(s) => s,
+                            Err(e) => {
+                                tally
+                                    .lock()
+                                    .unwrap()
+                                    .failures
+                                    .push(format!("sdat {}: {e}", p.display()));
+                                continue;
+                            }
                         };
-                        for (id, f) in files {
+                        for (id, f) in sdat.files.iter().enumerate() {
+                            let f = &f.data[..];
                             let kind = match f.get(0..4) {
                                 Some(b"SWAR") => "swar",
                                 Some(b"STRM") => "strm",
