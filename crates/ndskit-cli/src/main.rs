@@ -3,6 +3,7 @@
 
 mod assets;
 mod dump;
+mod save;
 mod text;
 mod unpack;
 
@@ -22,7 +23,8 @@ const USAGE: &str = "usage:
   ndskit assets <rom.nds> <outdir> [--verify] [--jobs N] [--png-level 1-10] [--anim-frames] [--raw-all|--no-raw]
   ndskit text show <rom.nds> <path[#narc-member...]> [auto|bmg|gnal|strl|offtab[:enc]|text:<enc>]
   ndskit text glyphs <rom.nds> <font-path> <text>
-  ndskit text patch <rom.nds> <out.nds> <plan.json> [--report report.json] [--allow-missing-glyphs]";
+  ndskit text patch <rom.nds> <out.nds> <plan.json> [--report report.json] [--allow-missing-glyphs]
+  ndskit save info|verify|get|set|fix <file.sav> [--map <field-map.json|dir>] ...";
 
 /// `writeln!` into a `String` (infallible).
 macro_rules! outln {
@@ -240,6 +242,7 @@ fn main() -> ExitCode {
         }
         [cmd, path, out, rest @ ..] if cmd == "assets" => assets::run(path, out, rest),
         [cmd, rest @ ..] if cmd == "text" => text::run(rest),
+        [cmd, rest @ ..] if cmd == "save" => save::run(rest),
         _ => Err(USAGE.to_string()),
     };
     match result {
