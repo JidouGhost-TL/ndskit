@@ -548,9 +548,13 @@ impl<'r> Walker<'r> {
         if depth + 1 >= MAX_DEPTH {
             return;
         }
+        // An archive signature without a NITRO-System file header is an engine file that
+        // shares the four characters; it is not recursed into.
+        let framed = super::decode::nitro_byte_order(self.objs[idx].content.bytes(self.rom));
         let r = match sig.as_str() {
-            "NARC" => self.narc(idx, depth),
-            "SDAT" => self.sdat(idx, depth),
+            "NARC" if framed => self.narc(idx, depth),
+            "SDAT" if framed => self.sdat(idx, depth),
+            "NARC" | "SDAT" => Ok(()),
             "TBND" => self.tbnd(idx, depth),
             _ => {
                 self.concat(idx, depth);

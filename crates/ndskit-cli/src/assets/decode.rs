@@ -164,6 +164,10 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
             ..Default::default()
         };
     }
+    // A NITRO-System signature on bytes without a NITRO file header (an engine file that
+    // shares the four characters) goes to the generic decoders instead.
+    let collision = nitro_signature(sig) && !nitro_byte_order(data);
+    let sig = if collision { "" } else { sig };
     let mut out = match sig {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
@@ -207,7 +211,42 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     if !out.errors.is_empty() && out.status == "decoded" && out.exports.is_empty() {
         out.status = "error";
     }
+    if collision {
+        if !out.info.is_object() {
+            out.info = json!({});
+        }
+        out.info["signature_collision"] =
+            json!("the signature is not followed by a NITRO-System file header");
+    }
     out
+}
+
+/// Signatures of NITRO-System binary files (the common 16-byte file header follows).
+const NITRO_SIGS: [&str; 31] = [
+    "NCLR", "NCPR", "NCGR", "NCBR", "NSCR", "NCER", "NANR", "NMCR", "NMAR", "NENR", "NFTR", "BMD0",
+    "BTX0", "BCA0", "BTP0", "BTA0", "BMA0", "BVA0", "SSEQ", "SSAR", "SBNK", "SWAR", "SWAV", "STRM",
+    "SDAT", "NARC", "NCCG", "NCCL", "NCSC", "NCOB", "NCMC",
+];
+
+fn nitro_signature(sig: &str) -> bool {
+    NITRO_SIGS.contains(&sig)
+}
+
+/// True when the byte-order mark after the signature is one a NITRO-System file can
+/// carry: the documented 0xFEFF, or the swapped and zero marks some shipped files store.
+/// Any other value means the bytes are not a NITRO-System file header at all.
+pub(super) fn nitro_byte_order(data: &[u8]) -> bool {
+    use ndskit::nitro::{BYTE_ORDER_LITTLE, BYTE_ORDER_MARK_SWAPPED, BYTE_ORDER_MARK_ZERO};
+    data.get(4..6)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .is_some_and(|m| {
+            [
+                BYTE_ORDER_LITTLE,
+                BYTE_ORDER_MARK_SWAPPED,
+                BYTE_ORDER_MARK_ZERO,
+            ]
+            .contains(&m)
+        })
 }
 
 // ------------------------------------------------------------------ helpers
