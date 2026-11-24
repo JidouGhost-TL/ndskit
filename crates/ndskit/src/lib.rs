@@ -16,3 +16,4 @@ pub use nds_nitro as nitro;
 pub use nds_rom as rom;
 pub use nds_snd as snd;
 pub use nds_snd_wave as snd_wave;
+pub use nds_text as text;

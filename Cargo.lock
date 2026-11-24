@@ -418,6 +418,7 @@ dependencies = [
  "nds-rom",
  "nds-snd",
  "nds-snd-wave",
+ "nds-text",
 ]
 
 [[package]]
