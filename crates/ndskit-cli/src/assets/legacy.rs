@@ -292,6 +292,16 @@ pub fn media(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     let m = match Media::parse(data) {
         Ok(Some(m)) => m,
         Ok(None) => return None,
+        // A text file that merely starts like a label file or a Bink signature is left
+        // to the text decoder.
+        Err(_)
+            if matches!(
+                ndskit::media::probe(data),
+                Some(ndskit::media::Kind::Labels | ndskit::media::Kind::Bink)
+            ) && super::text::looks_like_text(data) =>
+        {
+            return None;
+        }
         Err(e) => {
             let mut out = Outcome::new("nds-media");
             out.errors.push(format!("media: {e}"));

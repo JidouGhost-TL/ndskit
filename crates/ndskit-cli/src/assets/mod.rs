@@ -19,6 +19,7 @@ mod decode;
 mod legacy;
 mod pair;
 mod png;
+mod text;
 mod walk;
 
 use std::collections::{BTreeMap, HashSet};
@@ -280,7 +281,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
                 o.ext.clone()
             }
             _ => match r.info.get("kind").and_then(Value::as_str) {
-                Some(k) if r.decoder == Some("nds-media") => k.to_string(),
+                Some(k) if matches!(r.decoder, Some("nds-media" | "nds-text")) => k.to_string(),
                 _ => o.sig.clone(),
             },
         };
