@@ -32,9 +32,12 @@ pub use frame::{Frame, RawBlock};
 pub use palette::{PaletteBlock, PaletteCompressInfo, PaletteData, PaletteFile};
 pub use render::{
     blit_char, color_rgba, palette_swatch, render_char, render_character_sheet, render_palette,
-    render_screen, to_png, CharRgba, PaletteOptions, Rendered, SheetOptions,
+    render_screen, render_screen_with_layout, to_png, CharRgba, PaletteOptions, Rendered,
+    SheetOptions,
 };
-pub use screen::{ColorMode, ScreenBlock, ScreenData, ScreenEntry, ScreenFile, ScreenFormat};
+pub use screen::{
+    ColorMode, ScreenBlock, ScreenData, ScreenEntry, ScreenFile, ScreenFormat, ScreenLayout,
+};
 
 /// `GXTexFmt` (NitroSDK `nitro/gx/g3.h`), used for palette `fmt` and character
 /// `pixelFmt`.

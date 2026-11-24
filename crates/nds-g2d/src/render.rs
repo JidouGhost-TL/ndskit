@@ -7,7 +7,7 @@ use formatkit_pixel::{bgr555_to_rgba, Alpha555Policy};
 use crate::character::{Bpp, CharacterData};
 use crate::error::{G2dError, Result};
 use crate::palette::PaletteData;
-use crate::screen::{ColorMode, ScreenData, ScreenFormat};
+use crate::screen::{ColorMode, ScreenData, ScreenFormat, ScreenLayout};
 
 /// Largest image this crate renders (RGBA bytes), to bound allocations.
 pub const MAX_RENDER_BYTES: usize = 64 << 20;
@@ -200,11 +200,25 @@ pub fn render_character_sheet(
 /// `palette * 16` into 4bpp characters, 256×16 mode uses `palette * 256` (extended
 /// palettes), 256×1 ignores it. Affine entries are 8bpp names with no attributes.
 /// Bitmap screens are drawn from their own pixels (`colors` for the palette form).
+///
+/// The entry order of wide text screens is guessed ([`ScreenData::guess_layout`]); use
+/// [`render_screen_with_layout`] to choose it.
 pub fn render_screen(
     screen: &ScreenData,
     chars: Option<&CharacterData>,
     colors: &[u16],
     opts: PaletteOptions,
+) -> Result<Rendered> {
+    render_screen_with_layout(screen, chars, colors, opts, screen.guess_layout())
+}
+
+/// [`render_screen`] with an explicit entry order.
+pub fn render_screen_with_layout(
+    screen: &ScreenData,
+    chars: Option<&CharacterData>,
+    colors: &[u16],
+    opts: PaletteOptions,
+    layout: ScreenLayout,
 ) -> Result<Rendered> {
     let (w, h) = (screen.width as usize, screen.height as usize);
     let mut img = new_image(w, h)?;
@@ -237,7 +251,7 @@ pub fn render_screen(
             let (wc, hc) = (screen.width_chars(), screen.height_chars());
             for y in 0..hc {
                 for x in 0..wc {
-                    let Some(e) = screen.entry(x, y) else {
+                    let Some(e) = screen.entry_at(x, y, layout) else {
                         continue;
                     };
                     let name = e.char_name as usize;

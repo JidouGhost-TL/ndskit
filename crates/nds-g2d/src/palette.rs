@@ -45,9 +45,6 @@ pub struct PaletteData {
     pub colors: Vec<u16>,
     /// A final odd byte in the data area, if any.
     pub odd_byte: Option<u8>,
-    /// The block `size` field when it differs from the encoded payload (some
-    /// non-SDK converters exclude the block header; the colors then continue past it).
-    pub declared_block_size: Option<u32>,
 }
 
 impl PaletteData {
@@ -61,7 +58,6 @@ impl PaletteData {
             gap: Vec::new(),
             colors,
             odd_byte: None,
-            declared_block_size: None,
         }
     }
 
@@ -96,7 +92,7 @@ impl PaletteData {
         &self.colors[start..end]
     }
 
-    fn parse(payload: &[u8], declared: Option<u32>) -> Result<Self> {
+    fn parse(payload: &[u8]) -> Result<Self> {
         need("PLTT", payload, PLTT_HEADER)?;
         let format = TexFmt::from_u32(u32_at(payload, 0));
         if let TexFmt::Other(v) = format {
@@ -134,7 +130,6 @@ impl PaletteData {
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect(),
             odd_byte: odd.first().copied(),
-            declared_block_size: declared,
         })
     }
 
@@ -260,35 +255,30 @@ impl PaletteFile {
                     return Err(G2dError::DuplicateBlock("PLTT"));
                 }
                 have_pltt = true;
-                let mut payload = b.payload.to_vec();
-                let mut declared = None;
-                // A last block whose `szByte` runs past the block into the file slack:
-                // the block size was written short; the colors are the following bytes.
+                let mut payload = b.payload.clone();
+                // A last block whose `szByte` runs past the block: the block size was
+                // written short, and the colors are the bytes that follow.
                 if i == last && payload.len() >= PLTT_HEADER {
                     let off = u32_at(&payload, 12) as usize;
                     let sz = u32_at(&payload, 8) as usize;
                     let avail = payload.len().saturating_sub(off);
-                    if off >= PLTT_HEADER && sz > avail && frame.slack.len() >= sz - avail {
-                        let extra = sz - avail;
-                        payload.extend(frame.slack.drain(..extra));
-                        declared = Some(b.size);
+                    if off >= PLTT_HEADER && sz > avail {
+                        frame.absorb(&mut payload, sz - avail, b.size);
                     }
                 }
-                blocks.push(PaletteBlock::Palette(PaletteData::parse(
-                    &payload, declared,
-                )?));
+                blocks.push(PaletteBlock::Palette(PaletteData::parse(&payload)?));
             } else if b.kind.is(&BLOCK_PCMP) {
                 if have_pcmp {
                     return Err(G2dError::DuplicateBlock("PCMP"));
                 }
                 have_pcmp = true;
                 blocks.push(PaletteBlock::Compress(PaletteCompressInfo::parse(
-                    b.payload,
+                    &b.payload,
                 )?));
             } else {
                 blocks.push(PaletteBlock::Other(RawBlock {
                     kind: b.kind,
-                    payload: b.payload.to_vec(),
+                    payload: b.payload.clone(),
                 }));
             }
         }
@@ -300,28 +290,16 @@ impl PaletteFile {
 
     /// Write the file back. Byte-identical to the parsed input.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut frame = self.frame.clone();
-        let mut out = Vec::with_capacity(self.blocks.len());
-        for b in &self.blocks {
-            match b {
-                PaletteBlock::Palette(p) => {
-                    let payload = p.payload();
-                    if let Some(d) = p.declared_block_size {
-                        // Write the stored size and move the overflow back to the slack.
-                        let keep = (d as usize).saturating_sub(8).min(payload.len());
-                        let mut s = payload[keep..].to_vec();
-                        s.extend_from_slice(&frame.slack);
-                        frame.slack = s;
-                        out.push((stored(&BLOCK_PLTT), payload[..keep].to_vec()));
-                    } else {
-                        out.push((stored(&BLOCK_PLTT), payload));
-                    }
-                }
-                PaletteBlock::Compress(c) => out.push((stored(&BLOCK_PCMP), c.payload())),
-                PaletteBlock::Other(r) => out.push((r.kind, r.payload.clone())),
-            }
-        }
-        write_frame(&frame, &out)
+        let blocks: Vec<_> = self
+            .blocks
+            .iter()
+            .map(|b| match b {
+                PaletteBlock::Palette(p) => (stored(&BLOCK_PLTT), p.payload()),
+                PaletteBlock::Compress(c) => (stored(&BLOCK_PCMP), c.payload()),
+                PaletteBlock::Other(r) => (r.kind, r.payload.clone()),
+            })
+            .collect();
+        write_frame(&self.frame, &blocks)
     }
 
     /// The palette data (the `PLTT` block).

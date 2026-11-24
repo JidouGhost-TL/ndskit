@@ -423,27 +423,38 @@ impl CharacterFile {
 
     /// Parse an NCGR/NCBR file: exactly one `CHAR`, at most one `CPOS`, other blocks kept.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let (frame, file) = parse_frame(data, &[&SIG_NCGR, &SIG_NCBR])?;
+        let (mut frame, file) = parse_frame(data, &[&SIG_NCGR, &SIG_NCBR])?;
+        let last = file.blocks.len().saturating_sub(1);
         let mut blocks = Vec::with_capacity(file.blocks.len());
         let (mut have_char, mut have_cpos) = (false, false);
-        for b in &file.blocks {
+        for (i, b) in file.blocks.iter().enumerate() {
             if b.kind.is(&BLOCK_CHAR) {
                 if have_char {
                     return Err(G2dError::DuplicateBlock("CHAR"));
                 }
                 have_char = true;
-                blocks.push(CharacterBlock::Character(CharacterData::parse(b.payload)?));
+                let mut payload = b.payload.clone();
+                // A last block whose `szByte` runs past the block: the block size was
+                // written short, and the pixels are the bytes that follow.
+                if i == last && payload.len() >= CHAR_HEADER {
+                    let end = u32_at(&payload, 20) as usize + u32_at(&payload, 16) as usize;
+                    if end > payload.len() {
+                        let extra = end - payload.len();
+                        frame.absorb(&mut payload, extra, b.size);
+                    }
+                }
+                blocks.push(CharacterBlock::Character(CharacterData::parse(&payload)?));
             } else if b.kind.is(&BLOCK_CPOS) {
                 if have_cpos {
                     return Err(G2dError::DuplicateBlock("CPOS"));
                 }
                 have_cpos = true;
-                let (p, tail) = CharacterPos::parse(b.payload)?;
+                let (p, tail) = CharacterPos::parse(&b.payload)?;
                 blocks.push(CharacterBlock::Position(p, tail));
             } else {
                 blocks.push(CharacterBlock::Other(RawBlock {
                     kind: b.kind,
-                    payload: b.payload.to_vec(),
+                    payload: b.payload.clone(),
                 }));
             }
         }

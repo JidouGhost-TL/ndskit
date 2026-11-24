@@ -204,3 +204,101 @@ fn swatch_and_sheet_sizes() {
     let r = render_character_sheet(&one_d, &grad_colors(16), SheetOptions::default()).unwrap();
     assert_eq!((r.image.width, r.image.height), (128, 16));
 }
+
+#[test]
+fn ncpr_signature_parses_like_nclr() {
+    let mut file = PaletteFile::new(
+        PaletteData::new(TexFmt::Pltt16, false, grad_colors(16)),
+        None,
+    );
+    file.frame = Frame::new(*b"NCPR", 0x0100);
+    let bytes = file.to_bytes();
+    assert_eq!(&bytes[0..4], b"RPCN");
+    let back = PaletteFile::parse(&bytes).unwrap();
+    assert!(back.is_ncpr());
+    assert_eq!(back.to_bytes(), bytes);
+}
+
+#[test]
+fn short_character_block_absorbs_trailing() {
+    let c = CharacterData::new_2d(1, 1, Bpp::Eight, CharacterLayout::Bitmap, vec![7; 64]);
+    let mut bytes = CharacterFile::new(c, None).to_bytes();
+    // Block size and file size both 8 short; the last 8 pixels sit after fileSize.
+    let fs = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    bytes[8..12].copy_from_slice(&(fs - 8).to_le_bytes());
+    let bs = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
+    bytes[20..24].copy_from_slice(&(bs - 8).to_le_bytes());
+    let back = CharacterFile::parse(&bytes).unwrap();
+    assert_eq!(back.characters().data.len(), 64);
+    assert!(back.frame.overrun.is_some());
+    assert_eq!(back.to_bytes(), bytes);
+}
+
+#[test]
+fn affine_ext_and_bitmap_screens() {
+    // Affine: 8-bit names.
+    let s = ScreenData {
+        width: 16,
+        height: 8,
+        color_mode: ColorMode::Color256x1,
+        format: ScreenFormat::Affine,
+        data: vec![1, 0],
+        tail: vec![],
+    };
+    let bytes = ScreenFile::new(s).to_bytes();
+    let back = ScreenFile::parse(&bytes).unwrap();
+    assert_eq!(back.screen().entry(0, 0).unwrap().char_name, 1);
+    assert_eq!(back.to_bytes(), bytes);
+    // Affine extended with 256x16: palette selects a 256-color extended palette.
+    let chars = CharacterData::new_2d(1, 1, Bpp::Eight, CharacterLayout::Character, vec![3; 64]);
+    let mut colors = vec![0u16; 512];
+    colors[256 + 3] = 0x03E0;
+    let e = ScreenEntry {
+        char_name: 0,
+        h_flip: false,
+        v_flip: true,
+        palette: 1,
+    };
+    let s = ScreenData::from_entries(8, 8, ColorMode::Color256x16, ScreenFormat::AffineExt, &[e]);
+    let r = render_screen(&s, Some(&chars), &colors, PaletteOptions::default()).unwrap();
+    assert_eq!(&r.image.rgba[..4], &[0, 255, 0, 255]);
+    // Direct-color bitmap: bit 15 is alpha.
+    let s = ScreenData {
+        width: 2,
+        height: 1,
+        color_mode: ColorMode::Color256x1,
+        format: ScreenFormat::DirectBitmap,
+        data: vec![0x1F, 0x80, 0x1F, 0x00],
+        tail: vec![],
+    };
+    let bytes = ScreenFile::new(s).to_bytes();
+    let back = ScreenFile::parse(&bytes).unwrap();
+    let r = render_screen(back.screen(), None, &[], PaletteOptions::default()).unwrap();
+    assert_eq!(&r.image.rgba, &[255, 0, 0, 255, 255, 0, 0, 0]);
+}
+
+#[test]
+fn wide_text_screen_block_order() {
+    // 64x1 characters stored as two 32x32 blocks would need 2048 entries; use 64x32.
+    let mut entries = vec![ScreenEntry::default(); 64 * 32];
+    // Block order: entry (33, 0) lives at index 1024 + 1.
+    for (i, e) in entries.iter_mut().enumerate() {
+        let (b, r) = (i / 1024, i % 1024);
+        let (x, y) = (b * 32 + r % 32, r / 32);
+        e.char_name = (y * 64 + x) as u16 & 0x3FF;
+    }
+    let s = ScreenData::from_entries(
+        512,
+        256,
+        ColorMode::Color16x16,
+        ScreenFormat::Text,
+        &entries,
+    );
+    assert_eq!(s.entry_index(33, 0, ScreenLayout::Blocks), 1025);
+    assert_eq!(s.entry_index(33, 0, ScreenLayout::Linear), 33);
+    assert_eq!(s.guess_layout(), ScreenLayout::Blocks);
+    assert_eq!(
+        s.entry_at(33, 1, ScreenLayout::Blocks).unwrap().char_name,
+        64 + 33
+    );
+}

@@ -6,8 +6,8 @@
 //! `nitro/gx/struct_2d.h`: text (and affine-extended) entries are `GXScrFmtText`
 //! (`charName:10, HF:1, VF:1, colorPltt:4`), affine entries are `GXScrFmtAffine`
 //! (`charName:8`), and the bitmap forms hold `GXScrFmt256Bmp` color numbers or
-//! direct `GXRgb` colors. Entries are stored row-major, `screenWidth / 8` per row
-//! (`NNS_G2dBGLoadScreenRect` addresses them by character X/Y).
+//! direct `GXRgb` colors. Screens wider than 32 characters come in two entry orders;
+//! see [`ScreenLayout`].
 
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};
@@ -92,6 +92,19 @@ impl ScreenFormat {
     pub fn is_character_based(self) -> bool {
         matches!(self, Self::Text | Self::Affine | Self::AffineExt)
     }
+}
+
+/// Order of the entries of a screen wider than 32 characters. The file does not say:
+/// converter output in the corpus has both the row-major order `NNS_G2dBGLoadScreenRect`
+/// addresses and the hardware's text-BG order (32×32-character screen blocks of 2 KB,
+/// blocks row-major; Programming Manual, text BG address mapping), which loads straight
+/// into VRAM. Up to 32 characters wide the two are the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScreenLayout {
+    /// Row-major, `width / 8` entries per row.
+    Linear,
+    /// 32×32-character blocks, row-major within and between blocks.
+    Blocks,
 }
 
 /// A decoded `GXScrFmtText` entry (text and affine-extended screens).
@@ -212,12 +225,53 @@ impl ScreenData {
         }
     }
 
-    /// The entry at character position (`x`, `y`).
-    pub fn entry(&self, x: usize, y: usize) -> Option<ScreenEntry> {
+    /// Index in `data` of the entry for character position (`x`, `y`) under `layout`.
+    pub fn entry_index(&self, x: usize, y: usize, layout: ScreenLayout) -> usize {
+        let wc = self.width_chars();
+        match layout {
+            ScreenLayout::Blocks if wc > 32 => {
+                let block = (y / 32) * wc.div_ceil(32) + x / 32;
+                block * 1024 + (y % 32) * 32 + x % 32
+            }
+            _ => y * wc + x,
+        }
+    }
+
+    /// Guess how a text screen wider than 32 characters is stored, by which order makes
+    /// more horizontally adjacent entries name consecutive characters. Everything else
+    /// is [`ScreenLayout::Linear`].
+    pub fn guess_layout(&self) -> ScreenLayout {
+        let (wc, hc) = (self.width_chars(), self.height_chars());
+        if self.format != ScreenFormat::Text || wc <= 32 || !wc.is_multiple_of(32) {
+            return ScreenLayout::Linear;
+        }
+        let score = |layout| {
+            let mut s = 0usize;
+            for y in 0..hc {
+                for x in 0..wc - 1 {
+                    let (a, b) = (self.entry_at(x, y, layout), self.entry_at(x + 1, y, layout));
+                    match (a, b) {
+                        (Some(a), Some(b)) if b.char_name == a.char_name.wrapping_add(1) => s += 1,
+                        (Some(_), Some(_)) => {}
+                        _ => return 0,
+                    }
+                }
+            }
+            s
+        };
+        if score(ScreenLayout::Blocks) > score(ScreenLayout::Linear) {
+            ScreenLayout::Blocks
+        } else {
+            ScreenLayout::Linear
+        }
+    }
+
+    /// The entry at character position (`x`, `y`), stored in `layout` order.
+    pub fn entry_at(&self, x: usize, y: usize, layout: ScreenLayout) -> Option<ScreenEntry> {
         if x >= self.width_chars() || !self.format.is_character_based() {
             return None;
         }
-        let i = y * self.width_chars() + x;
+        let i = self.entry_index(x, y, layout);
         match self.format {
             ScreenFormat::Affine => self.data.get(i).map(|&n| ScreenEntry {
                 char_name: n as u16,
@@ -228,6 +282,11 @@ impl ScreenData {
                 .get(i * 2..i * 2 + 2)
                 .map(|c| ScreenEntry::from_u16(u16::from_le_bytes([c[0], c[1]]))),
         }
+    }
+
+    /// The entry at character position (`x`, `y`) in row-major (linear) order.
+    pub fn entry(&self, x: usize, y: usize) -> Option<ScreenEntry> {
+        self.entry_at(x, y, ScreenLayout::Linear)
     }
 
     fn parse(payload: &[u8]) -> Result<Self> {
@@ -322,11 +381,11 @@ impl ScreenFile {
                     return Err(G2dError::DuplicateBlock("SCRN"));
                 }
                 have = true;
-                blocks.push(ScreenBlock::Screen(ScreenData::parse(b.payload)?));
+                blocks.push(ScreenBlock::Screen(ScreenData::parse(&b.payload)?));
             } else {
                 blocks.push(ScreenBlock::Other(RawBlock {
                     kind: b.kind,
-                    payload: b.payload.to_vec(),
+                    payload: b.payload.clone(),
                 }));
             }
         }

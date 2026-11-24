@@ -1,6 +1,8 @@
 //! The NITRO-System framing shared by every G2D file, kept exact for byte-identical writes.
 
-use nds_nitro::{NitroFile, Signature, BLOCK_HEADER_SIZE, BYTE_ORDER_LITTLE, FILE_HEADER_SIZE};
+use nds_nitro::{
+    NitroError, NitroFile, Signature, BLOCK_HEADER_SIZE, BYTE_ORDER_LITTLE, FILE_HEADER_SIZE,
+};
 
 use crate::error::{G2dError, Result};
 
@@ -44,6 +46,22 @@ pub struct Frame {
     pub slack: Vec<u8>,
     /// Bytes after `fileSize` in the buffer, such as alignment padding.
     pub trailing: Vec<u8>,
+    /// The `fileSize` field when it is smaller than the blocks it frames (a non-SDK
+    /// converter quirk: the size leaves out a leading block). `None` when consistent.
+    pub declared_file_size: Option<u32>,
+    /// Set when the last block's `size` field is shorter than its own data (a non-SDK
+    /// converter quirk: the block size leaves out the block header). The block's
+    /// data then continues into the slack and the bytes after `fileSize`.
+    pub overrun: Option<Overrun>,
+}
+
+/// How a short last block was extended to cover its data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Overrun {
+    /// The block `size` field as stored.
+    pub block_size: u32,
+    /// How many of the absorbed bytes lay after `fileSize`.
+    pub from_trailing: u32,
 }
 
 impl Frame {
@@ -56,7 +74,27 @@ impl Frame {
             header_extension: Vec::new(),
             slack: Vec::new(),
             trailing: Vec::new(),
+            declared_file_size: None,
+            overrun: None,
         }
+    }
+
+    /// Extend the last block's `payload` by `extra` bytes taken from the slack and then
+    /// the trailing bytes, recording the stored block size. False (and nothing changed)
+    /// when not enough bytes follow.
+    pub(crate) fn absorb(&mut self, payload: &mut Vec<u8>, extra: usize, block_size: u32) -> bool {
+        if extra == 0 || self.overrun.is_some() || self.slack.len() + self.trailing.len() < extra {
+            return false;
+        }
+        let from_slack = extra.min(self.slack.len());
+        payload.extend(self.slack.drain(..from_slack));
+        let from_trailing = extra - from_slack;
+        payload.extend(self.trailing.drain(..from_trailing));
+        self.overrun = Some(Overrun {
+            block_size,
+            from_trailing: from_trailing as u32,
+        });
+        true
     }
 
     /// Major version (high byte).
@@ -71,22 +109,85 @@ impl Frame {
 }
 
 /// Parse the framing and require one of `signatures`.
-pub(crate) fn parse_frame<'a>(
-    data: &'a [u8],
+///
+/// When `fileSize` is too small for the blocks and the whole buffer frames them
+/// correctly, the buffer length is used and the stored value kept in
+/// [`Frame::declared_file_size`].
+pub(crate) fn parse_frame(data: &[u8], signatures: &[&[u8; 4]]) -> Result<(Frame, OwnedFile)> {
+    let (file, declared) = match NitroFile::parse(data) {
+        Ok(f) => (f, None),
+        Err(e @ NitroError::BlockSize { .. }) => {
+            let declared = nds_nitro::read_header(data)?.file_size;
+            let mut patched = data.to_vec();
+            patched[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
+            match NitroFile::parse(&patched) {
+                Ok(f) => {
+                    let owned = OwnedFile::from_file(&f);
+                    return finish(owned, Some(declared), signatures);
+                }
+                Err(_) => return Err(e.into()),
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
+    finish(OwnedFile::from_file(&file), declared, signatures)
+}
+
+fn finish(
+    file: OwnedFile,
+    declared: Option<u32>,
     signatures: &[&[u8; 4]],
-) -> Result<(Frame, NitroFile<'a>)> {
-    let file = NitroFile::parse(data)?;
-    if !signatures.iter().any(|s| file.header.signature.is(s)) {
-        return Err(G2dError::Signature(file.header.signature));
+) -> Result<(Frame, OwnedFile)> {
+    if !signatures.iter().any(|s| file.signature.is(s)) {
+        return Err(G2dError::Signature(file.signature));
     }
     let frame = Frame {
-        signature: file.header.signature,
-        version: file.header.version,
-        header_extension: file.header_extension().to_vec(),
-        slack: file.slack().to_vec(),
-        trailing: file.trailing.to_vec(),
+        signature: file.signature,
+        version: file.version,
+        header_extension: file.header_extension.clone(),
+        slack: file.slack.clone(),
+        trailing: file.trailing.clone(),
+        declared_file_size: declared,
+        overrun: None,
     };
     Ok((frame, file))
+}
+
+/// The parts of a framed file the format parsers consume.
+pub(crate) struct OwnedFile {
+    signature: Signature,
+    version: u16,
+    header_extension: Vec<u8>,
+    slack: Vec<u8>,
+    trailing: Vec<u8>,
+    pub blocks: Vec<OwnedBlock>,
+}
+
+pub(crate) struct OwnedBlock {
+    pub kind: Signature,
+    pub size: u32,
+    pub payload: Vec<u8>,
+}
+
+impl OwnedFile {
+    fn from_file(f: &NitroFile<'_>) -> Self {
+        Self {
+            signature: f.header.signature,
+            version: f.header.version,
+            header_extension: f.header_extension().to_vec(),
+            slack: f.slack().to_vec(),
+            trailing: f.trailing.to_vec(),
+            blocks: f
+                .blocks
+                .iter()
+                .map(|b| OwnedBlock {
+                    kind: b.kind,
+                    size: b.size,
+                    payload: b.payload.to_vec(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Write a frame around already-encoded `(kind, payload)` blocks.
@@ -96,18 +197,24 @@ pub(crate) fn write_frame(frame: &Frame, blocks: &[(Signature, Vec<u8>)]) -> Vec
         .iter()
         .map(|(_, p)| BLOCK_HEADER_SIZE + p.len())
         .sum();
-    let file_size = header_size + body + frame.slack.len();
+    let from_trailing = frame.overrun.map_or(0, |o| o.from_trailing as usize);
+    let file_size = header_size + body + frame.slack.len() - from_trailing;
     let mut out = Vec::with_capacity(file_size + frame.trailing.len());
     out.extend_from_slice(&frame.signature.0);
     out.extend_from_slice(&BYTE_ORDER_LITTLE.to_le_bytes());
     out.extend_from_slice(&frame.version.to_le_bytes());
-    out.extend_from_slice(&(file_size as u32).to_le_bytes());
+    let stored_size = frame.declared_file_size.unwrap_or(file_size as u32);
+    out.extend_from_slice(&stored_size.to_le_bytes());
     out.extend_from_slice(&(header_size as u16).to_le_bytes());
     out.extend_from_slice(&(blocks.len() as u16).to_le_bytes());
     out.extend_from_slice(&frame.header_extension);
-    for (kind, payload) in blocks {
+    for (i, (kind, payload)) in blocks.iter().enumerate() {
+        let size = match frame.overrun {
+            Some(o) if i + 1 == blocks.len() => o.block_size,
+            _ => (BLOCK_HEADER_SIZE + payload.len()) as u32,
+        };
         out.extend_from_slice(&kind.0);
-        out.extend_from_slice(&((BLOCK_HEADER_SIZE + payload.len()) as u32).to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
         out.extend_from_slice(payload);
     }
     out.extend_from_slice(&frame.slack);
