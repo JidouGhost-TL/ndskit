@@ -220,6 +220,30 @@ pub fn check_named(group: &str, name: &str, d: &[u8]) -> Result<Check, String> {
                 atoms,
             })
         }
+        "PIFF" => {
+            let f = crate::piff::Piff::parse(d).map_err(s)?;
+            let mut atoms = vec![];
+            let decode = (|| -> Result<(), String> {
+                let l = f.load().map_err(s)?;
+                let t = l.textures().map_err(s)?;
+                if !t.is_empty() {
+                    atoms.push("textures".to_string());
+                }
+                for x in &t {
+                    x.to_image().map_err(s)?;
+                }
+                if let Some(fr) = l.sprite_frames() {
+                    fr.map_err(s)?;
+                    atoms.push("sprites".into());
+                }
+                Ok(())
+            })();
+            Ok(Check {
+                exact: f.to_bytes() == d,
+                decode,
+                atoms,
+            })
+        }
         _ => Err(format!("no checker for {group}")),
     }
 }

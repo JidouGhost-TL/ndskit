@@ -11,6 +11,7 @@ use ndskit::engine_gfx::gif::Gif;
 use ndskit::engine_gfx::grph::Grph;
 use ndskit::engine_gfx::nimg::{Nimg, Pixels};
 use ndskit::engine_gfx::ntex::Ntex;
+use ndskit::engine_gfx::piff::Piff;
 use ndskit::engine_gfx::rgca::Rgca;
 use ndskit::engine_gfx::vchr::{Vchr, Vpal, Vscr};
 use ndskit::g2d::CharacterData;
@@ -24,6 +25,7 @@ pub fn claims(sig: &str, data: &[u8]) -> bool {
         // A GRPH the typed reader refuses stays with the generic NITRO-framed model.
         "GRPH" => Grph::parse(data).is_ok(),
         "BLDT" => Bldt::parse(data).is_ok(),
+        "PIFF" => true,
         _ => false,
     }
 }
@@ -38,6 +40,7 @@ pub fn decode(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
         "VCHR" | "VPAL" | "VSCR" => vfile(ctx, i, data, sig),
         "GRPH" => grph(ctx, i, data),
         "BLDT" => bldt(ctx, i, data),
+        "PIFF" => piff(ctx, i, data),
         _ => unreachable!("claims() admits only the signatures handled here"),
     }
 }
@@ -552,6 +555,78 @@ fn bldt(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             json_file(ctx, &mut out, ex(o, ".json"), &json!({"tracks": tracks}));
         }
         _ => {}
+    }
+    out
+}
+
+fn piff(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-engine-gfx");
+    let o = &ctx.objs[i];
+    let f = match Piff::parse(data) {
+        Ok(f) => f,
+        Err(e) => {
+            fail(&mut out, "PIFF", e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(f.to_bytes()));
+    let l = match f.load() {
+        Ok(l) => l,
+        Err(e) => {
+            fail(&mut out, "PIFF load", e);
+            return out;
+        }
+    };
+    out.info = json!({"sections": l.sections.len(), "symbols": l.symbols.len()});
+    match l.textures() {
+        Ok(t) if !t.is_empty() => {
+            let mut index = Vec::new();
+            for (k, x) in t.iter().enumerate() {
+                match x.to_image() {
+                    Ok(img) => {
+                        let rel = ex(o, &format!(".tex{k}.png"));
+                        index.push(json!({"texture": k, "name": x.name, "file": rel,
+                                          "format": x.format, "width": x.width, "height": x.height}));
+                        png(ctx, &mut out, rel, &img);
+                    }
+                    Err(e) => fail(&mut out, "texture", e),
+                }
+            }
+            out.info["textures"] = json!(t.len());
+            json_file(
+                ctx,
+                &mut out,
+                ex(o, ".textures.json"),
+                &json!({"textures": index}),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => fail(&mut out, "TexturePool", e),
+    }
+    match l.sprite_frames() {
+        Some(Ok(frames)) => {
+            out.info["sprite_frames"] = json!(frames.len());
+            let drawn: Vec<(usize, &formatkit_core::Image)> = frames
+                .iter()
+                .enumerate()
+                .filter_map(|(k, f)| f.as_ref().map(|im| (k, im)))
+                .collect();
+            let imgs: Vec<&formatkit_core::Image> = drawn.iter().map(|x| x.1).collect();
+            if let Some((a, pos)) = atlas(&imgs, 1024, 2) {
+                png(ctx, &mut out, ex(o, ".frames.png"), &a);
+                let index: Vec<_> = drawn.iter().zip(&pos).map(|((k, im), (x, y))| {
+                    json!({"frame": k, "x": x, "y": y, "w": im.width, "h": im.height})
+                }).collect();
+                json_file(
+                    ctx,
+                    &mut out,
+                    ex(o, ".frames.json"),
+                    &json!({"atlas": ex(o, ".frames.png"), "frames": index}),
+                );
+            }
+        }
+        Some(Err(e)) => fail(&mut out, "FRAMEPOOL", e),
+        None => {}
     }
     out
 }

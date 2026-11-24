@@ -15,6 +15,7 @@ pub mod gif;
 pub mod grph;
 pub mod nimg;
 pub mod ntex;
+pub mod piff;
 mod rd;
 pub mod rgca;
 #[doc(hidden)]
