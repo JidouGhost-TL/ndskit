@@ -499,3 +499,17 @@ fn palette_slot_mask_is_lenient_and_exact() {
     let bytes = PaletteFile::new(p, None).to_bytes();
     assert!(PaletteFile::parse_with(&bytes, &lenient_options()).is_err());
 }
+
+#[test]
+fn block_declared_past_file_end_with_later_blocks_absent_is_lenient_only() {
+    let c = CharacterData::new_2d(1, 1, Bpp::Four, CharacterLayout::Character, vec![7; 32]);
+    let mut bytes = CharacterFile::new(c, None).to_bytes();
+    // dataBlocks 2, CHAR size 0x40 past the file end; fileSize is the stored length.
+    bytes[14..16].copy_from_slice(&2u16.to_le_bytes());
+    let cs = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) + 0x40;
+    bytes[20..24].copy_from_slice(&cs.to_le_bytes());
+    assert!(CharacterFile::parse(&bytes).is_err());
+    let f = CharacterFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.missing_blocks, 1);
+    assert_eq!(f.to_bytes(), bytes);
+}

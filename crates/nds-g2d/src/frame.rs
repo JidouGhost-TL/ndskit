@@ -192,6 +192,28 @@ pub(crate) fn parse_frame(
                 return finish(OwnedFile::from_file(&f), None, Some(over), signatures);
             }
         }
+        // The same, lenient only, when blocks declared after it are absent (the file ends
+        // at `fileSize` inside the declared extent of an earlier block).
+        let n = header.data_blocks as usize;
+        if options.allow_missing_blocks
+            && index + 1 < n
+            && fs <= data.len()
+            && offset + 8 <= fs
+            && offset + size as usize > fs
+        {
+            let mut patched = data.to_vec();
+            patched[14..16].copy_from_slice(&((index + 1) as u16).to_le_bytes());
+            patched[offset + 4..offset + 8].copy_from_slice(&((fs - offset) as u32).to_le_bytes());
+            if let Ok(f) = NitroFile::parse_with(&patched, options) {
+                let mut file = OwnedFile::from_file(&f);
+                file.missing_blocks = (n - index - 1) as u16;
+                let over = Overrun {
+                    block_size: size,
+                    from_trailing: 0,
+                };
+                return finish(file, None, Some(over), signatures);
+            }
+        }
     }
     Err(first.into())
 }
