@@ -45,9 +45,14 @@ fn set_json<A>(
             json!([h.category0, h.revision, h.category1])
         })
         .collect();
-    if f.anims.is_empty() {
-        coverage.insert("set:empty".into());
-    }
+    coverage.insert(
+        match f.anims.len() {
+            0 => "set:empty",
+            1 => "set:single",
+            _ => "set:multiple",
+        }
+        .into(),
+    );
     json!({
         "version": f.frame.header.version,
         "blocks": f.frame.offsets.len(),
