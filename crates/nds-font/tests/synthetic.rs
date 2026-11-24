@@ -174,6 +174,15 @@ fn lookups_follow_lists_defaults_and_alternate() {
 }
 
 #[test]
+fn missing_chars_follow_the_code_maps() {
+    let f = font(VERSION_1_1); // UTF-16: ' ', 'A', 'B', U+3000, U+3002
+    assert!(f.missing_chars("AB A\n").is_empty());
+    assert_eq!(f.missing_chars("ABC!\u{3001}C"), vec!['C', '!', '\u{3001}']);
+    assert_eq!(f.missing_chars("\u{1F600}"), vec!['\u{1F600}']); // outside 16 bits
+    assert_eq!(f.code_for_char('\u{3002}'), Some(0x3002));
+}
+
+#[test]
 fn pixels_round_trip_for_every_depth() {
     for bpp in 1..=8u8 {
         let mut g = glyphs(bpp);
