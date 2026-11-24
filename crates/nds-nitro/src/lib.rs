@@ -12,12 +12,32 @@
 //! stores `'NCLR'` as the bytes `RLCN`; other families (`BMD0`, `SDAT`) store them in
 //! reading order. [`Signature`] keeps the on-disk bytes and exposes both readings.
 //! Format crates build on [`NitroFile`]; they never re-parse the framing themselves.
+//!
+//! The default parse is strict. [`ParseOptions`] opts into three framings found in shipped
+//! files, each reported on the parsed [`NitroFile`] so a writer can reproduce it:
+//!
+//! * **Block-offset table** ([`BlockLayout::OffsetTable`]): G3D files (`BMD0`, `BTX0`,
+//!   the animation files) keep `headerSize = 16` and put `u32 offset[dataBlocks]` right
+//!   after the header, each offset pointing at a block header (`G3D_BinaryFormat.pdf`
+//!   §3.1.1). The sequential walk would read that table as a block header.
+//! * **Header-exclusive block sizes** ([`BlockSizes::ExcludeHeader`]): some early files
+//!   store each block `size` without its 8-byte block header, and `fileSize` without the
+//!   block headers too. `DataFormatRule.pdf` §3 says the size covers the header, so this is
+//!   never accepted by default.
+//! * **Swapped byte-order mark** ([`BYTE_ORDER_MARK_SWAPPED`]): archives (`NARC`) store the
+//!   mark as the bytes `FE FF`, the opposite of other NITRO-System files, while their data
+//!   stays little-endian.
 #![forbid(unsafe_code)]
 
 use std::fmt;
 
 /// `byteOrder` value of a little-endian file (all DS data).
 pub const BYTE_ORDER_LITTLE: u16 = 0xFEFF;
+/// `byteOrder` as read from a file that stores the mark as the bytes `FE FF` (the mark
+/// written big-endian) while its data is still little-endian. Archives (`NARC`) built by
+/// the SDK archiver are stored this way. Callers opt in with
+/// [`ParseOptions::allow_swapped_byte_order`] or [`NitroFile::parse_allowing`].
+pub const BYTE_ORDER_MARK_SWAPPED: u16 = 0xFFFE;
 /// Size of the common file header.
 pub const FILE_HEADER_SIZE: usize = 16;
 /// Size of a data block header.
@@ -74,6 +94,12 @@ pub enum NitroError {
     },
     /// The signature is not the one the caller expected.
     UnexpectedSignature { expected: [u8; 4], found: Signature },
+    /// An offset-table entry points before the end of the table or the previous block.
+    BlockOffset {
+        index: usize,
+        offset: usize,
+        min: usize,
+    },
 }
 
 impl fmt::Display for NitroError {
@@ -93,6 +119,12 @@ impl fmt::Display for NitroError {
                 size,
             } => {
                 write!(f, "block {index} at {offset:#x} has invalid size {size}")
+            }
+            Self::BlockOffset { index, offset, min } => {
+                write!(
+                    f,
+                    "block {index} offset {offset:#x} is before {min:#x} (table end or previous block)"
+                )
             }
             Self::UnexpectedSignature { expected, found } => {
                 write!(
@@ -143,15 +175,125 @@ pub struct Block<'a> {
     pub payload: &'a [u8],
 }
 
+/// Where the data blocks are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlockLayout {
+    /// Blocks follow each other from `headerSize` (`DataFormatRule.pdf` §3).
+    #[default]
+    Sequential,
+    /// A `u32 offset[dataBlocks]` table sits at `headerSize` and each entry is the file
+    /// offset of a block header (G3D, `G3D_BinaryFormat.pdf` §3.1.1). Blocks must appear in
+    /// table order without overlapping; bytes between them are reported by
+    /// [`NitroFile::gap_before`].
+    OffsetTable,
+}
+
+/// What a block header's `size` (and the file header's `fileSize`) counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlockSizes {
+    /// `size` includes the 8-byte block header (the documented rule).
+    #[default]
+    IncludeHeader,
+    /// `size` is the payload length only, and `fileSize` leaves out every block header
+    /// (`fileSize = headerSize + Σ payload`). Found in one title's early G2D files.
+    ExcludeHeader,
+}
+
+impl BlockSizes {
+    /// The `size` value to store for a block with `payload_len` payload bytes.
+    pub fn stored_size(self, payload_len: usize) -> usize {
+        match self {
+            Self::IncludeHeader => BLOCK_HEADER_SIZE + payload_len,
+            Self::ExcludeHeader => payload_len,
+        }
+    }
+
+    /// The `fileSize` value to store for a file `physical_len` bytes long with
+    /// `blocks` data blocks.
+    pub fn stored_file_size(self, physical_len: usize, blocks: usize) -> usize {
+        match self {
+            Self::IncludeHeader => physical_len,
+            Self::ExcludeHeader => physical_len - BLOCK_HEADER_SIZE * blocks,
+        }
+    }
+}
+
+/// Opt-in relaxations of the strict framing. `ParseOptions::default()` is strict and is
+/// what [`NitroFile::parse`] uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ParseOptions {
+    /// Accept [`BYTE_ORDER_MARK_SWAPPED`] as well as [`BYTE_ORDER_LITTLE`]. The data is
+    /// read little-endian either way; [`NitroFile::byte_order_swapped`] reports it.
+    pub allow_swapped_byte_order: bool,
+    /// How to find the blocks.
+    pub layout: BlockLayout,
+    /// When the documented (header-inclusive) block sizes do not frame the file, retry with
+    /// [`BlockSizes::ExcludeHeader`]. The retry must account for every byte up to
+    /// `fileSize + 8 × dataBlocks` exactly, otherwise the strict error is returned.
+    pub lenient_block_sizes: bool,
+}
+
+impl ParseOptions {
+    /// The strict default.
+    pub fn strict() -> Self {
+        Self::default()
+    }
+
+    /// G3D framing: a block-offset table after the 16-byte header.
+    pub fn offset_table() -> Self {
+        Self {
+            layout: BlockLayout::OffsetTable,
+            ..Self::default()
+        }
+    }
+
+    /// Also accept the swapped byte-order mark.
+    pub fn with_swapped_byte_order(mut self) -> Self {
+        self.allow_swapped_byte_order = true;
+        self
+    }
+
+    /// Also accept header-exclusive block sizes.
+    pub fn with_lenient_block_sizes(mut self) -> Self {
+        self.lenient_block_sizes = true;
+        self
+    }
+
+    fn byte_orders(&self) -> &'static [u16] {
+        if self.allow_swapped_byte_order {
+            &[BYTE_ORDER_LITTLE, BYTE_ORDER_MARK_SWAPPED]
+        } else {
+            &[BYTE_ORDER_LITTLE]
+        }
+    }
+}
+
+impl Block<'_> {
+    /// Offset just past the block (header plus payload) within the file.
+    pub fn end(&self) -> usize {
+        self.offset + BLOCK_HEADER_SIZE + self.payload.len()
+    }
+
+    /// The whole block: header and payload.
+    pub fn bytes<'f>(&self, file: &NitroFile<'f>) -> &'f [u8] {
+        &file.bytes[self.offset..self.end()]
+    }
+}
+
 /// A framed NITRO-System file borrowed from a buffer.
 #[derive(Debug, Clone)]
 pub struct NitroFile<'a> {
     pub header: FileHeader,
     pub blocks: Vec<Block<'a>>,
-    /// The file bytes, `fileSize` long.
+    /// The file bytes: `fileSize` long, or `fileSize + 8 × dataBlocks` with
+    /// [`BlockSizes::ExcludeHeader`].
     pub bytes: &'a [u8],
-    /// Bytes after `fileSize` in the buffer (alignment padding, usually empty).
+    /// Bytes after the file in the buffer (alignment padding, usually empty).
     pub trailing: &'a [u8],
+    /// How the blocks were found.
+    pub layout: BlockLayout,
+    /// What the stored block sizes count.
+    pub block_sizes: BlockSizes,
 }
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
@@ -162,8 +304,14 @@ fn u32_at(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 
-/// Read only the file header (cheap sniffing).
+/// Read only the file header (cheap sniffing). Strict: `byteOrder` must be 0xFEFF.
 pub fn read_header(data: &[u8]) -> Result<FileHeader, NitroError> {
+    read_header_allowing(data, &[BYTE_ORDER_LITTLE])
+}
+
+/// [`read_header`], accepting any `byteOrder` value in `byte_orders` (for example
+/// [`BYTE_ORDER_LITTLE`] and [`BYTE_ORDER_MARK_SWAPPED`]).
+pub fn read_header_allowing(data: &[u8], byte_orders: &[u16]) -> Result<FileHeader, NitroError> {
     if data.len() < FILE_HEADER_SIZE {
         return Err(NitroError::Truncated {
             what: "file header",
@@ -179,7 +327,7 @@ pub fn read_header(data: &[u8]) -> Result<FileHeader, NitroError> {
         header_size: u16_at(data, 12),
         data_blocks: u16_at(data, 14),
     };
-    if header.byte_order != BYTE_ORDER_LITTLE {
+    if !byte_orders.contains(&header.byte_order) {
         return Err(NitroError::ByteOrder(header.byte_order));
     }
     Ok(header)
@@ -203,36 +351,103 @@ pub fn looks_like_nitro(data: &[u8]) -> bool {
 
 impl<'a> NitroFile<'a> {
     /// Parse the framing: file header, then `dataBlocks` blocks starting at `headerSize`.
+    /// Strict; see [`NitroFile::parse_with`] for the opt-in relaxations.
     pub fn parse(data: &'a [u8]) -> Result<Self, NitroError> {
-        let header = read_header(data)?;
+        Self::parse_with(data, &ParseOptions::strict())
+    }
+
+    /// [`NitroFile::parse`], accepting any `byteOrder` value in `byte_orders` (for
+    /// example [`BYTE_ORDER_MARK_SWAPPED`]); the data is little-endian either way.
+    pub fn parse_allowing(data: &'a [u8], byte_orders: &[u16]) -> Result<Self, NitroError> {
+        let header = read_header_allowing(data, byte_orders)?;
+        Self::frame(
+            data,
+            header,
+            BlockLayout::Sequential,
+            BlockSizes::IncludeHeader,
+        )
+    }
+
+    /// Parse with opt-in relaxations of the framing rules.
+    pub fn parse_with(data: &'a [u8], options: &ParseOptions) -> Result<Self, NitroError> {
+        let header = read_header_allowing(data, options.byte_orders())?;
+        match Self::frame(data, header, options.layout, BlockSizes::IncludeHeader) {
+            Ok(f) => Ok(f),
+            Err(strict) if options.lenient_block_sizes => {
+                match Self::frame(data, header, options.layout, BlockSizes::ExcludeHeader) {
+                    Ok(f) if f.slack().is_empty() => Ok(f),
+                    _ => Err(strict),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn frame(
+        data: &'a [u8],
+        header: FileHeader,
+        layout: BlockLayout,
+        sizes: BlockSizes,
+    ) -> Result<Self, NitroError> {
         let hs = header.header_size as usize;
         if hs < FILE_HEADER_SIZE || hs > data.len() {
             return Err(NitroError::HeaderSize(header.header_size));
         }
-        let fs = header.file_size as usize;
-        if fs > data.len() || fs < hs {
+        let n = header.data_blocks as usize;
+        let extra = match sizes {
+            BlockSizes::IncludeHeader => 0,
+            BlockSizes::ExcludeHeader => BLOCK_HEADER_SIZE * n,
+        };
+        let fs = header.file_size as usize + extra;
+        if fs > data.len() || (header.file_size as usize) < hs {
             return Err(NitroError::FileSize {
                 declared: header.file_size,
                 have: data.len(),
             });
         }
         let bytes = &data[..fs];
-        let mut blocks = Vec::with_capacity(header.data_blocks as usize);
-        let mut off = hs;
-        for index in 0..header.data_blocks as usize {
-            if off + BLOCK_HEADER_SIZE > fs {
+        let table_end = match layout {
+            BlockLayout::Sequential => hs,
+            BlockLayout::OffsetTable => hs + 4 * n,
+        };
+        if table_end > fs {
+            return Err(NitroError::Truncated {
+                what: "block offset table",
+                need: table_end,
+                have: fs,
+            });
+        }
+        let mut blocks = Vec::with_capacity(n);
+        let mut off = table_end;
+        for index in 0..n {
+            if layout == BlockLayout::OffsetTable {
+                let at = u32_at(bytes, hs + 4 * index) as usize;
+                if at < off {
+                    return Err(NitroError::BlockOffset {
+                        index,
+                        offset: at,
+                        min: off,
+                    });
+                }
+                off = at;
+            }
+            if off.checked_add(BLOCK_HEADER_SIZE).is_none_or(|e| e > fs) {
                 return Err(NitroError::Truncated {
                     what: "block header",
-                    need: off + BLOCK_HEADER_SIZE,
+                    need: off.saturating_add(BLOCK_HEADER_SIZE),
                     have: fs,
                 });
             }
             let kind = Signature([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
             let size = u32_at(bytes, off + 4);
-            let end = off.checked_add(size as usize).filter(|&e| e <= fs);
-            let end = match end {
-                Some(e) if size as usize >= BLOCK_HEADER_SIZE => e,
-                _ => {
+            let extent = match sizes {
+                BlockSizes::IncludeHeader if (size as usize) < BLOCK_HEADER_SIZE => None,
+                BlockSizes::IncludeHeader => Some(size as usize),
+                BlockSizes::ExcludeHeader => (size as usize).checked_add(BLOCK_HEADER_SIZE),
+            };
+            let end = match extent.and_then(|x| off.checked_add(x)).filter(|&e| e <= fs) {
+                Some(e) => e,
+                None => {
                     return Err(NitroError::BlockSize {
                         index,
                         offset: off,
@@ -253,6 +468,8 @@ impl<'a> NitroFile<'a> {
             blocks,
             bytes,
             trailing: &data[fs..],
+            layout,
+            block_sizes: sizes,
         })
     }
 
@@ -278,14 +495,39 @@ impl<'a> NitroFile<'a> {
         &self.bytes[FILE_HEADER_SIZE..self.header.header_size as usize]
     }
 
-    /// Bytes after the last block and before `fileSize` (normally empty).
+    /// Bytes after the last block and before the end of the file (normally empty).
     pub fn slack(&self) -> &'a [u8] {
         let end = self
             .blocks
             .last()
-            .map(|b| b.offset + b.size as usize)
-            .unwrap_or(self.header.header_size as usize);
+            .map(Block::end)
+            .unwrap_or(self.blocks_start());
         &self.bytes[end..]
+    }
+
+    /// True when the file stores the byte-order mark as [`BYTE_ORDER_MARK_SWAPPED`].
+    pub fn byte_order_swapped(&self) -> bool {
+        self.header.byte_order == BYTE_ORDER_MARK_SWAPPED
+    }
+
+    /// Where block data may start: `headerSize`, plus the offset table in
+    /// [`BlockLayout::OffsetTable`].
+    pub fn blocks_start(&self) -> usize {
+        let hs = self.header.header_size as usize;
+        match self.layout {
+            BlockLayout::Sequential => hs,
+            BlockLayout::OffsetTable => hs + 4 * self.blocks.len(),
+        }
+    }
+
+    /// Bytes before block `index`: after the offset table (or the previous block) and before
+    /// the block header. Always empty in [`BlockLayout::Sequential`].
+    pub fn gap_before(&self, index: usize) -> &'a [u8] {
+        let start = match index {
+            0 => self.blocks_start(),
+            i => self.blocks[i - 1].end(),
+        };
+        &self.bytes[start..self.blocks[index].offset]
     }
 }
 
@@ -312,5 +554,38 @@ pub fn write_file(signature: Signature, version: u16, blocks: &[(Signature, &[u8
         out.extend_from_slice(&((BLOCK_HEADER_SIZE + payload.len()) as u32).to_le_bytes());
         out.extend_from_slice(payload);
     }
+    out
+}
+
+/// Write a file in [`BlockLayout::OffsetTable`] framing: the 16-byte `header` (with
+/// `fileSize` and `dataBlocks` recomputed and `headerSize` set to 16), the block-offset
+/// table, then for each block its leading gap and its whole bytes (block header included),
+/// then `slack`. Byte-exact for any file [`NitroFile::parse_with`] reads with
+/// [`ParseOptions::offset_table`] and a 16-byte header.
+pub fn write_offset_table_file(
+    header: FileHeader,
+    blocks: &[(&[u8], &[u8])],
+    slack: &[u8],
+) -> Vec<u8> {
+    let n = blocks.len();
+    let base = FILE_HEADER_SIZE + 4 * n;
+    let mut body = Vec::new();
+    let mut offsets = Vec::with_capacity(n);
+    for (gap, block) in blocks {
+        body.extend_from_slice(gap);
+        offsets.push((base + body.len()) as u32);
+        body.extend_from_slice(block);
+    }
+    body.extend_from_slice(slack);
+    let mut h = header;
+    h.header_size = FILE_HEADER_SIZE as u16;
+    h.data_blocks = n as u16;
+    h.file_size = (base + body.len()) as u32;
+    let mut out = Vec::with_capacity(base + body.len());
+    out.extend_from_slice(&h.to_bytes());
+    for o in offsets {
+        out.extend_from_slice(&o.to_le_bytes());
+    }
+    out.extend_from_slice(&body);
     out
 }
