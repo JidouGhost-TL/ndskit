@@ -133,6 +133,17 @@ pub fn parse_nenr(data: &[u8]) -> Result<Nenr> {
     parse_nenr_with(data, &ParseOptions::strict())
 }
 
+/// The framing variants found in shipped cell files beyond the documented rule, for a
+/// second parse after the strict one fails: header-exclusive block sizes (with the early
+/// converter's bank quirks), the zero byte-order mark and declared trailing blocks that
+/// are absent. Each is kept in the model and written back exactly.
+pub fn lenient_options() -> ParseOptions {
+    ParseOptions::strict()
+        .with_lenient_block_sizes()
+        .with_zero_byte_order()
+        .with_missing_blocks()
+}
+
 /// [`parse_ncer`] with opt-in framing relaxations (see [`G2dFile::parse_with`]).
 pub fn parse_ncer_with(data: &[u8], options: &ParseOptions) -> Result<Ncer> {
     G2dFile::parse_with(data, *b"NCER", options)

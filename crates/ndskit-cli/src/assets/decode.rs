@@ -89,6 +89,12 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// glTF export options: textures through the compressing PNG encoder at the
+    /// output's PNG level.
+    pub fn gltf_opts(&self) -> g3d::gltf::ExportOptions {
+        g3d::gltf::ExportOptions::compressed(self.opts.png_level)
+    }
+
     pub fn bytes(&self, i: usize) -> &[u8] {
         self.objs[i].content.bytes(self.rom)
     }
@@ -141,9 +147,18 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     let o = &ctx.objs[i];
     let data = ctx.bytes(i);
     let sig = o.sig.as_str();
+    if data.is_empty() {
+        // Nothing to decode, whatever the name says.
+        return Outcome {
+            status: "unsupported",
+            info: json!({"empty": true}),
+            ..Default::default()
+        };
+    }
     let mut out = match sig {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
+        "CONCAT" => concat(ctx, i),
         "SDAT" => sdat(ctx, i, data),
         "NCLR" | "NCPR" => nclr(ctx, i, data),
         "NCGR" | "NCBR" => ncgr(ctx, i, data),
@@ -166,6 +181,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
             "nbfp" | "nbfc" | "nbfs" => super::legacy::nbf(ctx, i, data),
             "ntft" | "ntfp" | "ntfi" => super::legacy::ntf(ctx, i, data),
             _ => super::legacy::media(ctx, i, data)
+                .or_else(|| super::text::text(ctx, i, data))
                 .or_else(|| {
                     ndskit::nitro::looks_like_nitro(data)
                         .then(|| super::legacy::framed(ctx, i, data))
@@ -189,6 +205,15 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
 
 pub(super) fn png(ctx: &Ctx, out: &mut Outcome, rel: String, img: &Image) {
     match ctx.sink.png(&rel, img) {
+        Ok(()) => out.exports.push(rel),
+        Err(e) => out.errors.push(format!("write {rel}: {e}")),
+    }
+}
+
+/// Write `data` without re-encoding embedded PNGs (glTF built with
+/// [`Ctx::gltf_opts`] already has compressed textures).
+pub(super) fn file_as_is(ctx: &Ctx, out: &mut Outcome, rel: String, data: &[u8]) {
+    match ctx.sink.write(&rel, data) {
         Ok(()) => out.exports.push(rel),
         Err(e) => out.errors.push(format!("write {rel}: {e}")),
     }
@@ -302,6 +327,15 @@ fn banner(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     out
 }
 
+/// Back-to-back NITRO-System files: the members are their own rows.
+fn concat(ctx: &Ctx, i: usize) -> Outcome {
+    let mut out = Outcome::new("ndskit");
+    out.status = "container";
+    let members = ctx.objs.iter().filter(|o| o.parent == Some(i)).count();
+    out.info = json!({"members": members});
+    out
+}
+
 fn narc(ctx: &Ctx, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-narc");
     out.status = "container";
@@ -337,10 +371,80 @@ fn sdat(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 
 // ------------------------------------------------------------------ 2D
 
+/// Parse strictly, then once more with the format crate's documented framing variants
+/// (`lenient`). The flag is true when only the second reading succeeded; the strict
+/// error is returned when neither does.
+fn strict_then<T, E>(
+    parse: impl Fn(&g2d::ParseOptions) -> Result<T, E>,
+    lenient: g2d::ParseOptions,
+) -> Result<(T, bool), E> {
+    match parse(&g2d::ParseOptions::strict()) {
+        Ok(v) => Ok((v, false)),
+        Err(e) => parse(&lenient).map(|v| (v, true)).map_err(|_| e),
+    }
+}
+
+fn parse_palette(d: &[u8]) -> Result<(PaletteFile, bool), g2d::G2dError> {
+    strict_then(|o| PaletteFile::parse_with(d, o), g2d::lenient_options())
+}
+
+fn parse_chars(d: &[u8]) -> Result<(CharacterFile, bool), g2d::G2dError> {
+    strict_then(|o| CharacterFile::parse_with(d, o), g2d::lenient_options())
+}
+
+fn parse_screen(d: &[u8]) -> Result<(ScreenFile, bool), g2d::G2dError> {
+    strict_then(|o| ScreenFile::parse_with(d, o), g2d::lenient_options())
+}
+
+fn parse_ncer(d: &[u8]) -> Result<(g2d_cell::Ncer, bool), g2d_cell::Error> {
+    strict_then(
+        |o| g2d_cell::parse_ncer_with(d, o),
+        g2d_cell::lenient_options(),
+    )
+}
+
+/// The framing variants a G2D image file was read with (empty for the documented rule).
+fn frame_variants(f: &g2d::Frame) -> Vec<String> {
+    let mut v = Vec::new();
+    if f.byte_order != ndskit::nitro::BYTE_ORDER_LITTLE {
+        v.push(format!("byte-order:{:04x}", f.byte_order));
+    }
+    if f.missing_blocks > 0 {
+        v.push(format!("missing-blocks:{}", f.missing_blocks));
+    }
+    v
+}
+
+/// The framing variants a cell file was read with.
+fn cell_variants<B>(f: &g2d_cell::G2dFile<B>) -> Vec<String> {
+    let mut v = Vec::new();
+    if f.byte_order != ndskit::nitro::BYTE_ORDER_LITTLE {
+        v.push(format!("byte-order:{:04x}", f.byte_order));
+    }
+    if f.missing_blocks > 0 {
+        v.push(format!("missing-blocks:{}", f.missing_blocks));
+    }
+    if f.block_sizes != ndskit::nitro::BlockSizes::IncludeHeader {
+        v.push("block-sizes:exclude-header".into());
+    }
+    v
+}
+
+/// Record the framing variants in the row's info.
+fn note_variants(out: &mut Outcome, variants: Vec<String>) {
+    if variants.is_empty() {
+        return;
+    }
+    if !out.info.is_object() {
+        out.info = json!({});
+    }
+    out.info["framing_variants"] = json!(variants);
+}
+
 fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d");
-    match PaletteFile::parse(data) {
-        Ok(p) => {
+    match parse_palette(data) {
+        Ok((p, _)) => {
             let colors = p.expanded_colors();
             let pd = p.palette();
             out.info = json!({
@@ -352,6 +456,7 @@ fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 Err(e) => err(&mut out, "swatch", e),
             }
             verify(&mut out, ctx, data, Ok(p.to_bytes()));
+            note_variants(&mut out, frame_variants(&p.frame));
         }
         Err(e) => err(&mut out, "NCLR", e),
     }
@@ -360,10 +465,10 @@ fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 
 /// The palette for `i`: a paired NCLR (or `nbfp` for headerless data).
 fn palette_for(ctx: &Ctx, i: usize, sigs: &[&str]) -> Option<(Vec<u16>, PaletteFileOrRaw, Pick)> {
-    for pick in pair::rank(ctx, i, sigs) {
+    for pick in pair::rank_best(ctx, i, sigs) {
         let d = ctx.bytes(pick.idx);
         if ctx.objs[pick.idx].sig == "NCLR" || ctx.objs[pick.idx].sig == "NCPR" {
-            if let Ok(p) = PaletteFile::parse(d) {
+            if let Ok((p, _)) = parse_palette(d) {
                 return Some((
                     p.expanded_colors(),
                     PaletteFileOrRaw::File(Box::new(p)),
@@ -388,8 +493,8 @@ enum PaletteFileOrRaw {
 
 fn ncgr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d");
-    let cf = match CharacterFile::parse(data) {
-        Ok(c) => c,
+    let cf = match parse_chars(data) {
+        Ok((c, _)) => c,
         Err(e) => {
             err(&mut out, "NCGR", e);
             return out;
@@ -401,7 +506,9 @@ fn ncgr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         "bpp": match chars.bpp() { Bpp::Four => 4, Bpp::Eight => 8 },
         "chars": chars.char_count(), "size_in_chars": chars.size_in_chars(),
         "mapping_1d": chars.mapping.is_1d(), "vram_transfer": chars.is_vram_transfer(),
+        "compressed_set": chars.is_compressed_set(), "pixel_format": format!("{:?}", chars.pixel_format),
     });
+    note_variants(&mut out, frame_variants(&cf.frame));
     sheet(ctx, &mut out, i, chars, &["NCLR", "NCPR"]);
     out
 }
@@ -423,37 +530,81 @@ fn sheet(ctx: &Ctx, out: &mut Outcome, i: usize, chars: &CharacterData, pal_sigs
     }
 }
 
-/// Character data paired with `i`, choosing among the nearest candidates the one that
-/// leaves the fewest characters missing (`missing` scores a candidate).
+/// What a screen needs from its character data (for skipping incompatible candidates and
+/// for the title-wide fit).
+#[derive(Clone, Copy)]
+struct CharNeed {
+    bpp: Bpp,
+    /// Characters the screen names (highest name + 1).
+    chars: usize,
+}
+
+/// Bit depth and character count from a character file's `CHAR` header, without parsing
+/// the whole file.
+fn peek_chars(d: &[u8]) -> Option<(Bpp, usize)> {
+    let hs = u16::from_le_bytes(d.get(12..14)?.try_into().ok()?) as usize;
+    let b = d.get(hs..hs + 32)?;
+    if &b[..4] != b"RAHC" {
+        return None;
+    }
+    let bpp = match u32::from_le_bytes(b[12..16].try_into().ok()?) {
+        3 => Bpp::Four,
+        1 | 4 | 6 => Bpp::Eight,
+        _ => return None,
+    };
+    let size = u32::from_le_bytes(b[24..28].try_into().ok()?) as usize;
+    Some((bpp, size / bpp.char_bytes()))
+}
+
+fn load_chars(ctx: &Ctx, j: usize) -> Option<CharacterData> {
+    let d = ctx.bytes(j);
+    if ctx.objs[j].sig.starts_with("NC") {
+        parse_chars(d).ok().map(|(c, _)| c.characters().clone())
+    } else {
+        Some(CharacterData::new_1d(
+            Bpp::Four,
+            Mapping::Char1d32k,
+            d.to_vec(),
+        ))
+    }
+}
+
+/// Character data paired with `i`: same-name candidates when there are any, otherwise
+/// the nearest few, choosing the one that leaves the fewest characters missing
+/// (`missing` scores a candidate). With a `need`, candidates of the wrong bit depth are
+/// skipped and, when no candidate fits exactly, a title-wide fit is tried. Returns the
+/// data, the pick and its missing count.
 fn chars_for(
     ctx: &Ctx,
     i: usize,
     sigs: &[&str],
+    need: Option<CharNeed>,
     mut missing: impl FnMut(&CharacterData) -> usize,
-) -> Option<(CharacterData, Pick)> {
-    let ranked = pair::rank(ctx, i, sigs);
-    let basename: Vec<Pick> = ranked
+) -> Option<(CharacterData, Pick, usize)> {
+    let ranked = pair::rank_best(ctx, i, sigs);
+    let named: Vec<Pick> = ranked
         .iter()
-        .filter(|p| p.how == "basename")
+        .filter(|p| p.how == "basename" || p.how == "title-basename")
         .copied()
         .collect();
-    let pool: Vec<Pick> = if basename.is_empty() {
-        ranked.into_iter().take(6).collect()
+    // Same-name candidates are trusted on their name (some screens declare a color mode
+    // their character data does not match); others must have the needed bit depth.
+    let by_name = !named.is_empty();
+    let pool: Vec<Pick> = if by_name {
+        named
     } else {
-        basename
+        ranked.into_iter().take(6).collect()
     };
     let many = pool.len() > 1;
+    let tried: Vec<usize> = pool.iter().map(|p| p.idx).collect();
     let mut best: Option<(usize, CharacterData, Pick)> = None;
     for pick in pool {
-        let d = ctx.bytes(pick.idx);
-        let chars = if ctx.objs[pick.idx].sig.starts_with("NC") {
-            match CharacterFile::parse(d) {
-                Ok(c) => c.characters().clone(),
-                Err(_) => continue,
-            }
-        } else {
-            CharacterData::new_1d(Bpp::Four, Mapping::Char1d32k, d.to_vec())
+        let Some(chars) = load_chars(ctx, pick.idx) else {
+            continue;
         };
+        if !by_name && need.is_some_and(|n| n.bpp != chars.bpp()) {
+            continue;
+        }
         let m = missing(&chars);
         if best.as_ref().is_none_or(|b| m < b.0) {
             best = Some((m, chars, pick));
@@ -462,18 +613,68 @@ fn chars_for(
             break;
         }
     }
-    best.map(|(_, c, mut p)| {
+    // Same-name candidates are never replaced by a fit found elsewhere.
+    if let Some(n) = need.filter(|_| !by_name && best.as_ref().is_none_or(|b| b.0 > 0)) {
+        if let Some(fit) = title_fit(ctx, i, sigs, n, &tried, &mut missing) {
+            best = Some(fit);
+        }
+    }
+    best.map(|(m, c, mut p)| {
         if many && p.how == "nearest" {
             p.how = "best-fit";
         }
-        (c, p)
+        (c, p, m)
     })
+}
+
+/// Title-wide character files of the needed bit depth whose character count is exactly
+/// what the screen names (the highest name + 1: a converter that writes one character
+/// file per screen stores just the characters it uses), nearest by shared directory
+/// names first; the first that leaves no character missing.
+fn title_fit(
+    ctx: &Ctx,
+    i: usize,
+    sigs: &[&str],
+    need: CharNeed,
+    tried: &[usize],
+    missing: &mut impl FnMut(&CharacterData) -> usize,
+) -> Option<(usize, CharacterData, Pick)> {
+    let me = &ctx.objs[i].path;
+    let mut cands: Vec<(usize, usize)> = sigs
+        .iter()
+        .filter(|s| s.starts_with("NC"))
+        .flat_map(|s| ctx.by_sig.get(s).map(Vec::as_slice).unwrap_or(&[]))
+        .copied()
+        .filter(|j| *j != i && !tried.contains(j))
+        .filter_map(|j| {
+            let (bpp, n) = peek_chars(ctx.bytes(j))?;
+            (bpp == need.bpp && n == need.chars)
+                .then(|| (usize::MAX - pair::shared_dirs(me, &ctx.objs[j].path), j))
+        })
+        .collect();
+    cands.sort_unstable();
+    for (_, j) in cands.into_iter().take(8) {
+        let Some(chars) = load_chars(ctx, j) else {
+            continue;
+        };
+        if chars.bpp() == need.bpp && missing(&chars) == 0 {
+            return Some((
+                0,
+                chars,
+                Pick {
+                    idx: j,
+                    how: "title-fit",
+                },
+            ));
+        }
+    }
+    None
 }
 
 fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d");
-    let sf = match ScreenFile::parse(data) {
-        Ok(s) => s,
+    let sf = match parse_screen(data) {
+        Ok((s, _)) => s,
         Err(e) => {
             err(&mut out, "NSCR", e);
             return out;
@@ -485,6 +686,7 @@ fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         "width": s.width, "height": s.height, "format": format!("{:?}", s.format),
         "color_mode": format!("{:?}", s.color_mode),
     });
+    note_variants(&mut out, frame_variants(&sf.frame));
     compose(ctx, &mut out, i, s, &["NCGR", "NCBR"], &["NCLR", "NCPR"]);
     out
 }
@@ -502,8 +704,20 @@ fn compose(
         .as_ref()
         .map(|p| p.0.clone())
         .unwrap_or_else(|| grey(256));
-    let chars = if s.format.is_character_based() {
-        chars_for(ctx, i, char_sigs, |c| {
+    let need = CharNeed {
+        bpp: match (s.format, s.color_mode) {
+            (g2d::ScreenFormat::Text, g2d::ColorMode::Color16x16) => Bpp::Four,
+            _ => Bpp::Eight,
+        },
+        chars: s
+            .entries()
+            .iter()
+            .map(|e| e.char_name as usize + 1)
+            .max()
+            .unwrap_or(0),
+    };
+    let mut chars = if s.format.is_character_based() {
+        chars_for(ctx, i, char_sigs, Some(need), |c| {
             g2d::render_screen(s, Some(c), &colors, PaletteOptions::default())
                 .map(|r| r.missing_chars)
                 .unwrap_or(usize::MAX)
@@ -511,6 +725,15 @@ fn compose(
     } else {
         None
     };
+    // A guessed pairing that leaves characters missing is not rendered: it is recorded
+    // as rejected instead.
+    let mut rejected = Value::Null;
+    if let Some((_, pick, m)) = &chars {
+        if *m > 0 && pick.confidence() == "low" {
+            rejected = json!({"characters": pick.json(ctx), "missing_chars": m});
+            chars = None;
+        }
+    }
     let conf = pair::combine(&[
         chars.as_ref().map(|c| c.1.confidence()),
         pal.as_ref().map(|p| p.2.confidence()),
@@ -522,9 +745,16 @@ fn compose(
     });
     if s.format.is_character_based() && chars.is_none() {
         pairing["confidence"] = json!("none");
+        pairing["needs"] =
+            json!({"bpp": match need.bpp { Bpp::Four => 4, Bpp::Eight => 8 }, "chars": need.chars});
+        let msg = if rejected.is_null() {
+            "no character data to compose the screen"
+        } else {
+            "no character data fits the screen"
+        };
+        pairing["rejected"] = rejected;
         out.pairing = pairing;
-        out.errors
-            .push("no character data to compose the screen".into());
+        out.errors.push(msg.into());
         return;
     }
     match g2d::render_screen(
@@ -536,6 +766,10 @@ fn compose(
         Ok(r) => {
             pairing["missing_chars"] = json!(r.missing_chars);
             pairing["missing_colors"] = json!(r.missing_colors);
+            if let Some((c, _, _)) = &chars {
+                pairing["needs"] = json!({"bpp": match need.bpp { Bpp::Four => 4, Bpp::Eight => 8 }, "chars": need.chars});
+                pairing["char_count"] = json!(c.char_count());
+            }
             png(ctx, out, ex(&ctx.objs[i], ".screen.png"), &r.image);
         }
         Err(e) => err(out, "screen", e),
@@ -554,7 +788,7 @@ fn cell_gfx(
         return None;
     };
     let pf = *pf;
-    let (chars, cpick) = chars_for(ctx, i, &["NCGR", "NCBR"], |c| {
+    let (chars, cpick, _) = chars_for(ctx, i, &["NCGR", "NCBR"], None, |c| {
         let gfx = cell_render::Graphics {
             chars: c,
             palette: pf.palette(),
@@ -573,8 +807,8 @@ fn cell_gfx(
 
 fn ncer(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d-cell");
-    let f = match g2d_cell::parse_ncer(data) {
-        Ok(f) => f,
+    let f = match parse_ncer(data) {
+        Ok((f, _)) => f,
         Err(e) => {
             err(&mut out, "NCER", e);
             return out;
@@ -589,6 +823,7 @@ fn ncer(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         &g2d_cell::json::ncer_json(&f),
     );
     out.info = json!({"cells": f.bank.cells.len()});
+    note_variants(&mut out, cell_variants(&f));
     let Some((chars, pf, pairing)) = cell_gfx(ctx, i, &f.bank) else {
         out.pairing = json!({"confidence": "none"});
         return out;
@@ -626,8 +861,11 @@ fn ncer(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 
 fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d-cell");
-    let f = match g2d_cell::parse_nanr(data) {
-        Ok(f) => f,
+    let f = match strict_then(
+        |o| g2d_cell::parse_nanr_with(data, o),
+        g2d_cell::lenient_options(),
+    ) {
+        Ok((f, _)) => f,
         Err(e) => {
             err(&mut out, "NANR", e);
             return out;
@@ -642,10 +880,11 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         &g2d_cell::json::nanr_json(&f),
     );
     out.info = json!({"sequences": f.bank.sequences.len()});
+    note_variants(&mut out, cell_variants(&f));
     // The cell bank this animation plays.
     let mut ncer = None;
     for pick in pair::rank(ctx, i, &["NCER"]) {
-        if let Ok(c) = g2d_cell::parse_ncer(ctx.bytes(pick.idx)) {
+        if let Ok((c, _)) = parse_ncer(ctx.bytes(pick.idx)) {
             ncer = Some((c, pick, pick.idx));
             break;
         }
@@ -677,10 +916,9 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             }
         }
     }
-    // One atlas row per sequence (wrapping when long).
-    let mut rows: Vec<Image> = Vec::new();
-    let mut index = Vec::new();
-    let mut y = 0u32;
+    // One atlas row per sequence (wrapping when long); rows are packed into as many
+    // atlases as needed to keep each under the pixel cap.
+    let mut rows: Vec<(usize, Image, Vec<Value>)> = Vec::new();
     let mut k = 0;
     while k < frames.len() {
         let si = frames[k].0;
@@ -694,71 +932,123 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 .iter()
                 .zip(&pos)
                 .map(|(f, (x, yy))| {
-                    json!({"frame": f.1, "duration": f.2, "x": x, "y": y + yy,
-                                           "w": f.3.width, "h": f.3.height})
+                    json!({"frame": f.1, "duration": f.2, "x": x, "y": yy,
+                           "w": f.3.width, "h": f.3.height})
                 })
                 .collect();
-            index.push(json!({"sequence": si, "frames": fr}));
-            y += row.height + 2;
-            rows.push(row);
+            rows.push((si, row, fr));
         }
         k = end;
     }
-    let refs: Vec<&Image> = rows.iter().collect();
-    let total_h: u64 = rows.iter().map(|r| r.height as u64 + 2).sum();
-    let w = rows.iter().map(|r| r.width).max().unwrap_or(0);
-    if !rows.is_empty() && (w as u64) * total_h <= 64 << 20 {
+    let mut sheets: Vec<Vec<usize>> = Vec::new();
+    let (mut cur, mut cur_w, mut cur_h) = (Vec::new(), 0u64, 0u64);
+    let mut oversized = 0;
+    for (ri, (_, row, _)) in rows.iter().enumerate() {
+        let (w, h) = (row.width as u64, row.height as u64 + 2);
+        if w * h > MAX_ATLAS_PX {
+            oversized += 1;
+            continue;
+        }
+        if !cur.is_empty() && cur_w.max(w) * (cur_h + h) > MAX_ATLAS_PX {
+            sheets.push(std::mem::take(&mut cur));
+            (cur_w, cur_h) = (0, 0);
+        }
+        cur.push(ri);
+        cur_w = cur_w.max(w);
+        cur_h += h;
+    }
+    if !cur.is_empty() {
+        sheets.push(cur);
+    }
+    let mut index = Vec::new();
+    let mut atlases = Vec::new();
+    for (n, sheet) in sheets.iter().enumerate() {
+        let name = if n == 0 {
+            ex(o, ".frames.png")
+        } else {
+            ex(o, &format!(".frames.{n}.png"))
+        };
+        let w = sheet.iter().map(|&r| rows[r].1.width).max().unwrap_or(0);
+        let total_h: u32 = sheet.iter().map(|&r| rows[r].1.height + 2).sum();
         let mut a = Image {
             width: w,
-            height: total_h as u32,
-            rgba: vec![0; (w as u64 * total_h * 4) as usize],
+            height: total_h,
+            rgba: vec![0; w as usize * total_h as usize * 4],
         };
-        let mut yy = 0;
-        for r in refs {
-            blit(&mut a, r, 0, yy);
-            yy += r.height + 2;
+        let mut y = 0;
+        for &r in sheet {
+            let (si, row, fr) = &rows[r];
+            blit(&mut a, row, 0, y);
+            let fr: Vec<Value> = fr
+                .iter()
+                .map(|f| {
+                    let mut f = f.clone();
+                    f["y"] = json!(f["y"].as_u64().unwrap_or(0) + y as u64);
+                    f
+                })
+                .collect();
+            index.push(json!({"sequence": si, "atlas": name, "frames": fr}));
+            y += row.height + 2;
         }
-        png(ctx, &mut out, ex(o, ".frames.png"), &a);
+        png(ctx, &mut out, name.clone(), &a);
+        atlases.push(name);
+    }
+    if !atlases.is_empty() {
         json_file(
             ctx,
             &mut out,
             ex(o, ".frames.json"),
-            &json!({"atlas": ex(o, ".frames.png"), "sequences": index}),
+            &json!({"atlas": atlases[0], "atlases": atlases, "sequences": index}),
         );
-    } else if !rows.is_empty() {
-        out.errors.push("frame atlas too large".into());
+    }
+    if oversized > 0 {
+        out.errors.push(format!(
+            "{oversized} sequence row(s) exceed the frame atlas cap"
+        ));
     }
     out
 }
+
+/// Largest frame or cell atlas, in pixels.
+const MAX_ATLAS_PX: u64 = 64 << 20;
 
 fn g2d_cell_json(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
     let mut out = Outcome::new("nds-g2d-cell");
     let o = &ctx.objs[i];
     let r: Result<(Value, Result<Vec<u8>, String>), String> = match sig {
-        "NMCR" => g2d_cell::parse_nmcr(data)
-            .map(|f| {
-                (
-                    g2d_cell::json::nmcr_json(&f),
-                    f.to_bytes().map_err(|e| e.to_string()),
-                )
-            })
-            .map_err(|e| e.to_string()),
-        "NMAR" => g2d_cell::parse_nmar(data)
-            .map(|f| {
-                (
-                    g2d_cell::json::nanr_json(&f),
-                    f.to_bytes().map_err(|e| e.to_string()),
-                )
-            })
-            .map_err(|e| e.to_string()),
-        _ => g2d_cell::parse_nenr(data)
-            .map(|f| {
-                (
-                    g2d_cell::json::nenr_json(&f),
-                    f.to_bytes().map_err(|e| e.to_string()),
-                )
-            })
-            .map_err(|e| e.to_string()),
+        "NMCR" => strict_then(
+            |o| g2d_cell::parse_nmcr_with(data, o),
+            g2d_cell::lenient_options(),
+        )
+        .map(|(f, _)| {
+            (
+                g2d_cell::json::nmcr_json(&f),
+                f.to_bytes().map_err(|e| e.to_string()),
+            )
+        })
+        .map_err(|e| e.to_string()),
+        "NMAR" => strict_then(
+            |o| g2d_cell::parse_nmar_with(data, o),
+            g2d_cell::lenient_options(),
+        )
+        .map(|(f, _)| {
+            (
+                g2d_cell::json::nanr_json(&f),
+                f.to_bytes().map_err(|e| e.to_string()),
+            )
+        })
+        .map_err(|e| e.to_string()),
+        _ => strict_then(
+            |o| g2d_cell::parse_nenr_with(data, o),
+            g2d_cell::lenient_options(),
+        )
+        .map(|(f, _)| {
+            (
+                g2d_cell::json::nenr_json(&f),
+                f.to_bytes().map_err(|e| e.to_string()),
+            )
+        })
+        .map_err(|e| e.to_string()),
     };
     match r {
         Ok((v, w)) => {
@@ -906,7 +1196,7 @@ fn bmd0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut warnings = Vec::new();
     for (mi, m) in ms.models.iter().enumerate() {
         let name = names.get(mi).cloned().unwrap_or_default();
-        match g3d::gltf::export_model(m, &name, &sets) {
+        match g3d::gltf::export_model_with(m, &name, &sets, &ctx.gltf_opts()) {
             Ok(e) => {
                 let rel = if ms.models.len() == 1 {
                     ex(o, ".glb")
@@ -916,7 +1206,7 @@ fn bmd0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                         &format!(".{mi:02}_{}.glb", super::walk::safe_component(&name)),
                     )
                 };
-                file(ctx, &mut out, rel, &e.glb);
+                file_as_is(ctx, &mut out, rel, &e.glb);
                 warnings.extend(e.warnings.into_iter().take(8));
             }
             Err(e) => out.errors.push(format!("glTF {name}: {e}")),
@@ -973,7 +1263,9 @@ impl<'a> Ctx<'a> {
             let f = G3dFile::parse(self.bytes(idx)).ok()?;
             let ms = f.models()?;
             let model = ms.models.first()?;
-            let glb = g3d::gltf::export_file(&f, None, 0).ok()?.glb;
+            let glb = g3d::gltf::export_file_with(&f, None, 0, &self.gltf_opts())
+                .ok()?
+                .glb;
             let opts = g3d_anim::gltf::GltfOptions::from_model(model);
             let nodes = opts.node_names.as_ref().map_or(0, Vec::len);
             let name = ms
@@ -1113,7 +1405,8 @@ fn g3d_anim(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             let mg = m.as_ref().as_ref().unwrap();
             match g3d_anim::gltf::animate_model_glb(&mg.glb, bca, &mg.opts) {
                 Ok((glb, _)) => {
-                    file(ctx, &mut out, ex(o, ".glb"), &glb);
+                    // The model's textures are already compressed.
+                    file_as_is(ctx, &mut out, ex(o, ".glb"), &glb);
                     let mut pj = pick.json(ctx);
                     pj["model"] = json!(mg.name);
                     out.pairing = json!({"model": pj, "confidence": pick.confidence(),

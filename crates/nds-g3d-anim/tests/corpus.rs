@@ -32,6 +32,16 @@ fn set_json<A>(
     if f.frame.tail_len != 0 {
         coverage.insert("framing:tail".into());
     }
+    if !f.frame.trailing.is_empty() {
+        coverage.insert(
+            if f.frame.trailing.iter().all(|&b| b == 0) {
+                "framing:trailing-zero"
+            } else {
+                "framing:trailing-data"
+            }
+            .into(),
+        );
+    }
     if !f.residue.is_empty() {
         coverage.insert("residue:present".into());
     }
@@ -53,7 +63,7 @@ fn set_json<A>(
         }
         .into(),
     );
-    json!({
+    let mut v = json!({
         "version": f.frame.header.version,
         "blocks": f.frame.offsets.len(),
         "block_size": f.block_size,
@@ -62,7 +72,12 @@ fn set_json<A>(
         "tail_len": f.frame.tail_len,
         "residue_bytes": f.residue.len(),
         "headers": headers,
-    })
+    });
+    // Present only for files with bytes after `fileSize`, so other digests are unchanged.
+    if !f.frame.trailing.is_empty() {
+        v["trailing"] = json!(f.frame.trailing.len());
+    }
+    v
 }
 
 struct AnimSubject(Kind);

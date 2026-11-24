@@ -96,7 +96,8 @@ impl Vx {
         }
         need(d, idx, key_count * 8, "VXDS key-frame index")?;
         let mut o = Self::HEADER_LEN;
-        let mut frames = Vec::with_capacity(frame_count as usize);
+        // Every frame takes at least 4 bytes: bound the reservation by the data.
+        let mut frames = Vec::with_capacity((frame_count as usize).min(d.len() / 4));
         let mut offsets = Vec::new();
         let mut largest = 0;
         while o < data_end {

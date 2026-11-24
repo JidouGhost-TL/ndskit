@@ -132,8 +132,10 @@ impl Mods {
             return Err(bad("MODS: section offsets out of order"));
         }
         need(d, index_offset_u, key_count * 8, "MODS key-frame index")?;
-        let mut frames = Vec::with_capacity(frame_count as usize);
-        let mut offsets = Vec::with_capacity(frame_count as usize);
+        // Every frame takes at least its 4-byte header: bound the reservation by the data.
+        let cap = (frame_count as usize).min(d.len() / 4);
+        let mut frames = Vec::with_capacity(cap);
+        let mut offsets = Vec::with_capacity(cap);
         let mut largest = 0usize;
         while o < data_end {
             need(d, o, 4, "MODS frame header")?;

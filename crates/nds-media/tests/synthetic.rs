@@ -39,6 +39,10 @@ fn mods_n3_with_codebook() {
     let mut g = f.clone();
     g[0x20] = 13;
     assert!(Mods::parse(&g).is_err());
+    // A huge frame count is an error, not a huge reservation.
+    let mut g = f.clone();
+    g[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Mods::parse(&g).is_err());
 }
 
 #[test]
@@ -55,6 +59,9 @@ fn vx_without_audio() {
     let v = Vx::parse(&f).unwrap();
     assert_eq!(v.fps(), 15.0);
     assert_eq!(v.to_bytes(), f);
+    let mut g = f.clone();
+    g[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Vx::parse(&g).is_err());
 }
 
 #[test]
@@ -163,4 +170,76 @@ fn riff_wave_pcm_with_trailing_padding() {
     let (_, _, s) = r.decode().unwrap();
     assert_eq!(s, vec![0, 127 << 8, -128 << 8]);
     assert!(Media::parse(&f).unwrap().unwrap().to_wav().unwrap().is_ok());
+}
+
+#[test]
+fn malformed_tables_and_sizes_are_errors() {
+    // Bink: a middle frame offset past the end of the file.
+    let mut f = b"BIKi".to_vec();
+    p32(&mut f, 0);
+    let hlen = 44 + 12 + 3 * 4;
+    for x in [2u32, 6, 2, 256, 192, 15, 1, 0, 1, 1000] {
+        p32(&mut f, x);
+    }
+    f.extend_from_slice(&22050u16.to_le_bytes());
+    f.extend_from_slice(&0x5000u16.to_le_bytes());
+    p32(&mut f, 0);
+    for x in [hlen as u32 | 1, 0x10_0000, hlen as u32 + 8] {
+        p32(&mut f, x);
+    }
+    f.extend_from_slice(&[7; 8]);
+    let n = (f.len() - 8) as u32;
+    f[4..8].copy_from_slice(&n.to_le_bytes());
+    assert!(Bink::parse(&f).is_err());
+    // RIFF whose declared size does not reach the form type.
+    let mut r = b"RIFF".to_vec();
+    p32(&mut r, 2);
+    r.extend_from_slice(b"WAVEfmt ");
+    assert!(Riff::parse(&r).is_err());
+}
+
+#[test]
+fn mutated_headers_never_panic() {
+    // Each container's magic followed by bytes from a small deterministic generator,
+    // with header-sized words forced to edge values.
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let magics: [&[u8]; 9] = [
+        b"MODSN3\n\0",
+        b"MODSN2\n\0",
+        b"VXDS",
+        b"#define ",
+        b"\x80\x00",
+        b"BIKi",
+        b"OggS",
+        b"RIFF",
+        b"KB2a",
+    ];
+    for m in magics {
+        for len in [8usize, 12, 16, 44, 64, 200, 1000] {
+            for _ in 0..200 {
+                let mut d = m.to_vec();
+                while d.len() < len {
+                    d.push(next() as u8);
+                }
+                for k in (4..len.min(64)).step_by(4) {
+                    if next() % 4 == 0 && k + 4 <= d.len() {
+                        let v = [0u32, u32::MAX, len as u32, (len as u32).wrapping_sub(8)]
+                            [(next() % 4) as usize];
+                        d[k..k + 4].copy_from_slice(&v.to_le_bytes());
+                    }
+                }
+                if let Ok(Some(media)) = Media::parse(&d) {
+                    let _ = media.to_bytes();
+                    let _ = media.info();
+                    let _ = media.to_wav();
+                }
+            }
+        }
+    }
 }

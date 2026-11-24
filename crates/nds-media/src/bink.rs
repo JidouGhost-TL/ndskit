@@ -104,12 +104,12 @@ impl Bink {
         if table.last().unwrap() & 1 != 0 {
             return Err(bad("Bink: end offset has the key-frame bit"));
         }
+        if offs.windows(2).any(|w| w[1] < w[0]) {
+            return Err(bad("Bink: frame offsets decrease"));
+        }
         let mut frames = Vec::with_capacity(frame_count as usize);
         let mut largest = 0;
         for w in offs.windows(2) {
-            if w[1] < w[0] {
-                return Err(bad("Bink: frame offsets decrease"));
-            }
             largest = largest.max(w[1] - w[0]);
             frames.push(d[w[0]..w[1]].to_vec());
         }

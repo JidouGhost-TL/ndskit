@@ -575,13 +575,27 @@ fn aligned_positions(
 }
 
 /// One FAT entry and its file image.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SdatFile {
     pub data: Vec<u8>,
+    /// `NNSSndArcFileInfo::offset` as parsed: where the image starts, from the start of
+    /// the archive (its `size` is `data.len()`). Informational: [`Sdat::to_bytes`]
+    /// recomputes the offsets from the [`FileLayout`]; 0 for images built in memory.
+    pub offset: u32,
     /// `NNSSndArcFileInfo::mem` as stored (a runtime pointer; normally 0).
     pub mem: u32,
     pub reserved: u32,
 }
+
+/// Equal when the images and the stored `mem`/`reserved` words are; the parsed
+/// [`SdatFile::offset`] is informational and not compared.
+impl PartialEq for SdatFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data && self.mem == other.mem && self.reserved == other.reserved
+    }
+}
+
+impl Eq for SdatFile {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sdat {
@@ -699,6 +713,7 @@ impl Sdat {
                     })?;
             files.push(SdatFile {
                 data: slice(fimg, FILE_BLOCK_HEADER + rel, size, "SDAT file image")?.to_vec(),
+                offset: off as u32,
                 mem: u32_at(fat, o + 8, "FAT entry")?,
                 reserved: u32_at(fat, o + 12, "FAT entry")?,
             });

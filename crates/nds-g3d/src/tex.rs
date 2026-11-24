@@ -417,21 +417,19 @@ impl TexSet {
         if matches!(p.format(), TexFormat::Direct | TexFormat::None) {
             return None;
         }
-        let name = self.dict_tex.entries[tex].name.as_str_lossy();
-        let try_name = |s: &str| crate::ResName::new(s).and_then(|n| self.palette_index(&n));
-        let mut pl = format!("{name}_pl");
+        // Names are compared as bytes: they are not necessarily ASCII or UTF-8.
+        let name = self.dict_tex.entries[tex].name;
+        let name = name.bytes();
+        let try_name =
+            |b: &[u8]| crate::ResName::from_bytes(b).and_then(|n| self.palette_index(&n));
+        let mut pl = name.to_vec();
+        pl.extend_from_slice(b"_pl");
         pl.truncate(16);
-        try_name(&pl).or_else(|| try_name(&name)).or_else(|| {
-            let lower = name.to_ascii_lowercase();
+        try_name(&pl).or_else(|| try_name(name)).or_else(|| {
             let common = |k: usize| {
-                let pn = self.dict_pltt.entries[k]
-                    .name
-                    .as_str_lossy()
-                    .to_ascii_lowercase();
-                lower
-                    .bytes()
-                    .zip(pn.bytes())
-                    .take_while(|(a, b)| a == b)
+                name.iter()
+                    .zip(self.dict_pltt.entries[k].name.bytes())
+                    .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
                     .count()
             };
             let mut best: Option<(usize, usize)> = None;

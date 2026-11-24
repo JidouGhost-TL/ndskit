@@ -275,3 +275,31 @@ fn framed_exact() {
     assert_eq!(f.to_bytes(), d);
     assert!(FramedFile::parse(&d[..10]).is_err());
 }
+
+#[test]
+fn size_prefixed_nbf_set() {
+    use nds_g2d_legacy::NbfSet;
+    // 2 characters (4bpp), 16 colors, a 2x1 screen: each file behind its wrapper.
+    let chars: Vec<u8> = (0..64u8).collect();
+    let pal: Vec<u8> = (0..32u8).collect();
+    let scr: Vec<u8> = [0u16, 1].iter().flat_map(|e| e.to_le_bytes()).collect();
+    let pre = |b: &[u8]| {
+        let mut v = (b.len() as u32).to_le_bytes().to_vec();
+        v.extend_from_slice(b);
+        v
+    };
+    let mut scr_h = 2u16.to_le_bytes().to_vec();
+    scr_h.extend_from_slice(&1u16.to_le_bytes());
+    scr_h.extend_from_slice(&scr);
+    let (c, p) = (pre(&chars), pre(&pal));
+    let (set, prefixed) = NbfSet::from_files(Some(&p), Some(&c), Some(&scr_h));
+    assert!(prefixed);
+    assert_eq!(set.characters.as_ref().unwrap().to_bytes(), c);
+    assert_eq!(set.palette.as_ref().unwrap().to_bytes(), p);
+    assert_eq!(set.screen.as_ref().unwrap().to_bytes(), scr_h);
+    let shape = set.infer().unwrap();
+    assert_eq!((shape.width, shape.height), (16, 8));
+    // Plain ntexconv files are never read as prefixed.
+    let (_, prefixed) = NbfSet::from_files(Some(&pal), Some(&chars), Some(&scr));
+    assert!(!prefixed);
+}

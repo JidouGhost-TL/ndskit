@@ -74,6 +74,9 @@ impl Riff {
             return Err(MediaError::BadMagic);
         }
         let declared_size = le32(d, 4);
+        if declared_size < 4 {
+            return Err(bad("RIFF: declared size does not cover the form type"));
+        }
         let end = (8 + declared_size as usize).min(d.len());
         let form: [u8; 4] = d[8..12].try_into().unwrap();
         let mut chunks = Vec::new();

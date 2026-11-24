@@ -452,16 +452,19 @@ fn sample_sdat() -> Sdat {
     };
     let files = vec![
         SdatFile {
+            offset: 0,
             data: seq.to_bytes().unwrap(),
             mem: 0,
             reserved: 0,
         },
         SdatFile {
+            offset: 0,
             data: sample_bank().to_bytes().unwrap(),
             mem: 0,
             reserved: 0,
         },
         SdatFile {
+            offset: 0,
             data: b"SWAR-opaque".to_vec(),
             mem: 0,
             reserved: 0,
@@ -644,4 +647,15 @@ fn sdat_explicit_layout_is_kept() {
     let p = Sdat::parse(&bytes).unwrap();
     assert!(matches!(p.file_layout, FileLayout::Explicit { .. }));
     assert_eq!(p.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn parsed_files_record_their_archive_offsets() {
+    let sdat = sample_sdat();
+    let bytes = sdat.to_bytes().unwrap();
+    let back = Sdat::parse(&bytes).unwrap();
+    for f in &back.files {
+        let o = f.offset as usize;
+        assert_eq!(&bytes[o..o + f.data.len()], f.data.as_slice());
+    }
 }

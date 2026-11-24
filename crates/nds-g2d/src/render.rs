@@ -212,6 +212,32 @@ pub fn render_character_sheet(
     let rgba_palette: Vec<[u8; 4]> = colors.iter().map(|&c| color_rgba(c)).collect();
     let base = opts.palette * palette_stride(chars.bpp());
     let mut missing_colors = 0;
+    if chars.is_translucent() {
+        // One byte per texel, in bitmap order: alpha in the high bits, the color number
+        // in the low bits (alpha expanded to 5 bits, then 8, as the 3D engine does).
+        let a3i5 = chars.pixel_format == crate::TexFmt::A3I5;
+        let w = img.width as usize;
+        for (i, &t) in chars.data.iter().take(w * img.height as usize).enumerate() {
+            let (ci, a5) = if a3i5 {
+                let a3 = u32::from(t >> 5);
+                (usize::from(t & 0x1f), (a3 << 2) + (a3 >> 1))
+            } else {
+                (usize::from(t & 7), u32::from(t >> 3))
+            };
+            let Some(&c) = colors.get(base + ci) else {
+                missing_colors += 1;
+                continue;
+            };
+            let mut px = color_rgba(c);
+            px[3] = ((a5 << 3) | (a5 >> 2)) as u8;
+            img.rgba[i * 4..i * 4 + 4].copy_from_slice(&px);
+        }
+        return Ok(Rendered {
+            image: img,
+            missing_chars: 0,
+            missing_colors,
+        });
+    }
     for i in 0..(cols * rows).min(count) {
         let Some(ix) = chars.char_indices(i, Some(cols)) else {
             continue;
@@ -231,7 +257,8 @@ pub fn render_character_sheet(
     }
     Ok(Rendered {
         image: img,
-        missing_chars: 0,
+        // A character-compressed set fills only the first cells of its declared sheet.
+        missing_chars: (cols * rows).saturating_sub(count),
         missing_colors,
     })
 }

@@ -41,6 +41,9 @@ pub struct G3dFrame {
     pub filler: Residue,
     /// Bytes between the end of the last block and `fileSize`.
     pub tail_len: u32,
+    /// Bytes after `fileSize` in the buffer, kept verbatim: alignment padding (files
+    /// padded to a 512-byte multiple) or further data stored behind the file.
+    pub trailing: Vec<u8>,
 }
 
 /// The parsed framing plus the block bytes it locates.
@@ -102,6 +105,7 @@ impl G3dFrame {
                 available: data.len(),
             });
         }
+        let trailing = data[fs..].to_vec();
         let data = &data[..fs];
         let table_end = FILE_HEADER_SIZE + 4 * nb;
         if fs < table_end {
@@ -156,6 +160,7 @@ impl G3dFrame {
                 .collect(),
             filler: claims.residue(data),
             tail_len: (fs - last_end) as u32,
+            trailing,
         };
         Ok(Framed {
             frame,
@@ -195,7 +200,9 @@ impl G3dFrame {
             c.u32(FILE_HEADER_SIZE + 4 * i, *o)?;
             c.put(*o as usize, b)?;
         }
-        Ok(c.into_bytes())
+        let mut out = c.into_bytes();
+        out.extend_from_slice(&self.trailing);
+        Ok(out)
     }
 
     /// A fresh frame for a new single-block file of signature `sig` (version 1.0).
@@ -213,6 +220,7 @@ impl G3dFrame {
             extra: Vec::new(),
             filler: Residue::default(),
             tail_len: 0,
+            trailing: Vec::new(),
         }
     }
 }

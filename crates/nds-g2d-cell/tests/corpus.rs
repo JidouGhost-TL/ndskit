@@ -5,7 +5,9 @@
 //! `nitro-cell-render` (every cell of an NCER drawn with the character data and palette
 //! named in the sample's `args`, read from the same key directory).
 //!
-//! A file is parsed strictly first and, only if that fails, with lenient block sizes;
+//! A file is parsed strictly first and, only if that fails, with
+//! [`nds_g2d_cell::lenient_options`] (lenient block sizes, the zero byte-order mark,
+//! absent trailing blocks);
 //! the digest records which path succeeded. Digests record parsed fields, whether the
 //! file writes back byte-identically, whether the canonical `relayout` reproduces it,
 //! and content hashes of the decoded records and the JSON export. Skips unless
@@ -25,14 +27,15 @@ fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
     formatkit_core::Error::Malformed(format!("{what}: {e}"))
 }
 
-/// Strict parse, then lenient block sizes; `true` when only the lenient parse succeeds.
+/// Strict parse, then the documented framing variants; `true` when only the lenient parse
+/// succeeds.
 fn parse<T>(
     bytes: &[u8],
     f: impl Fn(&[u8], &ParseOptions) -> nds_g2d_cell::Result<T>,
 ) -> formatkit_core::Result<(T, bool)> {
     match f(bytes, &ParseOptions::strict()) {
         Ok(v) => Ok((v, false)),
-        Err(strict) => f(bytes, &ParseOptions::strict().with_lenient_block_sizes())
+        Err(strict) => f(bytes, &nds_g2d_cell::lenient_options())
             .map(|v| (v, true))
             .map_err(|_| malformed("parse", strict)),
     }
@@ -70,6 +73,12 @@ fn file_digest<B: Bank + Clone>(
     }
     if !f.header_extension.is_empty() {
         coverage.insert("framing:header-extension".into());
+    }
+    if f.byte_order != 0xFEFF {
+        coverage.insert(format!("framing:byte-order-{:04x}", f.byte_order));
+    }
+    if f.missing_blocks > 0 {
+        coverage.insert("framing:missing-blocks".into());
     }
     if !f.slack.is_empty() {
         coverage.insert("framing:slack".into());

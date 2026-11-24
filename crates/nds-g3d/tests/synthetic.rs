@@ -100,3 +100,30 @@ fn truncation_and_corruption_never_panic() {
         }
     }
 }
+
+#[test]
+fn guess_palette_compares_name_bytes() {
+    // A 15-byte non-UTF-8 name: appending "_pl" and cutting to 16 bytes must work on bytes
+    // (a lossy string would grow past 16 and the cut could land inside a character).
+    let mut f = btx0();
+    let G3dBlock::Textures(t) = &mut f.blocks[0] else {
+        unreachable!()
+    };
+    let name: Vec<u8> = (0..15).map(|i| 0x80 + i as u8).collect();
+    t.dict_tex.entries[0].name = ResName::from_bytes(&name).unwrap();
+    let mut pl = name.clone();
+    pl.push(b'_');
+    t.dict_pltt.entries[0].name = ResName::from_bytes(&pl).unwrap();
+    let bytes = f.write();
+    let back = G3dFile::parse(&bytes).unwrap();
+    assert_eq!(back.textures().unwrap().guess_palette(0), Some(0));
+    // Prefix fallback on raw bytes, ASCII case folded.
+    let mut f = btx0();
+    let G3dBlock::Textures(t) = &mut f.blocks[0] else {
+        unreachable!()
+    };
+    t.dict_tex.entries[0].name = ResName::from_bytes(b"\xe9GREY").unwrap();
+    t.dict_pltt.entries[0].name = ResName::from_bytes(b"\xe9grey_x").unwrap();
+    let back = G3dFile::parse(&f.write()).unwrap();
+    assert_eq!(back.textures().unwrap().guess_palette(0), Some(0));
+}

@@ -1,7 +1,10 @@
 //! Enumerate every object in a cartridge image: the filesystem files, then whatever they
-//! contain. Tagged-compressed streams are expanded (strict `nds_compress::probe`),
+//! contain. Tagged-compressed streams are expanded (strict `nds_compress::probe`), as
+//! are whole-file zlib streams (checksum verified),
 //! `.blz` files are expanded with the backward codec, and NARC and SDAT archives are
-//! recursed into. Each object records the container chain that leads to it, so it can
+//! recursed into, and a buffer holding several NITRO-System files back to back (each
+//! `fileSize` ending where the next header starts) is split into its files (`CONCAT`).
+//! Each object records the container chain that leads to it, so it can
 //! be re-derived from the ROM bytes alone.
 
 use std::sync::Arc;
@@ -220,6 +223,17 @@ fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8>)> {
             return Some(("LZ77+lz10", out.bytes));
         }
     }
+    // A zlib stream (RFC 1950): header check bits, then DEFLATE, then an Adler-32 of
+    // the output that must match, which rules out chance matches.
+    if data.len() > 6
+        && data[0] & 0x0f == 8
+        && data[0] >> 4 <= 7
+        && (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 == 0
+    {
+        if let Some(out) = formatkit_codec::zlib_inflate_with_limit(data, DEFAULT_MAX_OUTPUT) {
+            return Some(("zlib", out));
+        }
+    }
     if plausible_tagged(data) {
         if let Some(out) = compress::probe(data, DEFAULT_MAX_OUTPUT) {
             return Some((method_name(data[0]), out.bytes));
@@ -398,7 +412,10 @@ impl<'r> Walker<'r> {
         let r = match sig.as_str() {
             "NARC" => self.narc(idx, depth),
             "SDAT" => self.sdat(idx, depth),
-            _ => Ok(()),
+            _ => {
+                self.concat(idx, depth);
+                Ok(())
+            }
         };
         if let Err(e) = r {
             walk_errors.push(e);
@@ -483,12 +500,59 @@ impl<'r> Walker<'r> {
         Ok(())
     }
 
+    /// Split a buffer of back-to-back NITRO-System files: every file's `fileSize` ends
+    /// exactly where the next well-formed header starts. The object becomes a `CONCAT`
+    /// container and each file a member (`#<k>`, chain step `{"concat": k, "offset": o}`);
+    /// bytes after the last file that start no header stay with the last member.
+    fn concat(&mut self, idx: usize, depth: usize) {
+        let content = self.objs[idx].content.clone();
+        let data = content.bytes(self.rom);
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        let mut off = 0;
+        while off < data.len() {
+            let d = &data[off..];
+            if !ndskit::nitro::looks_like_nitro(d) {
+                break;
+            }
+            let fs = u32::from_le_bytes(d[8..12].try_into().unwrap()) as usize;
+            if fs < 16 {
+                break;
+            }
+            parts.push((off, fs));
+            off += fs;
+        }
+        if parts.len() < 2 {
+            return;
+        }
+        // Leftover bytes that start no header belong to the last file.
+        if let Some(last) = parts.last_mut() {
+            last.1 = data.len() - last.0;
+        }
+        self.objs[idx].sig = "CONCAT".into();
+        let chain = self.member_chain(idx);
+        let (ppath, pkey) = (self.objs[idx].path.clone(), self.objs[idx].key.clone());
+        for (k, (start, len)) in parts.into_iter().enumerate() {
+            let mut ch = chain.clone();
+            ch.push(json!({"concat": k, "offset": start}));
+            let place = Place {
+                path: format!("{ppath}#{k}"),
+                key: format!("{pkey}/{k:04}"),
+                chain: ch,
+                group: format!("obj:{idx}"),
+                order: k,
+                name: String::new(),
+                parent: Some(idx),
+                meta: Value::Null,
+            };
+            self.add(content.slice(start, len), place, depth + 1);
+        }
+    }
+
     fn sdat(&mut self, idx: usize, depth: usize) -> Result<(), String> {
         use ndskit::snd::{Sdat, Section};
         let content = self.objs[idx].content.clone();
         let data = content.bytes(self.rom);
         let sdat = Sdat::parse(data).map_err(|e| format!("SDAT: {e}"))?;
-        let offsets = sdat_fat_offsets(data);
         // Name each file image after the first record that uses it.
         let entries = sdat.entries();
         let mut named: Vec<Option<(Section, usize, String)>> = vec![None; sdat.files.len()];
@@ -538,27 +602,22 @@ impl<'r> Walker<'r> {
                     meta["seq_names"] = json!(names);
                 }
             }
-            let src = match offsets.as_ref().and_then(|o| o.get(fid).copied()) {
-                Some((off, len))
-                    if len == file.data.len()
-                        && off + len <= content.len()
-                        && &data[off..off + len] == file.data.as_slice() =>
-                {
-                    content.slice(off, len)
-                }
-                _ => {
-                    // Fall back to the parsed copy (concatenated into one buffer).
-                    let buf = owned.get_or_insert_with(|| {
-                        Arc::new(
-                            sdat.files
-                                .iter()
-                                .flat_map(|f| f.data.iter().copied())
-                                .collect(),
-                        )
-                    });
-                    let start: usize = sdat.files[..fid].iter().map(|f| f.data.len()).sum();
-                    Src::Buf(buf.clone(), start, file.data.len())
-                }
+            let (off, len) = (file.offset as usize, file.data.len());
+            let src = if off + len <= content.len() && &data[off..off + len] == file.data.as_slice()
+            {
+                content.slice(off, len)
+            } else {
+                // Fall back to the parsed copy (concatenated into one buffer).
+                let buf = owned.get_or_insert_with(|| {
+                    Arc::new(
+                        sdat.files
+                            .iter()
+                            .flat_map(|f| f.data.iter().copied())
+                            .collect(),
+                    )
+                });
+                let start: usize = sdat.files[..fid].iter().map(|f| f.data.len()).sum();
+                Src::Buf(buf.clone(), start, file.data.len())
             };
             let ext = section.and_then(|s| s.file_extension()).unwrap_or("bin");
             let leaf = format!("{name}.{ext}");
@@ -582,28 +641,4 @@ impl<'r> Walker<'r> {
         }
         Ok(())
     }
-}
-
-/// `(offset, size)` of every FAT entry (`NNSSndArcFat`, `nnsys/snd/sndarc.h`): the
-/// header's `fatOffset` at 0x20, then `count` 16-byte `NNSSndArcFileInfo` records.
-/// Read here only to locate member bytes inside the archive.
-fn sdat_fat_offsets(d: &[u8]) -> Option<Vec<(usize, usize)>> {
-    let u32_at = |o: usize| -> Option<usize> {
-        d.get(o..o + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
-    };
-    let fat = u32_at(0x20)?;
-    if d.get(fat..fat + 4)? != b"FAT " {
-        return None;
-    }
-    let count = u32_at(fat + 8)?;
-    if count > 0x10_0000 {
-        return None;
-    }
-    (0..count)
-        .map(|i| {
-            let e = fat + 12 + 16 * i;
-            Some((u32_at(e)?, u32_at(e + 4)?))
-        })
-        .collect()
 }

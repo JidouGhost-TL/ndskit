@@ -187,8 +187,50 @@ fn node_json(name: String, m: &Mat4) -> Value {
     }
 }
 
+/// How textures are embedded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportOptions {
+    /// PNG encoding of embedded textures. The default stores the image data uncompressed
+    /// (stored DEFLATE blocks: fast, large); [`ExportOptions::compressed`] uses real
+    /// DEFLATE with adaptive scanline filters.
+    pub png: formatkit_codec::PngEncodeOptions,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            png: formatkit_codec::PngEncodeOptions::STORED,
+        }
+    }
+}
+
+impl ExportOptions {
+    /// Compressed PNG textures at DEFLATE `level` (1–10; 9 is formatkit's default for
+    /// compressed output).
+    pub fn compressed(level: u8) -> Self {
+        Self {
+            png: formatkit_codec::PngEncodeOptions {
+                compression: formatkit_codec::PngCompression::Deflate {
+                    level: level.clamp(1, 10),
+                },
+                filter: formatkit_codec::PngFilter::Adaptive,
+            },
+        }
+    }
+}
+
 /// Export one model. `textures` are searched in order for each bound texture name.
 pub fn export_model(model: &Model, name: &str, textures: &[&TexSet]) -> Result<Export> {
+    export_model_with(model, name, textures, &ExportOptions::default())
+}
+
+/// [`export_model`] with explicit [`ExportOptions`].
+pub fn export_model_with(
+    model: &Model,
+    name: &str,
+    textures: &[&TexSet],
+    options: &ExportOptions,
+) -> Result<Export> {
     let sc = scene::evaluate(model)?;
     let mut warnings: Vec<String> = Vec::new();
     {
@@ -230,8 +272,12 @@ pub fn export_model(model: &Model, name: &str, textures: &[&TexSet]) -> Result<E
                     } else if p.format() != TexFormat::None {
                         match ts.decode(ti, pi) {
                             Ok(d) => {
-                                let png = formatkit_codec::encode_rgba_png(&d.image, 256 << 20)
-                                    .map_err(|_| Error::invalid("png encode", 0, ti as u64))?;
+                                let png = formatkit_codec::encode_rgba_png_with(
+                                    &d.image,
+                                    256 << 20,
+                                    &options.png,
+                                )
+                                .map_err(|_| Error::invalid("png encode", 0, ti as u64))?;
                                 let view = bin.view(&png, None);
                                 images.push(json!({"bufferView": view, "mimeType": "image/png", "name": tn.as_str_lossy()}));
                                 samplers.push(json!({
@@ -435,6 +481,16 @@ pub fn glb(doc: &Value, bin: &[u8]) -> Vec<u8> {
 /// Export model `index` of a `.nsbmd`, binding textures from the file's own `TEX0` or,
 /// failing that, from `external` (a separate `.nsbtx`).
 pub fn export_file(file: &G3dFile, external: Option<&TexSet>, index: usize) -> Result<Export> {
+    export_file_with(file, external, index, &ExportOptions::default())
+}
+
+/// [`export_file`] with explicit [`ExportOptions`].
+pub fn export_file_with(
+    file: &G3dFile,
+    external: Option<&TexSet>,
+    index: usize,
+    options: &ExportOptions,
+) -> Result<Export> {
     let ms = file.models().ok_or(Error::invalid("no MDL0 block", 0, 0))?;
     let m = ms
         .models
@@ -447,5 +503,5 @@ pub fn export_file(file: &G3dFile, external: Option<&TexSet>, index: usize) -> R
         .map(|e| e.name.as_str_lossy())
         .unwrap_or_default();
     let sets: Vec<&TexSet> = file.textures().into_iter().chain(external).collect();
-    export_model(m, &name, &sets)
+    export_model_with(m, &name, &sets, options)
 }

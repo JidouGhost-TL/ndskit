@@ -1,4 +1,6 @@
-use nds_nitro::{looks_like_nitro, write_file, NitroError, NitroFile, Signature};
+use nds_nitro::{
+    looks_like_nitro, write_file, NitroError, NitroFile, Signature, BYTE_ORDER_MARK_ZERO,
+};
 
 #[test]
 fn round_trips_blocks_and_reads_both_signature_orders() {
@@ -150,5 +152,65 @@ fn swapped_byte_order_mark_is_opt_in_and_reported() {
         !NitroFile::parse(&write_file(Signature(*b"NARC"), 0x0100, &[]))
             .unwrap()
             .byte_order_swapped()
+    );
+}
+
+#[test]
+fn zero_byte_order_mark_is_opt_in_and_reported() {
+    let mut file = write_file(
+        Signature(*b"RPCN"),
+        0x0100,
+        &[(Signature(*b"TTLP"), &[0; 4])],
+    );
+    file[4..6].copy_from_slice(&[0, 0]);
+    assert!(matches!(
+        NitroFile::parse(&file),
+        Err(NitroError::ByteOrder(BYTE_ORDER_MARK_ZERO))
+    ));
+    let opts = ParseOptions::strict().with_zero_byte_order();
+    assert!(!opts.is_strict());
+    let f = NitroFile::parse_with(&file, &opts).unwrap();
+    assert!(f.byte_order_zero() && !f.byte_order_swapped());
+    assert_eq!(f.blocks.len(), 1);
+    // The swapped mark is still refused unless asked for too.
+    file[4..6].copy_from_slice(&[0xFE, 0xFF]);
+    assert!(NitroFile::parse_with(&file, &opts).is_err());
+    assert!(NitroFile::parse_with(&file, &opts.with_swapped_byte_order()).is_ok());
+}
+
+#[test]
+fn missing_trailing_blocks_are_opt_in_and_exact() {
+    let mut file = write_file(
+        Signature(*b"RGCN"),
+        0x0101,
+        &[(Signature(*b"RAHC"), &[0; 8])],
+    );
+    file[14..16].copy_from_slice(&2u16.to_le_bytes());
+    assert!(matches!(
+        NitroFile::parse(&file),
+        Err(NitroError::Truncated { .. })
+    ));
+    let opts = ParseOptions::strict().with_missing_blocks();
+    let f = NitroFile::parse_with(&file, &opts).unwrap();
+    assert_eq!((f.blocks.len(), f.missing_blocks()), (1, 1));
+    // Bytes left after the last block but too few for a header: still an error.
+    let mut short = file.clone();
+    short.extend_from_slice(&[0; 4]);
+    let n = short.len() as u32;
+    short[8..12].copy_from_slice(&n.to_le_bytes());
+    assert!(NitroFile::parse_with(&short, &opts).is_err());
+    // A file with no block at all is never accepted this way.
+    let mut empty = write_file(Signature(*b"RGCN"), 0x0101, &[]);
+    empty[14..16].copy_from_slice(&1u16.to_le_bytes());
+    assert!(NitroFile::parse_with(&empty, &opts).is_err());
+    // Complete files report nothing missing.
+    let ok = write_file(
+        Signature(*b"RGCN"),
+        0x0101,
+        &[(Signature(*b"RAHC"), &[0; 8])],
+    );
+    assert_eq!(
+        NitroFile::parse_with(&ok, &opts).unwrap().missing_blocks(),
+        0
     );
 }
