@@ -196,7 +196,8 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         _ => match o.ext.as_str() {
             "nbfp" | "nbfc" | "nbfs" => super::legacy::nbf(ctx, i, data),
             "ntft" | "ntfp" | "ntfi" => super::legacy::ntf(ctx, i, data),
-            _ => super::legacy::media(ctx, i, data)
+            _ => super::engine::engine(ctx, i, data)
+                .or_else(|| super::legacy::media(ctx, i, data))
                 .or_else(|| super::text::text(ctx, i, data))
                 .or_else(|| {
                     ndskit::nitro::looks_like_nitro(data)

@@ -25,3 +25,7 @@ nds-g2d-legacy.workspace = true
 nds-media.workspace = true
 nds-text.workspace = true
 nds-save.workspace = true
+nds-objstream.workspace = true
+nds-texobj.workspace = true
+nds-enginetext.workspace = true
+nds-sad.workspace = true
