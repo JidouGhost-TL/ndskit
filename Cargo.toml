@@ -19,6 +19,7 @@ publish = false
 formatkit-core = "=0.1.9"
 formatkit-codec = "=0.1.9"
 sha2 = "0.10"
+serde_json = "1"
 nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
 nds-compress = { path = "crates/nds-compress", version = "=0.1.0" }
 nds-fs = { path = "crates/nds-fs", version = "=0.1.0" }

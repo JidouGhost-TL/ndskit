@@ -235,8 +235,21 @@ impl FileSystem {
             table_slice(image, "FAT", header.file_allocation_table)?,
             image.len(),
         )?;
-        let fnt = Fnt::parse(table_slice(image, "FNT", header.file_name_table)?)?;
-        let tree = fnt.resolve()?;
+        // A zero-length FNT means the image has no named filesystem (e.g. flash-cart boot
+        // images whose FNT/FAT/overlay tables are all zero): parse it as an empty tree.
+        let (fnt, tree) = if header.file_name_table.size == 0 {
+            (
+                Fnt { dirs: Vec::new() },
+                fnt::ResolvedTree {
+                    files: Vec::new(),
+                    dirs: Vec::new(),
+                },
+            )
+        } else {
+            let fnt = Fnt::parse(table_slice(image, "FNT", header.file_name_table)?)?;
+            let tree = fnt.resolve()?;
+            (fnt, tree)
+        };
         let arm9_overlays = overlay::parse_table(table_slice(
             image,
             "ARM9 overlay table",

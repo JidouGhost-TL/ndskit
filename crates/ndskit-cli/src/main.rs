@@ -1,6 +1,8 @@
 //! `ndskit` command line.
 #![forbid(unsafe_code)]
 
+mod dump;
+
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -10,7 +12,8 @@ use ndskit::rom::{release_key, Header};
 const USAGE: &str = "usage:
   ndskit info <rom.nds>
   ndskit ls <rom.nds> [--flat]
-  ndskit extract <rom.nds> <outdir> [path]";
+  ndskit extract <rom.nds> <outdir> [path]
+  ndskit dump-static <rom.nds> <outdir>";
 
 /// `writeln!` into a `String` (infallible).
 macro_rules! outln {
@@ -196,6 +199,7 @@ fn main() -> ExitCode {
         [cmd, path, flag] if cmd == "ls" && flag == "--flat" => ls(path, true),
         [cmd, path, out] if cmd == "extract" => extract(path, out, None),
         [cmd, path, out, inner] if cmd == "extract" => extract(path, out, Some(inner)),
+        [cmd, path, out] if cmd == "dump-static" => dump::dump_static(path, out),
         _ => Err(USAGE.to_string()),
     };
     match result {
