@@ -175,6 +175,9 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
         "CONCAT" | "TBND" => concat(ctx, i),
+        "ARCH" | "RLE!" if engine_container_parses(data, sig) => {
+            engine_container(ctx, i, data, sig)
+        }
         "SDAT" => sdat(ctx, i, data),
         "NCLR" | "NCPR" => nclr(ctx, i, data),
         "NCGR" | "NCBR" => ncgr(ctx, i, data),
@@ -395,6 +398,49 @@ fn concat(ctx: &Ctx, i: usize) -> Outcome {
     out.status = "container";
     let members = ctx.objs.iter().filter(|o| o.parent == Some(i)).count();
     out.info = json!({"members": members});
+    out
+}
+
+/// Whether `data` parses as the engine container its signature names (bytes that merely
+/// start with the magic go to the generic decoders).
+fn engine_container_parses(data: &[u8], sig: &str) -> bool {
+    use ndskit::{engine_archive as ea, engine_codec as ec};
+    match sig {
+        "ARCH" => ea::arch::Arch::parse(data).is_ok(),
+        "RLE!" => ec::rle::RleFile::parse(data).is_ok(),
+        _ => false,
+    }
+}
+
+/// Engine archives (`nds-engine-archive`) and multi-block `RLE!` files: the members are
+/// their own rows; the archive is re-written to check the layout reading.
+fn engine_container(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
+    use ndskit::{engine_archive as ea, engine_codec as ec};
+    let (crate_name, info, bytes) = match sig {
+        "ARCH" => {
+            let a = ea::arch::Arch::parse(data);
+            let a = a.expect("checked by engine_container_parses");
+            (
+                "nds-engine-archive",
+                json!({"layout": a.layout()}),
+                a.to_bytes(),
+            )
+        }
+        _ => {
+            let f = ec::rle::RleFile::parse(data).expect("checked by engine_container_parses");
+            (
+                "nds-engine-codec",
+                json!({"blocks": f.blocks.len()}),
+                f.to_bytes(),
+            )
+        }
+    };
+    let mut out = Outcome::new(crate_name);
+    out.status = "container";
+    let mut info = info;
+    info["members"] = json!(ctx.objs.iter().filter(|o| o.parent == Some(i)).count());
+    out.info = info;
+    verify(&mut out, ctx, data, Ok::<_, String>(bytes));
     out
 }
 

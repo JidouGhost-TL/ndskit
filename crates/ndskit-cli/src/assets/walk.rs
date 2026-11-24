@@ -5,6 +5,10 @@
 //! front of a font is stepped over. NARC and SDAT archives and `TBND` bundles are
 //! recursed into, and a buffer holding several NITRO-System files back to back (each
 //! `fileSize` ending where the next header starts) is split into its files (`CONCAT`).
+//! Engine wrappers (`1OZL`, `PACK`, `LMPK`, `LMP2`, one-block `RLE!`) are expanded like
+//! compression, `PACK` objects split over `.f2`, `.f3`, … files are joined, and engine
+//! archives (`ARCH`, multi-block `RLE!`) are recursed into (`nds-engine-codec`,
+//! `nds-engine-archive`).
 //! Each object records the container chain that leads to it, so it can
 //! be re-derived from the ROM bytes alone.
 
@@ -214,6 +218,9 @@ fn plausible_tagged(data: &[u8]) -> bool {
 
 /// Undo the stored compression of `data`, if any.
 pub(crate) fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8>)> {
+    if let Some(r) = engine_wrapper(data) {
+        return Some(r);
+    }
     if ext == "blz" {
         if let Some(out) = backward::probe(data, DEFAULT_MAX_OUTPUT) {
             return Some(("blz", out));
@@ -239,6 +246,31 @@ pub(crate) fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8
         if let Some(out) = compress::probe(data, DEFAULT_MAX_OUTPUT) {
             return Some((method_name(data[0]), out.bytes));
         }
+    }
+    None
+}
+
+/// Engine compression wrappers (`nds-engine-codec`), each recognised by its magic and
+/// accepted only when the whole file is one stream of the declared size.
+fn engine_wrapper(data: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+    use ndskit::engine_codec as ec;
+    if ec::lzo1::is_lzo1(data) {
+        return ec::lzo1::decode(data).ok().map(|out| ("1ozl", out));
+    }
+    if ec::pack::is_pack(data) {
+        // Only a whole object; split objects are joined after the walk.
+        let f = ec::pack::PackFile::parse(data).ok()?;
+        return (!f.more && f.part == f.total)
+            .then(|| f.decode().ok())
+            .flatten()
+            .map(|out| ("pack", out));
+    }
+    if let Some(kind) = ec::lmp::Kind::sniff(data) {
+        return ec::lmp::decode(data).ok().map(|out| (kind.name(), out));
+    }
+    if ec::rle::is_rle(data) {
+        // One block; a file of several is a container of blocks.
+        return ec::rle::decode_single(data).ok().map(|out| ("rle!", out));
     }
     None
 }
@@ -364,6 +396,8 @@ struct Place {
     name: String,
     parent: Option<usize>,
     meta: Value,
+    /// Content already decoded by the container's member codec (layer name, bytes).
+    decoded: Option<(&'static str, Vec<u8>)>,
 }
 
 impl<'r> Walker<'r> {
@@ -405,10 +439,12 @@ impl<'r> Walker<'r> {
                 name,
                 parent: None,
                 meta: Value::Null,
+                decoded: None,
             };
             w.add(Src::Rom(s, e - s), place, 0);
         }
         w.join_split_textures();
+        w.join_pack_parts();
         Ok((w, fs))
     }
 
@@ -509,7 +545,10 @@ impl<'r> Walker<'r> {
         let ext = ext_of(&p.name);
         let data = stored.bytes(self.rom);
         let mut walk_errors = Vec::new();
-        let (compression, content) = if is_nftr_prefixed(data) {
+        let (compression, content) = if let Some((m, out)) = p.decoded {
+            let n = out.len();
+            (Some(m), Src::Buf(Arc::new(out), 0, n))
+        } else if is_nftr_prefixed(data) {
             (Some(NFTR_PREFIX), stored.slice(4, data.len() - 4))
         } else if depth < MAX_DEPTH {
             match decompress(data, &ext) {
@@ -556,6 +595,8 @@ impl<'r> Walker<'r> {
             "SDAT" if framed => self.sdat(idx, depth),
             "NARC" | "SDAT" => Ok(()),
             "TBND" => self.tbnd(idx, depth),
+            "ARCH" => self.engine_archive(idx, depth),
+            "RLE!" => self.rle_blocks(idx, depth),
             _ => {
                 self.concat(idx, depth);
                 Ok(())
@@ -638,6 +679,7 @@ impl<'r> Walker<'r> {
                 name: leaf,
                 parent: Some(idx),
                 meta: Value::Null,
+                decoded: None,
             };
             self.add(content.slice(off, len), place, depth + 1);
         }
@@ -687,6 +729,7 @@ impl<'r> Walker<'r> {
                 name: String::new(),
                 parent: Some(idx),
                 meta: Value::Null,
+                decoded: None,
             };
             self.add(content.slice(start, len), place, depth + 1);
         }
@@ -722,10 +765,163 @@ impl<'r> Walker<'r> {
                 name: leaf,
                 parent: Some(idx),
                 meta: Value::Null,
+                decoded: None,
             };
             self.add(content.slice(start, len), place, depth + 1);
         }
         Ok(())
+    }
+
+    /// Members of an engine archive (`nds-engine-archive`): `#<index>[:<name>]`, chain
+    /// step `{"<kind>": index, "name": .., "offset": o}`; members stored through a codec
+    /// arrive decoded, the codec recorded as their compression.
+    fn engine_archive(&mut self, idx: usize, depth: usize) -> Result<(), String> {
+        use ndskit::engine_archive::{arch, Member};
+        let content = self.objs[idx].content.clone();
+        let data = content.bytes(self.rom);
+        let sig = self.objs[idx].sig.clone();
+        type Decoded = Vec<(Member, Option<Vec<u8>>)>;
+        let (kind, members): (&str, Decoded) = match sig.as_str() {
+            "ARCH" => {
+                // Bytes that merely start with the magic are left alone.
+                let Ok(a) = arch::Arch::parse(data) else {
+                    return Ok(());
+                };
+                let ms = a
+                    .members()
+                    .into_iter()
+                    .map(|m| {
+                        let dec = m.codec.and_then(|_| arch::decode_member(&m).ok());
+                        (m, dec)
+                    })
+                    .collect();
+                ("arch", ms)
+            }
+            _ => return Ok(()),
+        };
+        let chain = self.member_chain(idx);
+        let (ppath, pkey) = (self.objs[idx].path.clone(), self.objs[idx].key.clone());
+        for (m, dec) in members {
+            let mut step = json!({kind: m.index, "offset": m.offset});
+            if let Some(n) = &m.name {
+                step["name"] = json!(n);
+            }
+            if let Some(c) = m.codec {
+                step["codec"] = json!(c);
+            }
+            let mut ch = chain.clone();
+            ch.push(step);
+            let leaf = m.name.clone().unwrap_or_default();
+            let place = Place {
+                path: match &m.name {
+                    Some(n) => format!("{ppath}#{}:{n}", m.index),
+                    None => format!("{ppath}#{}", m.index),
+                },
+                key: match &m.name {
+                    Some(n) => format!("{pkey}/{:04}_{}", m.index, safe_component(n)),
+                    None => format!("{pkey}/{:04}", m.index),
+                },
+                chain: ch,
+                group: format!("obj:{idx}"),
+                order: m.index,
+                name: leaf,
+                parent: Some(idx),
+                meta: Value::Null,
+                decoded: m.codec.zip(dec),
+            };
+            self.add(content.slice(m.offset, m.stored.len()), place, depth + 1);
+        }
+        Ok(())
+    }
+
+    /// A `RLE!` file of several blocks: each block (`#<k>`, chain step
+    /// `{"rle_block": k, "offset": o}`) is a member, decoded as its own one-block file.
+    fn rle_blocks(&mut self, idx: usize, depth: usize) -> Result<(), String> {
+        use ndskit::engine_codec::rle::RleFile;
+        let content = self.objs[idx].content.clone();
+        let Ok(f) = RleFile::parse(content.bytes(self.rom)) else {
+            return Ok(());
+        };
+        if f.blocks.len() < 2 {
+            return Ok(());
+        }
+        let chain = self.member_chain(idx);
+        let (ppath, pkey) = (self.objs[idx].path.clone(), self.objs[idx].key.clone());
+        for (k, (start, len)) in f.block_ranges().into_iter().enumerate() {
+            let mut ch = chain.clone();
+            ch.push(json!({"rle_block": k, "offset": start}));
+            let place = Place {
+                path: format!("{ppath}#{k}"),
+                key: format!("{pkey}/{k:04}"),
+                chain: ch,
+                group: format!("obj:{idx}"),
+                order: k,
+                name: String::new(),
+                parent: Some(idx),
+                meta: Value::Null,
+                decoded: None,
+            };
+            self.add(content.slice(start, len), place, depth + 1);
+        }
+        Ok(())
+    }
+
+    /// `PACK` objects split across files (`<name>`, `<name>.f2`, `<name>.f3`, … in one
+    /// directory, every part but the last flagged `more`): the first part's content
+    /// becomes the joined decoded object (`compression` `pack-join`, the parts named in
+    /// `container_meta.joined`); the parts keep their own rows.
+    fn join_pack_parts(&mut self) {
+        use ndskit::engine_codec::pack::{self, PackFile};
+        let mut by_name: std::collections::HashMap<(String, String), usize> =
+            std::collections::HashMap::new();
+        for (i, o) in self.objs.iter().enumerate() {
+            if o.parent.is_none() && o.sig == "PACK" {
+                by_name.insert((o.group.clone(), o.name.clone()), i);
+            }
+        }
+        let mut joins = Vec::new();
+        for (i, o) in self.objs.iter().enumerate() {
+            if o.parent.is_some() || o.sig != "PACK" {
+                continue;
+            }
+            let Ok(first) = PackFile::parse(o.content.bytes(self.rom)) else {
+                continue;
+            };
+            if !first.more {
+                continue;
+            }
+            let mut parts = vec![first];
+            let mut idxs = vec![i];
+            for k in 2.. {
+                let Some(&j) = by_name.get(&(o.group.clone(), pack::part_name(&o.name, k))) else {
+                    break;
+                };
+                let Ok(p) = PackFile::parse(self.objs[j].content.bytes(self.rom)) else {
+                    break;
+                };
+                let more = p.more;
+                parts.push(p);
+                idxs.push(j);
+                if !more {
+                    break;
+                }
+            }
+            if let Ok(out) = pack::join(&parts) {
+                joins.push((idxs, out));
+            }
+        }
+        for (idxs, out) in joins {
+            let n = out.len();
+            let names: Vec<Value> = idxs[1..]
+                .iter()
+                .map(|&j| json!(self.objs[j].path))
+                .collect();
+            let o = &mut self.objs[idxs[0]];
+            o.sig = sniff(&out);
+            o.compression = Some("pack-join");
+            o.content = Src::Buf(Arc::new(out), 0, n);
+            o.meta = json!({"joined": names});
+        }
     }
 
     fn sdat(&mut self, idx: usize, depth: usize) -> Result<(), String> {
@@ -816,6 +1012,7 @@ impl<'r> Walker<'r> {
                 name: leaf,
                 parent: Some(idx),
                 meta,
+                decoded: None,
             };
             self.add(src, place, depth + 1);
         }
