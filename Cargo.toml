@@ -4,6 +4,7 @@ members = [
     "crates/nds-rom",
     "crates/nds-compress",
     "crates/nds-fs",
+    "crates/nds-nitro",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
@@ -23,5 +24,6 @@ serde_json = "1"
 nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
 nds-compress = { path = "crates/nds-compress", version = "=0.1.0" }
 nds-fs = { path = "crates/nds-fs", version = "=0.1.0" }
+nds-nitro = { path = "crates/nds-nitro", version = "=0.1.0" }
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }
 
