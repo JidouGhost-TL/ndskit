@@ -112,6 +112,18 @@ impl NcKind {
             Self::MultiCell => &[b"MCEL", b"CCTL", b"GRP ", b"ACTL", b"LINK", b"LABL"],
         }
     }
+
+    /// The data block a file of this kind cannot do without, even in the stripped form
+    /// [`NcFile::parse_lenient`] accepts.
+    fn primary(self) -> &'static [u8; 4] {
+        match self {
+            Self::Character => b"CHAR",
+            Self::Palette => b"PALT",
+            Self::Screen => b"SCRN",
+            Self::Cell => b"CELL",
+            Self::MultiCell => b"MCEL",
+        }
+    }
 }
 
 /// A typed NITRO-CHARACTER data block.
@@ -286,8 +298,35 @@ macro_rules! first {
 }
 
 impl NcFile {
-    /// Parse any of the five file types.
+    /// Parse any of the five file types. Strict: every block the chapter marks "always
+    /// output" must be present.
     pub fn parse(data: &[u8]) -> Result<Self> {
+        Self::parse_inner(data, false)
+    }
+
+    /// [`NcFile::parse`], also accepting the *stripped* form found in shipped data: files
+    /// that keep only their data blocks (an `NCCG` with `CHAR` alone, an `NCSC` with
+    /// `SCRN` alone, an `NCOB` with `CELL` and `CHAR`) and leave out the editor's other
+    /// always-output blocks. The kind's data block (`CHAR`, `PALT`, `SCRN`, `CELL`,
+    /// `MCEL`) is still required; [`NcFile::missing_required`] lists what is absent. The
+    /// blocks present are parsed and written back exactly as in the strict reading.
+    /// (Corpus-derived: no NITRO-CHARACTER version writes this form.)
+    pub fn parse_lenient(data: &[u8]) -> Result<Self> {
+        Self::parse_inner(data, true)
+    }
+
+    /// Always-output blocks (per the chapter) that this file does not have: empty for
+    /// every file [`NcFile::parse`] accepts.
+    pub fn missing_required(&self) -> Vec<&'static str> {
+        self.kind
+            .required()
+            .iter()
+            .filter(|r| !self.blocks.iter().any(|b| b.kind() == ***r))
+            .map(|r| block_name(r))
+            .collect()
+    }
+
+    fn parse_inner(data: &[u8], stripped: bool) -> Result<Self> {
         let (frame, raw) = parse_blocks(data)?;
         let kind = NcKind::from_signature(&frame.signature.0)
             .ok_or(G2dError::Signature(frame.signature))?;
@@ -320,7 +359,7 @@ impl NcFile {
             blocks.push(NcBlock::parse(kind, b)?);
         }
         for r in kind.required() {
-            if !seen.contains(*r) {
+            if !seen.contains(*r) && (!stripped || *r == kind.primary()) {
                 return Err(G2dError::MissingBlock(block_name(r)));
             }
         }

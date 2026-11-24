@@ -303,3 +303,23 @@ fn size_prefixed_nbf_set() {
     let (_, prefixed) = NbfSet::from_files(Some(&pal), Some(&chars), Some(&scr));
     assert!(!prefixed);
 }
+
+#[test]
+fn stripped_files_read_leniently() {
+    // CHAR alone: rejected strictly, accepted leniently, written back exactly.
+    let mut chr = u32s(&[1, 1, 0]);
+    chr.extend(vec![0x12; 32]);
+    let d = file(b"NCCG", 0x0100, &[block(b"CHAR", &chr)]);
+    assert!(NcFile::parse(&d).is_err());
+    let f = NcFile::parse_lenient(&d).unwrap();
+    assert_eq!(f.missing_required(), vec!["ATTR", "LINK"]);
+    assert_eq!(f.to_bytes(), d);
+    // A complete file reports nothing missing.
+    assert!(NcFile::parse_lenient(&ncg(1, 1))
+        .unwrap()
+        .missing_required()
+        .is_empty());
+    // The data block itself is still required.
+    let d = file(b"NCCG", 0x0100, &[block(b"LINK", b"x\0\0\0")]);
+    assert!(NcFile::parse_lenient(&d).is_err());
+}

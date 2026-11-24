@@ -66,13 +66,22 @@ struct NcSubject {
 
 impl Digest for NcSubject {
     fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
-        let f = NcFile::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let (f, stripped) = match NcFile::parse(bytes) {
+            Ok(f) => (f, false),
+            Err(e) => (
+                NcFile::parse_lenient(bytes).map_err(|_| malformed("parse", e))?,
+                true,
+            ),
+        };
         if f.kind != self.kind {
             return Err(malformed("kind", "other NITRO-CHARACTER file kind"));
         }
         let mut coverage = BTreeSet::new();
         let roundtrip_ok = roundtrip(bytes, &f.to_bytes(), &mut coverage);
         coverage.insert(format!("version:{:#06x}", f.frame.version));
+        if stripped {
+            coverage.insert("variant:stripped".into());
+        }
         let layout: Vec<String> = f.blocks.iter().map(|b| kind_name(&b.kind())).collect();
         for k in &layout {
             coverage.insert(format!("block:{k}"));
