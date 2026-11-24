@@ -28,6 +28,11 @@ struct Tally {
     reencode_exact: usize,
     reencode_adpcm_inexact: usize,
     failures: Vec<String>,
+    /// Instrument previews rendered from SDAT banks (up to 8 PCM programs per bank).
+    previews: usize,
+    preview_samples: usize,
+    /// Notes that could not be previewed, by reason (data, not failures).
+    preview_skipped: BTreeMap<String, usize>,
 }
 
 enum Item {
@@ -137,6 +142,68 @@ fn check(kind: &'static str, title: &str, origin: &str, bytes: &[u8], t: &Mutex<
     }
 }
 
+/// Render a short note on the first 8 PCM programs of every bank, at each region's
+/// original key (or its lowest key when that is outside the region).
+fn previews(sdat: &Sdat, origin: &str, tally: &Mutex<Tally>) {
+    use nds_snd_wave::preview::{self, Note, PreviewError};
+    let note = Note {
+        hold_ms: 20.0,
+        max_ms: 100.0,
+        ..Note::default()
+    };
+    for bank_no in 0..sdat.info.banks.len() {
+        let Some(bytes) = sdat.file_of(nds_snd::Section::Bank, bank_no) else {
+            continue;
+        };
+        let Ok(bank) = nds_snd::Sbnk::parse(bytes) else {
+            continue;
+        };
+        let mut done = 0;
+        for (prg, inst) in bank.instruments.iter().enumerate() {
+            let Some(&(lo, hi, _, param)) = inst
+                .regions()
+                .iter()
+                .find(|r| r.2 == nds_snd::sbnk::INST_PCM)
+            else {
+                continue;
+            };
+            let key = if (lo..=hi).contains(&param.original_key) {
+                param.original_key
+            } else {
+                lo
+            };
+            let r = preview::render_from_sdat(sdat, bank_no, prg, &Note { key, ..note });
+            let mut t = tally.lock().unwrap();
+            match r {
+                Ok(p) => {
+                    t.previews += 1;
+                    t.preview_samples += p.samples.len();
+                    if let Err(e) = p.to_wav() {
+                        t.failures
+                            .push(format!("preview {origin} bank {bank_no} prg {prg}: {e}"));
+                    }
+                }
+                Err(PreviewError::Data(e)) => t
+                    .failures
+                    .push(format!("preview {origin} bank {bank_no} prg {prg}: {e}")),
+                Err(e) => {
+                    let k = match e {
+                        PreviewError::NoWaveArchive { .. } => "wave archive slot not set",
+                        PreviewError::NoWave { .. } => "wave index past archive end",
+                        PreviewError::Unsupported { .. } => "unsupported kind",
+                        _ => "no instrument",
+                    };
+                    *t.preview_skipped.entry(k.to_string()).or_default() += 1;
+                }
+            }
+            done += 1;
+            if done == 8 {
+                break;
+            }
+        }
+    }
+}
+
 #[test]
 fn corpus_sweep() {
     let samples = std::env::var("NDS_SND_WAVE_SAMPLES").ok();
@@ -210,6 +277,7 @@ fn corpus_sweep() {
                             };
                             check(kind, &title, &format!("{}#{id}", p.display()), f, &tally);
                         }
+                        previews(&sdat, &p.display().to_string(), &tally);
                     }
                 }
             });
@@ -232,6 +300,12 @@ fn corpus_sweep() {
         "re-encode: {} checked, {} byte-exact, {} ADPCM decode-equivalent only",
         t.reencode_checked, t.reencode_exact, t.reencode_adpcm_inexact
     );
+    if t.previews > 0 || !t.preview_skipped.is_empty() {
+        eprintln!(
+            "instrument previews: {} rendered ({} samples), skipped {:?}",
+            t.previews, t.preview_samples, t.preview_skipped
+        );
+    }
     eprintln!("failures: {}", t.failures.len());
     for f in &t.failures {
         eprintln!("  {f}");
