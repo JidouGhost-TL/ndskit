@@ -14,6 +14,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-rom` | Checked cartridge header: fields, header/logo CRC-16, release identity |
 | `nds-fs` | Cartridge filesystem: FAT, FNT name tree, ARM9/ARM7 overlay tables, extract, byte-identical repack |
 | `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; `nds-fs` decompressor |
+| `nds-snd` | NITRO-Composer sound data: SDAT archives (symbols, info records, FAT/FILE; list, extract by name, byte-identical repack), SSEQ/SSAR sequence command streams with SMF export, SBNK instrument banks with JSON export |
 | `ndskit` | Facade re-exporting the format crates |
 | `ndskit-cli` | `ndskit` command-line tool |
 
@@ -50,6 +51,7 @@ untracked `.cargo/config.toml`.
 cargo test
 cargo clippy --all-targets -- -D warnings
 NDSKIT_SAMPLES=/path/to/dumps cargo test --release   # optional sweep over your own dumps
+NDSKIT_SDAT_SAMPLES=/path/to/sdats cargo test --release -p nds-snd --test corpus   # sound archives
 ```
 
 ## License
