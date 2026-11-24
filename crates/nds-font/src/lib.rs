@@ -925,6 +925,44 @@ impl Font {
         })
     }
 
+    /// Font code for one character in this font's encoding, or `None` when the encoding
+    /// cannot express it (outside CP1252, outside the 16-bit range, not in CP932).
+    pub fn code_for_char(&self, c: char) -> Option<u16> {
+        match self.encoding() {
+            Encoding::Utf8 | Encoding::Utf16 => u16::try_from(c as u32).ok(),
+            Encoding::Cp1252 => unicode_to_cp1252(c).map(u16::from),
+            Encoding::ShiftJis => {
+                let (b, n) = formatkit_core::text::encode_cp932_char(c)?;
+                Some(if n == 1 {
+                    u16::from(b[0])
+                } else {
+                    u16::from(b[0]) << 8 | u16::from(b[1])
+                })
+            }
+        }
+    }
+
+    /// Characters of `text` this font cannot draw: the code map has no entry for them
+    /// (the runtime would substitute `alterCharIndex`), or the font's encoding cannot
+    /// express them at all. Control characters (line feeds, tabs) are layout, not glyphs,
+    /// and are skipped. Each missing character is reported once, in first-use order.
+    pub fn missing_chars(&self, text: &str) -> Vec<char> {
+        let mut out: Vec<char> = Vec::new();
+        for c in text.chars() {
+            if c.is_control() || out.contains(&c) {
+                continue;
+            }
+            if self
+                .code_for_char(c)
+                .and_then(|k| self.find_glyph_index(k))
+                .is_none()
+            {
+                out.push(c);
+            }
+        }
+        out
+    }
+
     /// Every mapped `(code, glyph index)` pair, resolved as the runtime would (earlier
     /// maps shadow later ones), sorted by code.
     pub fn mapping(&self) -> Vec<(u16, u16)> {

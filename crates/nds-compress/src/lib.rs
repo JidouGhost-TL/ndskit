@@ -98,6 +98,29 @@ pub fn probe(input: &[u8], max_output: usize) -> Option<DecodeOutcome> {
 }
 
 pub mod backward;
+pub mod wrapped;
+
+/// Re-encode `data` with the method (and parameter) named by `tag`, the first byte of
+/// an existing stream, so a modified file goes back in the form it came out in. LZ77
+/// back-references keep a distance of at least 2 (safe for 16-bit-unit decoders).
+pub fn encode(tag: u8, data: &[u8]) -> Result<Vec<u8>, CompressError> {
+    use formatkit_codec::{
+        encode_tagged_delta, encode_tagged_huffman, encode_tagged_lz77_extended,
+        encode_tagged_lz77_with_min_distance, encode_tagged_rle, TaggedDeltaWidth,
+        TaggedHuffmanWidth,
+    };
+    let out = match tag {
+        0x10 => encode_tagged_lz77_with_min_distance(data, 2),
+        0x11 => encode_tagged_lz77_extended(data),
+        0x24 => encode_tagged_huffman(data, TaggedHuffmanWidth::Bits4),
+        0x28 => encode_tagged_huffman(data, TaggedHuffmanWidth::Bits8),
+        0x30 => encode_tagged_rle(data),
+        0x81 => encode_tagged_delta(data, TaggedDeltaWidth::Bits8),
+        0x82 => encode_tagged_delta(data, TaggedDeltaWidth::Bits16),
+        t => return Err(CompressError::UnknownMethod(Some(t))),
+    };
+    out.map_err(CompressError::Codec)
+}
 
 /// [`Decompressor`] for `nds-fs`: tagged streams for plain files (strict [`probe`]).
 /// Compressed overlays are expanded with [`backward::decode_overlay`].
