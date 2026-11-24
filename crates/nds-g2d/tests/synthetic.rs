@@ -296,7 +296,7 @@ fn wide_text_screen_block_order() {
     );
     assert_eq!(s.entry_index(33, 0, ScreenLayout::Blocks), 1025);
     assert_eq!(s.entry_index(33, 0, ScreenLayout::Linear), 33);
-    assert_eq!(s.guess_layout(), ScreenLayout::Blocks);
+    assert_eq!(s.layout(), ScreenLayout::Blocks);
     assert_eq!(
         s.entry_at(33, 1, ScreenLayout::Blocks).unwrap().char_name,
         64 + 33

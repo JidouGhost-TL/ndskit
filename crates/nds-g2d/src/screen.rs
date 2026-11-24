@@ -6,8 +6,8 @@
 //! `nitro/gx/struct_2d.h`: text (and affine-extended) entries are `GXScrFmtText`
 //! (`charName:10, HF:1, VF:1, colorPltt:4`), affine entries are `GXScrFmtAffine`
 //! (`charName:8`), and the bitmap forms hold `GXScrFmt256Bmp` color numbers or
-//! direct `GXRgb` colors. Screens wider than 32 characters come in two entry orders;
-//! see [`ScreenLayout`].
+//! direct `GXRgb` colors. Text screens wider than 32 characters are stored in
+//! hardware screen-block order; see [`ScreenLayout`].
 
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};
@@ -94,11 +94,13 @@ impl ScreenFormat {
     }
 }
 
-/// Order of the entries of a screen wider than 32 characters. The file does not say:
-/// converter output in the corpus has both the row-major order `NNS_G2dBGLoadScreenRect`
-/// addresses and the hardware's text-BG order (32×32-character screen blocks of 2 KB,
-/// blocks row-major; Programming Manual, text BG address mapping), which loads straight
-/// into VRAM. Up to 32 characters wide the two are the same.
+/// Order of the entries of a text screen wider than 32 characters. Converter output
+/// stores them the way the hardware maps a text BG (Programming Manual, text BG
+/// address mapping), so `NNS_G2dBGSetup` can copy them straight to VRAM: 32×32-character
+/// screen blocks of 2 KB, row-major within and between blocks; a last band shorter than
+/// 32 rows holds blocks of its own height. Every wide screen checked in the corpus
+/// (512 to 4864 pixels wide) renders correctly only in this order. Affine screens and
+/// screens up to 32 characters wide are plain row-major.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScreenLayout {
     /// Row-major, `width / 8` entries per row.
@@ -226,40 +228,24 @@ impl ScreenData {
     }
 
     /// Index in `data` of the entry for character position (`x`, `y`) under `layout`.
+    /// In block order a final band shorter than 32 rows holds 32-wide blocks of its
+    /// own height.
     pub fn entry_index(&self, x: usize, y: usize, layout: ScreenLayout) -> usize {
-        let wc = self.width_chars();
+        let (wc, hc) = (self.width_chars(), self.height_chars());
         match layout {
             ScreenLayout::Blocks if wc > 32 => {
-                let block = (y / 32) * wc.div_ceil(32) + x / 32;
-                block * 1024 + (y % 32) * 32 + x % 32
+                let band = y / 32;
+                let rows = 32.min(hc.saturating_sub(band * 32)).max(1);
+                band * 32 * wc + (x / 32) * 32 * rows + (y % 32) * 32 + x % 32
             }
             _ => y * wc + x,
         }
     }
 
-    /// Guess how a text screen wider than 32 characters is stored, by which order makes
-    /// more horizontally adjacent entries name consecutive characters. Everything else
-    /// is [`ScreenLayout::Linear`].
-    pub fn guess_layout(&self) -> ScreenLayout {
-        let (wc, hc) = (self.width_chars(), self.height_chars());
-        if self.format != ScreenFormat::Text || wc <= 32 || !wc.is_multiple_of(32) {
-            return ScreenLayout::Linear;
-        }
-        let score = |layout| {
-            let mut s = 0usize;
-            for y in 0..hc {
-                for x in 0..wc - 1 {
-                    let (a, b) = (self.entry_at(x, y, layout), self.entry_at(x + 1, y, layout));
-                    match (a, b) {
-                        (Some(a), Some(b)) if b.char_name == a.char_name.wrapping_add(1) => s += 1,
-                        (Some(_), Some(_)) => {}
-                        _ => return 0,
-                    }
-                }
-            }
-            s
-        };
-        if score(ScreenLayout::Blocks) > score(ScreenLayout::Linear) {
+    /// The entry order of this screen: [`ScreenLayout::Blocks`] for text screens wider
+    /// than 32 characters, [`ScreenLayout::Linear`] otherwise.
+    pub fn layout(&self) -> ScreenLayout {
+        if self.format == ScreenFormat::Text && self.width_chars() > 32 {
             ScreenLayout::Blocks
         } else {
             ScreenLayout::Linear
@@ -372,16 +358,27 @@ impl ScreenFile {
 
     /// Parse an NSCR file: exactly one `SCRN`, other blocks kept as bytes.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let (frame, file) = parse_frame(data, &[&SIG_NSCR])?;
+        let (mut frame, file) = parse_frame(data, &[&SIG_NSCR])?;
+        let last = file.blocks.len().saturating_sub(1);
         let mut blocks = Vec::with_capacity(file.blocks.len());
         let mut have = false;
-        for b in &file.blocks {
+        for (i, b) in file.blocks.iter().enumerate() {
             if b.kind.is(&BLOCK_SCRN) {
                 if have {
                     return Err(G2dError::DuplicateBlock("SCRN"));
                 }
                 have = true;
-                blocks.push(ScreenBlock::Screen(ScreenData::parse(&b.payload)?));
+                let mut payload = b.payload.clone();
+                // A last block whose `szByte` runs past the block: the block size was
+                // written short, and the entries are the bytes that follow.
+                if i == last && payload.len() >= SCRN_HEADER {
+                    let end = SCRN_HEADER + u32_at(&payload, 8) as usize;
+                    if end > payload.len() {
+                        let extra = end - payload.len();
+                        frame.absorb(&mut payload, extra, b.size);
+                    }
+                }
+                blocks.push(ScreenBlock::Screen(ScreenData::parse(&payload)?));
             } else {
                 blocks.push(ScreenBlock::Other(RawBlock {
                     kind: b.kind,

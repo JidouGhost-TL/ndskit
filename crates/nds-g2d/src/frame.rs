@@ -46,12 +46,13 @@ pub struct Frame {
     pub slack: Vec<u8>,
     /// Bytes after `fileSize` in the buffer, such as alignment padding.
     pub trailing: Vec<u8>,
-    /// The `fileSize` field when it is smaller than the blocks it frames (a non-SDK
-    /// converter quirk: the size leaves out a leading block). `None` when consistent.
+    /// The `fileSize` field when it does not match the bytes it frames (non-SDK writer
+    /// quirks: a size that leaves out a leading block, or one a few bytes past the end
+    /// of the file). `None` when consistent.
     pub declared_file_size: Option<u32>,
-    /// Set when the last block's `size` field is shorter than its own data (a non-SDK
-    /// converter quirk: the block size leaves out the block header). The block's
-    /// data then continues into the slack and the bytes after `fileSize`.
+    /// Set when the last block's `size` field disagrees with its data (non-SDK writer
+    /// quirks): shorter than the data, which then continues into the slack and the
+    /// bytes after `fileSize`, or running past `fileSize`.
     pub overrun: Option<Overrun>,
 }
 
@@ -110,32 +111,59 @@ impl Frame {
 
 /// Parse the framing and require one of `signatures`.
 ///
-/// When `fileSize` is too small for the blocks and the whole buffer frames them
-/// correctly, the buffer length is used and the stored value kept in
-/// [`Frame::declared_file_size`].
+/// When `fileSize` disagrees with the buffer (too small for the blocks, or larger than
+/// the bytes present) and the whole buffer frames correctly, the buffer length is used
+/// and the stored value kept in [`Frame::declared_file_size`].
 pub(crate) fn parse_frame(data: &[u8], signatures: &[&[u8; 4]]) -> Result<(Frame, OwnedFile)> {
-    let (file, declared) = match NitroFile::parse(data) {
-        Ok(f) => (f, None),
-        Err(e @ NitroError::BlockSize { .. }) => {
-            let declared = nds_nitro::read_header(data)?.file_size;
+    let first = match NitroFile::parse(data) {
+        Ok(f) => return finish(OwnedFile::from_file(&f), None, None, signatures),
+        Err(e) => e,
+    };
+    let header = nds_nitro::read_header(data)?;
+    // A `fileSize` that disagrees with the bytes framed: use the buffer length.
+    if matches!(
+        first,
+        NitroError::BlockSize { .. } | NitroError::FileSize { .. }
+    ) {
+        let mut patched = data.to_vec();
+        patched[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        if let Ok(f) = NitroFile::parse(&patched) {
+            return finish(
+                OwnedFile::from_file(&f),
+                Some(header.file_size),
+                None,
+                signatures,
+            );
+        }
+    }
+    // A last block whose size runs past `fileSize`: frame it up to `fileSize` and keep
+    // the stored size.
+    if let NitroError::BlockSize {
+        index,
+        offset,
+        size,
+    } = first
+    {
+        let fs = header.file_size as usize;
+        if index + 1 == header.data_blocks as usize && fs <= data.len() && offset + 8 <= fs {
             let mut patched = data.to_vec();
-            patched[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
-            match NitroFile::parse(&patched) {
-                Ok(f) => {
-                    let owned = OwnedFile::from_file(&f);
-                    return finish(owned, Some(declared), signatures);
-                }
-                Err(_) => return Err(e.into()),
+            patched[offset + 4..offset + 8].copy_from_slice(&((fs - offset) as u32).to_le_bytes());
+            if let Ok(f) = NitroFile::parse(&patched) {
+                let over = Overrun {
+                    block_size: size,
+                    from_trailing: 0,
+                };
+                return finish(OwnedFile::from_file(&f), None, Some(over), signatures);
             }
         }
-        Err(e) => return Err(e.into()),
-    };
-    finish(OwnedFile::from_file(&file), declared, signatures)
+    }
+    Err(first.into())
 }
 
 fn finish(
     file: OwnedFile,
     declared: Option<u32>,
+    overrun: Option<Overrun>,
     signatures: &[&[u8; 4]],
 ) -> Result<(Frame, OwnedFile)> {
     if !signatures.iter().any(|s| file.signature.is(s)) {
@@ -148,7 +176,7 @@ fn finish(
         slack: file.slack.clone(),
         trailing: file.trailing.clone(),
         declared_file_size: declared,
-        overrun: None,
+        overrun,
     };
     Ok((frame, file))
 }

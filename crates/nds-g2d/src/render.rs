@@ -201,15 +201,15 @@ pub fn render_character_sheet(
 /// palettes), 256×1 ignores it. Affine entries are 8bpp names with no attributes.
 /// Bitmap screens are drawn from their own pixels (`colors` for the palette form).
 ///
-/// The entry order of wide text screens is guessed ([`ScreenData::guess_layout`]); use
-/// [`render_screen_with_layout`] to choose it.
+/// Entries are read in the screen's stored order ([`ScreenData::layout`]); use
+/// [`render_screen_with_layout`] to override it.
 pub fn render_screen(
     screen: &ScreenData,
     chars: Option<&CharacterData>,
     colors: &[u16],
     opts: PaletteOptions,
 ) -> Result<Rendered> {
-    render_screen_with_layout(screen, chars, colors, opts, screen.guess_layout())
+    render_screen_with_layout(screen, chars, colors, opts, screen.layout())
 }
 
 /// [`render_screen`] with an explicit entry order.

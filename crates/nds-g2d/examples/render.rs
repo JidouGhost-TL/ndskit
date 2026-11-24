@@ -108,8 +108,20 @@ fn main() {
             };
             let G2dFile::Palette(pf) = pf else { continue };
             let colors = pf.expanded_colors();
-            let r = render_screen(s, Some(cf.characters()), &colors, PaletteOptions::default())
-                .unwrap();
+            // G2D_LAYOUT=linear|blocks forces the entry order of wide screens.
+            let layout = match std::env::var("G2D_LAYOUT").as_deref() {
+                Ok("linear") => ScreenLayout::Linear,
+                Ok("blocks") => ScreenLayout::Blocks,
+                _ => s.layout(),
+            };
+            let r = render_screen_with_layout(
+                s,
+                Some(cf.characters()),
+                &colors,
+                PaletteOptions::default(),
+                layout,
+            )
+            .unwrap();
             let name = |p: &Path| p.file_stem().unwrap().to_string_lossy().into_owned();
             let base = format!("{title}__{}", name(&sp));
             write_png(&out.join(format!("{base}_screen.png")), &r.image);
@@ -135,7 +147,7 @@ fn main() {
             summary.push(format!(
                 "{base}: {:?} {:?} {:?} {}x{} chars={} pal={} missing_chars={} missing_colors={}",
                 s.format,
-                s.guess_layout(),
+                layout,
                 s.color_mode,
                 s.width,
                 s.height,
