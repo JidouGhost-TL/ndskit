@@ -13,4 +13,6 @@ nds-snd-wave.workspace = true
 lewton = "0.10.2"
 
 [dev-dependencies]
+formatkit-corpus-test.workspace = true
+formatkit-core.workspace = true
 sha2.workspace = true

@@ -10,3 +10,7 @@ description = "Nintendo DS cartridge filesystem: FAT, FNT name tree, overlay tab
 [dependencies]
 formatkit-core.workspace = true
 nds-rom.workspace = true
+
+[dev-dependencies]
+formatkit-corpus-test.workspace = true
+serde_json.workspace = true

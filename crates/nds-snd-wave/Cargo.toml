@@ -14,5 +14,7 @@ nds-nitro.workspace = true
 nds-snd.workspace = true
 
 [dev-dependencies]
+formatkit-corpus-test.workspace = true
+serde_json.workspace = true
 nds-fs.workspace = true
 nds-compress.workspace = true

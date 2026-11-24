@@ -11,3 +11,7 @@ description = "Nintendo DS compressed-data streams over formatkit tagged codecs"
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
 nds-fs.workspace = true
+
+[dev-dependencies]
+formatkit-corpus-test.workspace = true
+serde_json.workspace = true
