@@ -455,3 +455,26 @@ fn files_cut_after_their_content_are_lenient_only() {
     bad[8..12].copy_from_slice(&(n + 0x10).to_le_bytes());
     assert!(CharacterFile::parse_with(&bad, &lenient_options()).is_err());
 }
+
+#[test]
+fn direct_color_bitmap_texels() {
+    // Direct-color bitmap, 1x1 character: 64 16-bit texels; red opaque, then transparent.
+    let mut data = vec![0u8; 128];
+    data[0..2].copy_from_slice(&0x801Fu16.to_le_bytes());
+    let mut c = CharacterData::new_2d(1, 1, Bpp::Eight, CharacterLayout::Bitmap, data);
+    c.pixel_format = TexFmt::Direct;
+    let bytes = CharacterFile::new(c.clone(), None).to_bytes();
+    let back = CharacterFile::parse(&bytes).unwrap();
+    assert_eq!(back.to_bytes(), bytes);
+    let ch = back.characters();
+    assert!(ch.is_direct());
+    assert_eq!(ch.char_count(), 1);
+    assert!(ch.char_indices(0, Some(1)).is_none());
+    let r = render_character_sheet(ch, &[], SheetOptions::default()).unwrap();
+    assert_eq!((r.image.width, r.image.height), (8, 8));
+    assert_eq!(&r.image.rgba[0..4], &[255, 0, 0, 255]);
+    assert_eq!(r.image.rgba[7], 0);
+    // Character layout keeps rejecting it.
+    c.character_format = 0;
+    assert!(CharacterFile::parse(&CharacterFile::new(c, None).to_bytes()).is_err());
+}

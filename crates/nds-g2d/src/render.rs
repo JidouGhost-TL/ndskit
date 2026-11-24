@@ -212,6 +212,26 @@ pub fn render_character_sheet(
     let rgba_palette: Vec<[u8; 4]> = colors.iter().map(|&c| color_rgba(c)).collect();
     let base = opts.palette * palette_stride(chars.bpp());
     let mut missing_colors = 0;
+    if chars.is_direct() {
+        // Two bytes per texel in bitmap order: BGR555 color, bit 15 opaque.
+        let w = img.width as usize;
+        for (i, t) in chars
+            .data
+            .chunks_exact(2)
+            .take(w * img.height as usize)
+            .enumerate()
+        {
+            let c = u16::from_le_bytes([t[0], t[1]]);
+            let mut px = color_rgba(c & 0x7fff);
+            px[3] = if c & 0x8000 != 0 { 255 } else { 0 };
+            img.rgba[i * 4..i * 4 + 4].copy_from_slice(&px);
+        }
+        return Ok(Rendered {
+            image: img,
+            missing_chars: 0,
+            missing_colors: 0,
+        });
+    }
     if chars.is_translucent() {
         // One byte per texel, in bitmap order: alpha in the high bits, the color number
         // in the low bits (alpha expanded to 5 bits, then 8, as the 3D engine does).

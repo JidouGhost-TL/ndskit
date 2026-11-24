@@ -209,6 +209,23 @@ impl CharacterData {
         matches!(self.pixel_format, TexFmt::A3I5 | TexFmt::A5I3)
     }
 
+    /// True for bitmap data in the direct-color texture format (`GX_TEXFMT_DIRECT`: one
+    /// little-endian 16-bit color per texel, bit 15 the alpha bit). Like the translucent
+    /// formats it occurs in bitmap-layout (NCBR) files only; there are no palette
+    /// indices, so [`CharacterData::char_indices`] returns `None`.
+    pub fn is_direct(&self) -> bool {
+        self.pixel_format == TexFmt::Direct
+    }
+
+    /// Bytes one 8×8 character occupies in the data (128 for direct color).
+    pub fn stored_char_bytes(&self) -> usize {
+        if self.is_direct() {
+            128
+        } else {
+            self.bpp().char_bytes()
+        }
+    }
+
     /// Pixel ordering from the low byte of `characterFmt`.
     pub fn layout(&self) -> CharacterLayout {
         if self.character_format & 0xFF == 1 {
@@ -242,7 +259,7 @@ impl CharacterData {
         let Some((w, h)) = self.size_in_chars() else {
             return false;
         };
-        let n = self.bpp().char_bytes();
+        let n = self.stored_char_bytes();
         if self.layout() != CharacterLayout::Character
             || self.data.is_empty()
             || !self.data.len().is_multiple_of(n)
@@ -256,7 +273,7 @@ impl CharacterData {
 
     /// Number of whole 8×8 characters in the data.
     pub fn char_count(&self) -> usize {
-        self.data.len() / self.bpp().char_bytes()
+        self.data.len() / self.stored_char_bytes()
     }
 
     /// The 64 palette indices of character `index` (row-major within the character).
@@ -267,6 +284,9 @@ impl CharacterData {
         index: usize,
         bitmap_width_chars: Option<usize>,
     ) -> Option<[u8; 64]> {
+        if self.is_direct() {
+            return None;
+        }
         let mut out = [0u8; 64];
         match self.layout() {
             CharacterLayout::Character => {
@@ -317,7 +337,7 @@ impl CharacterData {
         let bitmap = character_format & 0xFF == 1;
         let ok = match pixel_format {
             TexFmt::Pltt16 | TexFmt::Pltt256 => true,
-            TexFmt::A3I5 | TexFmt::A5I3 => bitmap,
+            TexFmt::A3I5 | TexFmt::A5I3 | TexFmt::Direct => bitmap,
             _ => false,
         };
         if !ok {
@@ -363,7 +383,7 @@ impl CharacterData {
             });
         }
         if let Some((w, h)) = c.size_in_chars() {
-            let sheet = w * h * c.bpp().char_bytes();
+            let sheet = w * h * c.stored_char_bytes();
             if sheet > c.data.len() && !c.is_compressed_set() {
                 return Err(G2dError::Field {
                     what: "CHAR W*H exceeds szByte",
