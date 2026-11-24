@@ -19,8 +19,9 @@
 //! (0x30-byte records at the offset stored at +0x30), texture bindings (+0x34) and
 //! palette bindings (+0x38). A binding record is the texture or palette name — 16
 //! bytes in version 2, a `u32` hash in version 1 — then `u16` material count and `u16`
-//! offset (from the record) of that many `u8` material indices. The rest of a model is
-//! kept as bytes.
+//! offset (from the record) of that many `u8` material indices. Version 1 `TEX0`
+//! dictionaries hold the same `u32` hashes, zero-padded, in their 16-byte name slots, so
+//! bindings match texture names in both versions. The rest of a model is kept as bytes.
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -68,9 +69,31 @@ pub struct Binding {
 }
 
 impl Binding {
-    /// The name, when stored as one.
+    /// The name as a `TEX0` dictionary key: the stored name (version 2), or the hash in
+    /// the first four bytes and zeros after (version 1, whose `TEX0` dictionaries store
+    /// the same hashes in their name slots).
     pub fn name(&self) -> Option<nds_g3d::ResName> {
-        (self.key.len() == 16).then(|| nds_g3d::ResName(self.key.clone().try_into().unwrap()))
+        let mut n = [0u8; 16];
+        if self.key.len() > 16 {
+            return None;
+        }
+        n[..self.key.len()].copy_from_slice(&self.key);
+        Some(nds_g3d::ResName(n))
+    }
+}
+
+/// A dictionary name for display: the text when it is printable, else the `u32` hash in
+/// its first four bytes as hex.
+pub fn name_text(n: &nds_g3d::ResName) -> String {
+    let b = &n.0;
+    let len = b.iter().position(|&c| c == 0).unwrap_or(16);
+    if len > 0
+        && b[..len].iter().all(|c| c.is_ascii_graphic() || *c == b' ')
+        && b[len..].iter().all(|&c| c == 0)
+    {
+        n.as_str_lossy()
+    } else {
+        format!("{:08x}", u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 }
 
@@ -120,7 +143,7 @@ impl Model {
         self.bindings(7, 0x38, key_len(version))
     }
 
-    /// `(texture, palette)` name pairs that share a material (version 2).
+    /// `(texture, palette)` name pairs that share a material.
     pub fn texture_pairs(
         &self,
         version: u16,
@@ -322,7 +345,7 @@ impl ModelFile {
     }
 
     /// `(texture index, palette index, bound)` pairs to export: those bound through a
-    /// shared material (version 2 names), then every other texture with a guessed palette.
+    /// shared material, then every other texture with a guessed palette.
     pub fn texture_pairs(&self) -> Vec<(usize, Option<usize>, bool)> {
         let Some(t) = self.textures.as_ref().and_then(Textures::set) else {
             return Vec::new();
@@ -348,10 +371,7 @@ impl ModelFile {
             "models": self.models.iter().map(|m| {
                 let names = |b: Result<Vec<Binding>>| -> serde_json::Value {
                     match b {
-                        Ok(b) => json!(b.iter().map(|x| match x.name() {
-                            Some(n) => json!(n.as_str_lossy()),
-                            None => json!(format!("{:08x}", u32::from_le_bytes(x.key[..4].try_into().unwrap()))),
-                        }).collect::<Vec<_>>()),
+                        Ok(b) => json!(b.iter().map(|x| x.name().map(|n| name_text(&n))).collect::<Vec<_>>()),
                         Err(e) => json!({"error": e.0}),
                     }
                 };
@@ -366,8 +386,8 @@ impl ModelFile {
             "textures": match &self.textures {
                 None => serde_json::Value::Null,
                 Some(Textures::Parsed(t)) => json!({
-                    "textures": t.dict_tex.entries.iter().map(|e| e.name.as_str_lossy()).collect::<Vec<_>>(),
-                    "palettes": t.dict_pltt.entries.iter().map(|e| e.name.as_str_lossy()).collect::<Vec<_>>(),
+                    "textures": t.dict_tex.entries.iter().map(|e| name_text(&e.name)).collect::<Vec<_>>(),
+                    "palettes": t.dict_pltt.entries.iter().map(|e| name_text(&e.name)).collect::<Vec<_>>(),
                 }),
                 Some(Textures::Raw { data, reason }) => json!({"bytes": data.len(), "unparsed": reason}),
             },
