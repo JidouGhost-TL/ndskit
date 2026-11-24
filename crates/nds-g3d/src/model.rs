@@ -60,6 +60,11 @@ pub struct ModelSet {
 impl ModelSet {
     /// Parse the block, `data` starting at its `MDL0` header and `size` bytes long.
     pub fn parse(data: &[u8]) -> Result<Self> {
+        Self::parse_layout(data, ModelLayout::Current)
+    }
+
+    /// [`ModelSet::parse`] reading every model with `layout`.
+    pub fn parse_layout(data: &[u8], layout: ModelLayout) -> Result<Self> {
         let r = Reader::new(data);
         let size = r.u32(4)? as usize;
         if size != data.len() {
@@ -83,7 +88,7 @@ impl ModelSet {
             if msize > e - s {
                 return Err(Error::invalid("model size", s, msize as u64));
             }
-            let mut m = Model::parse(&data[s..s + msize], s)?;
+            let mut m = Model::parse_layout(&data[s..s + msize], s, layout)?;
             if i + 1 == sp.len() {
                 pad = data[s + msize..e].to_vec();
             } else {
@@ -155,10 +160,50 @@ pub const MODEL_INFO_SIZE: usize = 44;
 /// Offset of the node info within a model (5 offset words + info).
 pub const NODE_INFO_OFFSET: usize = 20 + MODEL_INFO_SIZE;
 
+/// How a model lays out its header.
+///
+/// [`ModelLayout::Version1`] is corpus-derived (files whose G3D file header stores
+/// version 1): the model header has four offset words (`size`, `ofsSbc`, `ofsMat`,
+/// `ofsShp`; no envelope matrices), and the model info ends after `boxWHD` (no
+/// `boxPosScale`/`boxInvPosScale`), so the node info starts 52 bytes in. Everything
+/// after that is read as in the current layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModelLayout {
+    /// `NNSG3dResMdl` as documented: five offset words and the 44-byte model info.
+    #[default]
+    Current,
+    /// The version 1 layout described above.
+    Version1,
+}
+
+impl ModelLayout {
+    /// Offset words in the model header.
+    fn offset_words(self) -> usize {
+        match self {
+            Self::Current => 5,
+            Self::Version1 => 4,
+        }
+    }
+
+    /// Bytes of model info.
+    fn info_size(self) -> usize {
+        match self {
+            Self::Current => MODEL_INFO_SIZE,
+            Self::Version1 => MODEL_INFO_SIZE - 8,
+        }
+    }
+
+    /// Offset of the node info within a model.
+    pub fn node_info_offset(self) -> usize {
+        4 * self.offset_words() + self.info_size()
+    }
+}
+
 impl ModelInfo {
-    fn parse(r: &Reader, o: usize) -> Result<Self> {
-        let b = r.bytes(o, MODEL_INFO_SIZE)?;
+    fn parse(r: &Reader, o: usize, layout: ModelLayout) -> Result<Self> {
+        let b = r.bytes(o, layout.info_size())?;
         let rr = Reader::new(b);
+        let v1 = layout == ModelLayout::Version1;
         Ok(Self {
             sbc_type: b[0],
             scaling_rule: b[1],
@@ -176,12 +221,12 @@ impl ModelInfo {
             num_quad: rr.u16(22)?,
             box_xyz: [rr.i16(24)?, rr.i16(26)?, rr.i16(28)?],
             box_whd: [rr.i16(30)?, rr.i16(32)?, rr.i16(34)?],
-            box_pos_scale: rr.i32(36)?,
-            box_inv_pos_scale: rr.i32(40)?,
+            box_pos_scale: if v1 { 0 } else { rr.i32(36)? },
+            box_inv_pos_scale: if v1 { 0 } else { rr.i32(40)? },
         })
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Vec<u8>, layout: ModelLayout) {
         out.extend_from_slice(&[
             self.sbc_type,
             self.scaling_rule,
@@ -205,8 +250,10 @@ impl ModelInfo {
         for v in self.box_xyz.iter().chain(&self.box_whd) {
             put16(out, *v as u16);
         }
-        put32(out, self.box_pos_scale as u32);
-        put32(out, self.box_inv_pos_scale as u32);
+        if layout == ModelLayout::Current {
+            put32(out, self.box_pos_scale as u32);
+            put32(out, self.box_inv_pos_scale as u32);
+        }
     }
 }
 
@@ -826,19 +873,30 @@ pub struct Model {
     pub evp_pad: Vec<u8>,
     /// Bytes after the model (`size`) and before the next model; set by [`ModelSet`].
     pub pad: Vec<u8>,
+    /// The header layout the model was read with (and is written with).
+    pub layout: ModelLayout,
 }
 
 impl Model {
     /// Parse one model from exactly `size` bytes; `base` is used in errors.
     pub fn parse(d: &[u8], base: usize) -> Result<Self> {
+        Self::parse_layout(d, base, ModelLayout::Current)
+    }
+
+    /// [`Model::parse`] with an explicit header layout.
+    pub fn parse_layout(d: &[u8], base: usize, layout: ModelLayout) -> Result<Self> {
         let r = Reader::new(d);
         let size = r.u32(0)? as usize;
         let ofs_sbc = r.u32(4)? as usize;
         let ofs_mat = r.u32(8)? as usize;
         let ofs_shp = r.u32(12)? as usize;
-        let ofs_evp = r.u32(16)? as usize;
+        let ofs_evp = match layout {
+            ModelLayout::Current => r.u32(16)? as usize,
+            ModelLayout::Version1 => size,
+        };
+        let node_info = layout.node_info_offset();
         if size != d.len()
-            || !(NODE_INFO_OFFSET <= ofs_sbc
+            || !(node_info <= ofs_sbc
                 && ofs_sbc <= ofs_mat
                 && ofs_mat <= ofs_shp
                 && ofs_shp <= ofs_evp
@@ -850,9 +908,9 @@ impl Model {
                 ofs_sbc as u64,
             ));
         }
-        let info = ModelInfo::parse(&r, 20)?;
+        let info = ModelInfo::parse(&r, 4 * layout.offset_words(), layout)?;
         // nodes
-        let nd = &d[NODE_INFO_OFFSET..ofs_sbc];
+        let nd = &d[node_info..ofs_sbc];
         let ndict = ResDict::parse_at(nd, 0)?;
         let noffs: Vec<usize> = ndict.entries.iter().map(|e| e.u32() as usize).collect();
         let sp = spans(
@@ -860,16 +918,16 @@ impl Model {
             ndict.size(),
             nd.len(),
             "node offset",
-            base + NODE_INFO_OFFSET,
+            base + node_info,
         )?;
         let mut nodes = Vec::new();
         for (s, e) in sp {
-            nodes.push(NodeData::parse(&nd[s..e], base + NODE_INFO_OFFSET + s)?);
+            nodes.push(NodeData::parse(&nd[s..e], base + node_info + s)?);
         }
         if noffs.is_empty() && ndict.size() != nd.len() {
             return Err(Error::invalid(
                 "node info size",
-                base + NODE_INFO_OFFSET,
+                base + node_info,
                 nd.len() as u64,
             ));
         }
@@ -911,6 +969,7 @@ impl Model {
             evp,
             evp_pad: ev[n * EVP_MTX_SIZE..].to_vec(),
             pad: Vec::new(),
+            layout,
         })
     }
 
@@ -941,15 +1000,18 @@ impl Model {
             }
         }
         evp.extend_from_slice(&self.evp_pad);
-        let ofs_sbc = NODE_INFO_OFFSET + nodes.len();
+        let ofs_sbc = self.layout.node_info_offset() + nodes.len();
         let ofs_mat = ofs_sbc + sbc.len();
         let ofs_shp = ofs_mat + mat.len();
         let ofs_evp = ofs_shp + shp.len();
         let size = ofs_evp + evp.len();
-        for v in [size, ofs_sbc, ofs_mat, ofs_shp, ofs_evp] {
+        for v in [size, ofs_sbc, ofs_mat, ofs_shp, ofs_evp]
+            .into_iter()
+            .take(self.layout.offset_words())
+        {
             put32(out, v as u32);
         }
-        self.info.write(out);
+        self.info.write(out, self.layout);
         out.extend_from_slice(&nodes);
         out.extend_from_slice(&sbc);
         out.extend_from_slice(&mat);

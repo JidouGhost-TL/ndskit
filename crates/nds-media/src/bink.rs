@@ -17,6 +17,9 @@
 //! frames+1 x u32 frame offsets; bit 0 set marks a key frame (always set on frame 0)
 //! ```
 //!
+//! Some titles store movies zero-padded to a multiple of 512 bytes; the padding (fewer
+//! than 512 zero bytes after the stored size) is kept in [`Bink::padding`].
+//!
 //! The video and audio codecs are proprietary and not decoded; the meaning of the audio
 //! flag bits is not established from the data alone.
 
@@ -46,7 +49,13 @@ pub struct Bink {
     /// The raw frame table (offsets with the key-frame bit).
     pub table: Vec<u32>,
     pub frames: Vec<Vec<u8>>,
+    /// Zero bytes after the movie that pad the stored file to a multiple of
+    /// [`PAD_UNIT`] bytes (0 when unpadded).
+    pub padding: usize,
 }
+
+/// The unit padded movies are stored in.
+pub const PAD_UNIT: usize = 512;
 
 impl Bink {
     pub fn probe(d: &[u8]) -> bool {
@@ -59,6 +68,15 @@ impl Bink {
             return Err(MediaError::BadMagic);
         }
         let revision = d[3];
+        let full = d;
+        let stored = le32(d, 4) as usize + 8;
+        let padding = full.len().saturating_sub(stored);
+        let padded = stored < full.len()
+            && padding < PAD_UNIT
+            && full.len().is_multiple_of(PAD_UNIT)
+            && full[stored..].iter().all(|&b| b == 0);
+        let d = if padded { &full[..stored] } else { full };
+        let padding = if padded { padding } else { 0 };
         let f = |i: usize| le32(d, 4 + 4 * i);
         if f(0) as usize + 8 != d.len() {
             return Err(bad(format!(
@@ -130,6 +148,7 @@ impl Bink {
             tracks,
             table,
             frames,
+            padding,
         })
     }
 
@@ -170,6 +189,7 @@ impl Bink {
         }
         let n = (v.len() - 8) as u32;
         v[size_pos..size_pos + 4].copy_from_slice(&n.to_le_bytes());
+        v.resize(v.len() + self.padding, 0);
         v
     }
 
@@ -185,7 +205,7 @@ impl Bink {
     }
 
     pub fn info(&self) -> Value {
-        json!({
+        let mut v = json!({
             "format": "Bink",
             "revision": (self.revision as char).to_string(),
             "frames": self.frame_count,
@@ -200,6 +220,10 @@ impl Bink {
             "audio_tracks": self.tracks.iter().map(|t| json!({
                 "rate": t.sample_rate, "flags": format!("{:#06x}", t.flags), "id": t.id, "field_a": t.field_a,
             })).collect::<Vec<_>>(),
-        })
+        });
+        if self.padding > 0 {
+            v["padding"] = json!(self.padding);
+        }
+        v
     }
 }

@@ -28,8 +28,11 @@
 //! - Every INF1 entry starts with a u32 byte offset into the DAT1 body; the other
 //!   `entrySize - 4` bytes are attributes, kept verbatim.
 //! - Blocks and the file are padded with zero bytes to 32; the padding is kept.
-//! - Files carrying FLW1 declare a `dataSize` that leaves out the FLW1 block (300
-//!   files, two titles); `dataSize` is kept as stored and checked against both rules.
+//! - Files carrying FLW1 declare a `dataSize` that leaves out the FLW1 block, and some
+//!   with FLW1 and FLI1 one that leaves out both; `dataSize` is kept as stored and
+//!   checked against the three rules.
+//! - A last FLI1 block may declare a size padded to the 32-byte block alignment while
+//!   the file ends after its label table ([`Bmg::missing_tail`]).
 //! - Two-byte (UTF-16) offsets are byte offsets.
 use crate::encoding::TextEncoding;
 use crate::message::{Codec, Message, TagStyle};
@@ -224,6 +227,10 @@ pub struct Bmg {
     /// `dataSize` as stored.
     pub declared_size: u32,
     pub blocks: Vec<Block>,
+    /// Bytes the last block's size (and `dataSize`) count that the stored file does not
+    /// have: an `FLI1` block whose size is padded to the 32-byte block alignment while
+    /// the file ends after its label table (corpus-derived). Normally 0.
+    pub missing_tail: u32,
 }
 
 struct Rd<'a> {
@@ -285,6 +292,14 @@ impl Wr {
         };
         self.v.extend_from_slice(&b);
     }
+    fn u32_at(&self, o: usize) -> u32 {
+        let b: [u8; 4] = self.v[o..o + 4].try_into().unwrap();
+        if self.be {
+            u32::from_be_bytes(b)
+        } else {
+            u32::from_le_bytes(b)
+        }
+    }
 }
 
 /// True if `data` starts with the message-resource signature.
@@ -328,7 +343,8 @@ impl Bmg {
         header_rest.copy_from_slice(&data[17..32]);
         let mut blocks = Vec::with_capacity(nblocks);
         let mut o = HEADER_SIZE;
-        for _ in 0..nblocks {
+        let mut missing_tail = 0;
+        for k in 0..nblocks {
             let kind: [u8; 4] = r.need(o, 4)?.try_into().unwrap_or([0; 4]);
             let size = r.u32(o + 4)? as usize;
             if size < 8 {
@@ -337,9 +353,31 @@ impl Bmg {
                     value: size as u64,
                 });
             }
-            let body = r.need(o + 8, size - 8)?;
+            // A last FLI1 whose alignment padding was not stored.
+            let have = data.len().saturating_sub(o + 8);
+            let cut = k + 1 == nblocks
+                && &kind == b"FLI1"
+                && size - 8 > have
+                && size.is_multiple_of(BLOCK_ALIGN)
+                && size - 8 - have < BLOCK_ALIGN;
+            let body = if cut {
+                let body = &data[o + 8..];
+                let n = r.u16(o + 8)? as usize;
+                let ns = r.need(o + 10, 1)?[0] as usize;
+                if body.len() != 8 + n * ns {
+                    return Err(Error::Truncated {
+                        offset: o + 8,
+                        needed: size - 8,
+                        available: have,
+                    });
+                }
+                missing_tail = (size - 8 - have) as u32;
+                body
+            } else {
+                r.need(o + 8, size - 8)?
+            };
             blocks.push(parse_block(kind, body, be)?);
-            o += size;
+            o += 8 + body.len();
         }
         if o != data.len() {
             return Err(Error::Trailing(data.len().saturating_sub(o)));
@@ -350,23 +388,48 @@ impl Bmg {
             header_rest,
             declared_size,
             blocks,
+            missing_tail,
         };
-        bmg.validate(data.len())?;
+        bmg.validate()?;
         Ok(bmg)
     }
 
-    fn validate(&self, len: usize) -> Result<()> {
-        let flw: usize = self
-            .blocks
-            .iter()
-            .filter(|b| matches!(b, Block::Flow(_)))
-            .map(block_size)
-            .sum();
+    /// Sizes of the flow blocks as stored: (FLW1, FLI1).
+    fn flow_sizes(&self) -> (usize, usize) {
+        let mut sizes = (0, 0);
+        let last = self.blocks.len().saturating_sub(1);
+        for (k, b) in self.blocks.iter().enumerate() {
+            let n = block_size(b)
+                + if k == last {
+                    self.missing_tail as usize
+                } else {
+                    0
+                };
+            match b {
+                Block::Flow(_) => sizes.0 += n,
+                Block::Labels(_) => sizes.1 += n,
+                _ => {}
+            }
+        }
+        sizes
+    }
+
+    /// Which `dataSize` convention the file uses: what it leaves out of the file length
+    /// (nothing, FLW1, or FLW1 and FLI1; the last two are corpus-derived).
+    fn size_rule(&self) -> Option<SizeRule> {
+        let len = self.file_len();
+        let (flw, fli) = self.flow_sizes();
         let d = self.declared_size as usize;
-        if d != len && d + flw != len {
+        [SizeRule::Whole, SizeRule::NoFlw, SizeRule::NoFlwFli]
+            .into_iter()
+            .find(|r| d + r.excluded(flw, fli) == len)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.size_rule().is_none() {
             return Err(Error::InvalidField {
                 what: "dataSize",
-                value: d as u64,
+                value: self.declared_size as u64,
             });
         }
         let info = self
@@ -398,8 +461,19 @@ impl Bmg {
         w.u32(self.blocks.len() as u32);
         w.v.push(self.charset.to_raw());
         w.v.extend_from_slice(&self.header_rest);
+        let mut last = 0;
         for b in &self.blocks {
+            last = w.v.len();
             write_block(b, &mut w)?;
+        }
+        if self.missing_tail > 0 && !self.blocks.is_empty() {
+            let size = w.u32_at(last + 4) + self.missing_tail;
+            let sb = if w.be {
+                size.to_be_bytes()
+            } else {
+                size.to_le_bytes()
+            };
+            w.v[last + 4..last + 8].copy_from_slice(&sb);
         }
         Ok(w.v)
     }
@@ -548,8 +622,7 @@ impl Bmg {
             pool.extend(codec.encode_terminated(m)?);
         }
         pad_body(&mut pool);
-        let old_len = self.file_len();
-        let flw_rule = self.declared_size as usize != old_len;
+        let rule = self.size_rule().unwrap_or(SizeRule::Whole);
         for b in self.blocks.iter_mut() {
             match b {
                 Block::Data(d) => *d = pool.clone(),
@@ -561,14 +634,8 @@ impl Bmg {
                 _ => {}
             }
         }
-        let len = self.file_len();
-        let flw: usize = self
-            .blocks
-            .iter()
-            .filter(|b| matches!(b, Block::Flow(_)))
-            .map(block_size)
-            .sum();
-        self.declared_size = if flw_rule { len - flw } else { len } as u32;
+        let (flw, fli) = self.flow_sizes();
+        self.declared_size = (self.file_len() - rule.excluded(flw, fli)) as u32;
         Ok(())
     }
 
@@ -580,8 +647,28 @@ impl Bmg {
         Ok(c.data().unwrap_or(&[]).to_vec())
     }
 
+    /// The file length the header and block sizes describe (stored length plus
+    /// [`Bmg::missing_tail`]).
     fn file_len(&self) -> usize {
-        HEADER_SIZE + self.blocks.iter().map(block_size).sum::<usize>()
+        HEADER_SIZE + self.blocks.iter().map(block_size).sum::<usize>() + self.missing_tail as usize
+    }
+}
+
+/// What `dataSize` leaves out of the file length.
+#[derive(Clone, Copy)]
+enum SizeRule {
+    Whole,
+    NoFlw,
+    NoFlwFli,
+}
+
+impl SizeRule {
+    fn excluded(self, flw: usize, fli: usize) -> usize {
+        match self {
+            Self::Whole => 0,
+            Self::NoFlw => flw,
+            Self::NoFlwFli => flw + fli,
+        }
     }
 }
 
@@ -859,6 +946,7 @@ mod tests {
             charset: Charset::Utf8,
             header_rest: [0; 15],
             declared_size: 0,
+            missing_tail: 0,
             blocks: vec![
                 Block::Info(Info {
                     entry_size: 8,
@@ -909,5 +997,30 @@ mod tests {
         for n in [0, 16, 31, 40, bytes.len() - 1] {
             assert!(Bmg::parse(&bytes[..n]).is_err());
         }
+    }
+
+    #[test]
+    fn fli1_cut_and_flow_size_rules() {
+        // Append an FLI1 block (one label) declared padded to 32 but stored without its
+        // last 8 bytes; dataSize counts the declared length.
+        let mut d = sample(false);
+        let n = u32::from_le_bytes(d[12..16].try_into().unwrap());
+        d[12..16].copy_from_slice(&(n + 1).to_le_bytes());
+        d.extend_from_slice(b"FLI1");
+        d.extend_from_slice(&32u32.to_le_bytes());
+        d.extend_from_slice(&[1, 0, 8, 0, 0, 0, 0, 0]);
+        d.extend_from_slice(&[7, 0, 0, 0, 0, 0, 0, 0]);
+        let logical = d.len() as u32 + 8;
+        d[8..12].copy_from_slice(&logical.to_le_bytes());
+        let b = Bmg::parse(&d).unwrap();
+        assert_eq!(b.missing_tail, 8);
+        assert_eq!(b.to_bytes().unwrap(), d);
+        // dataSize leaving out FLI1 (no FLW1 here: FLW1 + FLI1 = FLI1) is accepted too.
+        let mut e = d.clone();
+        e[8..12].copy_from_slice(&(logical - 32).to_le_bytes());
+        assert_eq!(Bmg::parse(&e).unwrap().to_bytes().unwrap(), e);
+        // A cut inside the label table is still an error.
+        let short = &d[..d.len() - 1];
+        assert!(Bmg::parse(short).is_err());
     }
 }

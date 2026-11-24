@@ -104,7 +104,8 @@ impl<B: Bank> G2dFile<B> {
                 value: u32::from_le_bytes(f.header.signature.as_stored()),
             });
         }
-        if f.header.version >> 8 != 1 {
+        let early = f.header.version == crate::EARLY_VERSION && !options.is_strict();
+        if f.header.version >> 8 != 1 && !early {
             return Err(Error::Invalid {
                 what: "major version",
                 value: f.header.version as u32,
@@ -181,9 +182,11 @@ impl<B: Bank> G2dFile<B> {
         }
         body.extend_from_slice(&self.slack);
         let header_size = FILE_HEADER_SIZE + self.header_extension.len();
-        let file_size = self
-            .block_sizes
-            .stored_file_size(header_size + body.len(), self.blocks.len());
+        let file_size = self.block_sizes.stored_file_size(
+            header_size,
+            header_size + body.len(),
+            self.blocks.len(),
+        );
         let mut out = Vec::with_capacity(file_size + self.trailing.len());
         out.extend_from_slice(&rev(self.signature));
         out.extend_from_slice(&self.byte_order.to_le_bytes());

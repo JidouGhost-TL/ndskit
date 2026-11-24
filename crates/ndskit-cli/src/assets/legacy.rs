@@ -15,6 +15,12 @@ use ndskit::media::Media;
 /// NITRO-CHARACTER signatures.
 pub const NC_SIGS: [&str; 5] = ["NCCG", "NCCL", "NCSC", "NCOB", "NCMC"];
 
+/// Parse strictly, then in the stripped form ([`NcFile::parse_lenient`]); the strict
+/// error is reported when neither reading succeeds.
+fn parse_nc(data: &[u8]) -> Result<NcFile, g2d::G2dError> {
+    NcFile::parse(data).or_else(|e| NcFile::parse_lenient(data).map_err(|_| e))
+}
+
 /// The base name a `LINK` block points at.
 fn link_stem(f: &NcFile) -> Option<String> {
     let t = f.link()?.as_lossy_str();
@@ -28,7 +34,7 @@ fn linked(ctx: &Ctx, i: usize, f: &NcFile, sig: &str) -> Option<(NcFile, Pick)> 
         for &j in ctx.group_of(i) {
             let o = &ctx.objs[j];
             if o.sig == sig && stem(&o.name) == want {
-                if let Ok(g) = NcFile::parse(ctx.bytes(j)) {
+                if let Ok(g) = parse_nc(ctx.bytes(j)) {
                     return Some((
                         g,
                         Pick {
@@ -42,7 +48,7 @@ fn linked(ctx: &Ctx, i: usize, f: &NcFile, sig: &str) -> Option<(NcFile, Pick)> 
     }
     pair::rank(ctx, i, &[sig])
         .into_iter()
-        .find_map(|p| NcFile::parse(ctx.bytes(p.idx)).ok().map(|g| (g, p)))
+        .find_map(|p| parse_nc(ctx.bytes(p.idx)).ok().map(|g| (g, p)))
 }
 
 fn colors_of(ctx: &Ctx, i: usize, ncg: &NcFile) -> (Vec<u16>, Option<Pick>) {
@@ -58,7 +64,7 @@ fn colors_of(ctx: &Ctx, i: usize, ncg: &NcFile) -> (Vec<u16>, Option<Pick>) {
 pub fn nc(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d-legacy");
     let o = &ctx.objs[i];
-    let f = match NcFile::parse(data) {
+    let f = match parse_nc(data) {
         Ok(f) => f,
         Err(e) => {
             out.errors.push(format!("{}: {e}", o.sig));
@@ -66,6 +72,17 @@ pub fn nc(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         }
     };
     verify(&mut out, ctx, data, Ok(f.to_bytes()));
+    let missing = f.missing_required();
+    let mut variants = Vec::new();
+    if !missing.is_empty() {
+        variants.push("stripped");
+    }
+    if f.frame.declared_file_size.is_some() {
+        variants.push("cut");
+    }
+    if !variants.is_empty() {
+        out.info = json!({"framing_variants": variants, "missing_blocks": missing});
+    }
     json_file(ctx, &mut out, ex(o, ".json"), &nc_to_json(&f));
     let opts = PaletteOptions::default();
     match f.kind {

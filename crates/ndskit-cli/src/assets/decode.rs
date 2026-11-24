@@ -69,6 +69,8 @@ pub struct Ctx<'a> {
     pub by_sig: HashMap<&'a str, Vec<usize>>,
     pub opts: &'a Opts,
     pub sink: &'a Sink,
+    /// Pairings found in the program code (`--pairing`).
+    pub code: pair::CodePairs,
     models: Mutex<HashMap<usize, Arc<Option<ModelGlb>>>>,
 }
 
@@ -87,6 +89,7 @@ impl<'a> Ctx<'a> {
             by_sig,
             opts,
             sink,
+            code: pair::CodePairs::default(),
             models: Mutex::new(HashMap::new()),
         }
     }
@@ -164,10 +167,14 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
             ..Default::default()
         };
     }
+    // A NITRO-System signature on bytes without a NITRO file header (an engine file that
+    // shares the four characters) goes to the generic decoders instead.
+    let collision = nitro_signature(sig) && !nitro_byte_order(data);
+    let sig = if collision { "" } else { sig };
     let mut out = match sig {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
-        "CONCAT" => concat(ctx, i),
+        "CONCAT" | "TBND" => concat(ctx, i),
         "SDAT" => sdat(ctx, i, data),
         "NCLR" | "NCPR" => nclr(ctx, i, data),
         "NCGR" | "NCBR" => ncgr(ctx, i, data),
@@ -207,7 +214,53 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     if !out.errors.is_empty() && out.status == "decoded" && out.exports.is_empty() {
         out.status = "error";
     }
+    if collision {
+        if !out.info.is_object() {
+            out.info = json!({});
+        }
+        out.info["signature_collision"] =
+            json!("the signature is not followed by a NITRO-System file header");
+    }
+    if !ctx.code.of(i).is_empty() {
+        if !out.pairing.is_object() {
+            out.pairing = json!({});
+        }
+        let used: Vec<(&str, Option<Value>)> =
+            ["palette", "characters", "cells", "model", "models"]
+                .iter()
+                .map(|r| (*r, out.pairing.get(*r).filter(|v| !v.is_null()).cloned()))
+                .collect();
+        out.pairing["code"] = pair::code_notes(ctx, i, &used);
+    }
     out
+}
+
+/// Signatures of NITRO-System binary files (the common 16-byte file header follows).
+const NITRO_SIGS: [&str; 31] = [
+    "NCLR", "NCPR", "NCGR", "NCBR", "NSCR", "NCER", "NANR", "NMCR", "NMAR", "NENR", "NFTR", "BMD0",
+    "BTX0", "BCA0", "BTP0", "BTA0", "BMA0", "BVA0", "SSEQ", "SSAR", "SBNK", "SWAR", "SWAV", "STRM",
+    "SDAT", "NARC", "NCCG", "NCCL", "NCSC", "NCOB", "NCMC",
+];
+
+fn nitro_signature(sig: &str) -> bool {
+    NITRO_SIGS.contains(&sig)
+}
+
+/// True when the byte-order mark after the signature is one a NITRO-System file can
+/// carry: the documented 0xFEFF, or the swapped and zero marks some shipped files store.
+/// Any other value means the bytes are not a NITRO-System file header at all.
+pub(super) fn nitro_byte_order(data: &[u8]) -> bool {
+    use ndskit::nitro::{BYTE_ORDER_LITTLE, BYTE_ORDER_MARK_SWAPPED, BYTE_ORDER_MARK_ZERO};
+    data.get(4..6)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .is_some_and(|m| {
+            [
+                BYTE_ORDER_LITTLE,
+                BYTE_ORDER_MARK_SWAPPED,
+                BYTE_ORDER_MARK_ZERO,
+            ]
+            .contains(&m)
+        })
 }
 
 // ------------------------------------------------------------------ helpers
@@ -381,31 +434,55 @@ fn sdat(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 // ------------------------------------------------------------------ 2D
 
 /// Parse strictly, then once more with the format crate's documented framing variants
-/// (`lenient`). The flag is true when only the second reading succeeded; the strict
-/// error is returned when neither does.
-fn strict_then<T, E>(
+/// (`lenient`). The flag is true when only the second reading succeeded. When neither
+/// does, the strict error is returned, with the relaxed reading's error appended when it
+/// failed differently (so a variant that was recognised but then stopped elsewhere shows).
+fn strict_then<T, E: std::fmt::Display>(
     parse: impl Fn(&g2d::ParseOptions) -> Result<T, E>,
     lenient: g2d::ParseOptions,
-) -> Result<(T, bool), E> {
+) -> Result<(T, bool), Failed<E>> {
     match parse(&g2d::ParseOptions::strict()) {
         Ok(v) => Ok((v, false)),
-        Err(e) => parse(&lenient).map(|v| (v, true)).map_err(|_| e),
+        Err(e) => match parse(&lenient) {
+            Ok(v) => Ok((v, true)),
+            Err(l) => Err(Failed {
+                strict: e,
+                relaxed: l.to_string(),
+            }),
+        },
     }
 }
 
-fn parse_palette(d: &[u8]) -> Result<(PaletteFile, bool), g2d::G2dError> {
+/// Both readings of [`strict_then`] failed.
+pub(super) struct Failed<E> {
+    strict: E,
+    relaxed: String,
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for Failed<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self.strict.to_string();
+        if s == self.relaxed {
+            f.write_str(&s)
+        } else {
+            write!(f, "{s} (relaxed reading: {})", self.relaxed)
+        }
+    }
+}
+
+fn parse_palette(d: &[u8]) -> Result<(PaletteFile, bool), Failed<g2d::G2dError>> {
     strict_then(|o| PaletteFile::parse_with(d, o), g2d::lenient_options())
 }
 
-fn parse_chars(d: &[u8]) -> Result<(CharacterFile, bool), g2d::G2dError> {
+fn parse_chars(d: &[u8]) -> Result<(CharacterFile, bool), Failed<g2d::G2dError>> {
     strict_then(|o| CharacterFile::parse_with(d, o), g2d::lenient_options())
 }
 
-fn parse_screen(d: &[u8]) -> Result<(ScreenFile, bool), g2d::G2dError> {
+fn parse_screen(d: &[u8]) -> Result<(ScreenFile, bool), Failed<g2d::G2dError>> {
     strict_then(|o| ScreenFile::parse_with(d, o), g2d::lenient_options())
 }
 
-fn parse_ncer(d: &[u8]) -> Result<(g2d_cell::Ncer, bool), g2d_cell::Error> {
+fn parse_ncer(d: &[u8]) -> Result<(g2d_cell::Ncer, bool), Failed<g2d_cell::Error>> {
     strict_then(
         |o| g2d_cell::parse_ncer_with(d, o),
         g2d_cell::lenient_options(),
@@ -421,20 +498,33 @@ fn frame_variants(f: &g2d::Frame) -> Vec<String> {
     if f.missing_blocks > 0 {
         v.push(format!("missing-blocks:{}", f.missing_blocks));
     }
+    if let Some(n) = f.declared_file_size {
+        v.push(format!("declared-file-size:{n}"));
+    }
+    if let Some(o) = f.overrun {
+        v.push(format!("declared-block-size:{}", o.block_size));
+    }
     v
 }
 
 /// The framing variants a cell file was read with.
 fn cell_variants<B>(f: &g2d_cell::G2dFile<B>) -> Vec<String> {
+    use ndskit::nitro::BlockSizes;
     let mut v = Vec::new();
     if f.byte_order != ndskit::nitro::BYTE_ORDER_LITTLE {
         v.push(format!("byte-order:{:04x}", f.byte_order));
     }
+    if f.version == g2d_cell::EARLY_VERSION {
+        v.push(format!("version:{:04x}", f.version));
+    }
     if f.missing_blocks > 0 {
         v.push(format!("missing-blocks:{}", f.missing_blocks));
     }
-    if f.block_sizes != ndskit::nitro::BlockSizes::IncludeHeader {
-        v.push("block-sizes:exclude-header".into());
+    match f.block_sizes {
+        BlockSizes::IncludeHeader => {}
+        BlockSizes::ExcludeHeader => v.push("block-sizes:exclude-header".into()),
+        BlockSizes::FileSizeExcludesHeaders => v.push("file-size:exclude-block-headers".into()),
+        BlockSizes::Unset => v.push("sizes:unset".into()),
     }
     v
 }
@@ -472,27 +562,36 @@ fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     out
 }
 
-/// The palette for `i`: a paired NCLR (or `nbfp` for headerless data).
+/// The palette for `i`: a paired NCLR (or `nbfp` for headerless data), or the code
+/// pairing's palette where [`pair::code_override`] says so.
 fn palette_for(ctx: &Ctx, i: usize, sigs: &[&str]) -> Option<(Vec<u16>, PaletteFileOrRaw, Pick)> {
-    for pick in pair::rank_best(ctx, i, sigs) {
+    let load = |pick: Pick| -> Option<(Vec<u16>, PaletteFileOrRaw, Pick)> {
         let d = ctx.bytes(pick.idx);
         if ctx.objs[pick.idx].sig == "NCLR" || ctx.objs[pick.idx].sig == "NCPR" {
-            if let Ok((p, _)) = parse_palette(d) {
-                return Some((
+            parse_palette(d).ok().map(|(p, _)| {
+                (
                     p.expanded_colors(),
                     PaletteFileOrRaw::File(Box::new(p)),
                     pick,
-                ));
-            }
+                )
+            })
         } else {
             let c: Vec<u16> = d
                 .chunks_exact(2)
                 .map(|b| u16::from_le_bytes([b[0], b[1]]))
                 .collect();
-            return Some((c, PaletteFileOrRaw::Raw, pick));
+            Some((c, PaletteFileOrRaw::Raw, pick))
+        }
+    };
+    let name = pair::rank_best(ctx, i, sigs).into_iter().find_map(load);
+    if let Some((p, how)) = pair::code_override(ctx, i, "palette", name.as_ref().map(|n| n.2)) {
+        if sigs.contains(&ctx.objs[p[0]].sig.as_str()) {
+            if let Some(c) = load(Pick { idx: p[0], how }) {
+                return Some(c);
+            }
         }
     }
-    None
+    name
 }
 
 enum PaletteFileOrRaw {
@@ -626,14 +725,36 @@ fn chars_for(
     if let Some(n) = need.filter(|_| !by_name && best.as_ref().is_none_or(|b| b.0 > 0)) {
         if let Some(fit) = title_fit(ctx, i, sigs, n, &tried, &mut missing) {
             best = Some(fit);
+        } else if best.as_ref().is_none_or(|b| b.2.confidence() == "low") {
+            if let Some(fit) = group_fit(ctx, i, sigs, n, &mut missing) {
+                best = Some(fit);
+            }
         }
     }
-    best.map(|(m, c, mut p)| {
+    if let Some((m, _, p)) = best.as_mut() {
         if many && p.how == "nearest" {
             p.how = "best-fit";
         }
-        (c, p, m)
-    })
+        let _ = m;
+    }
+    let name = best.as_ref().map(|b| b.2);
+    if let Some((p, how)) = pair::code_override(ctx, i, "characters", name) {
+        if sigs.contains(&ctx.objs[p[0]].sig.as_str()) {
+            if let Some(chars) = load_chars(ctx, p[0]) {
+                let m = missing(&chars);
+                match &best {
+                    Some((0, _, _)) if m > 0 => pair::code_veto(
+                        ctx,
+                        i,
+                        "characters",
+                        format!("leaves {m} characters missing; the name pick leaves none"),
+                    ),
+                    _ => best = Some((m, chars, Pick { idx: p[0], how })),
+                }
+            }
+        }
+    }
+    best.map(|(m, c, p)| (c, p, m))
 }
 
 /// Title-wide character files of the needed bit depth whose character count is exactly
@@ -678,6 +799,59 @@ fn title_fit(
         }
     }
     None
+}
+
+/// Character files in the screen's group of the needed bit depth whose names share the
+/// most leading tokens with the screen's (an engine that names a screen family `<n>s<k>`
+/// and its character base `<n>c0` keeps them side by side, but not next to each other in
+/// file order); the one that leaves no character missing, when exactly one does.
+fn group_fit(
+    ctx: &Ctx,
+    i: usize,
+    sigs: &[&str],
+    need: CharNeed,
+    missing: &mut impl FnMut(&CharacterData) -> usize,
+) -> Option<(usize, CharacterData, Pick)> {
+    let my_stem = pair::stem(&ctx.objs[i].name);
+    let cands: Vec<(usize, usize)> = ctx
+        .group_of(i)
+        .iter()
+        .copied()
+        .filter(|&j| j != i && sigs.contains(&ctx.objs[j].sig.as_str()))
+        .filter(|&j| ctx.objs[j].sig.starts_with("NC"))
+        .filter_map(|j| {
+            let (bpp, _) = peek_chars(ctx.bytes(j))?;
+            let k = pair::shared_tokens(&pair::stem(&ctx.objs[j].name), &my_stem);
+            (bpp == need.bpp && k > 0).then_some((k, j))
+        })
+        .collect();
+    let top = cands.iter().map(|c| c.0).max()?;
+    let mut fit = None;
+    for &(_, j) in cands.iter().filter(|c| c.0 == top) {
+        // A character file holding fewer characters than the screen names cannot fit.
+        if peek_chars(ctx.bytes(j)).is_some_and(|(_, n)| n < need.chars) {
+            continue;
+        }
+        let Some(chars) = load_chars(ctx, j) else {
+            continue;
+        };
+        if chars.bpp() == need.bpp && missing(&chars) == 0 {
+            if fit.is_some() {
+                return None; // ambiguous
+            }
+            fit = Some((j, chars));
+        }
+    }
+    fit.map(|(j, chars)| {
+        (
+            0,
+            chars,
+            Pick {
+                idx: j,
+                how: "group-fit",
+            },
+        )
+    })
 }
 
 fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
@@ -896,6 +1070,12 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         if let Ok((c, _)) = parse_ncer(ctx.bytes(pick.idx)) {
             ncer = Some((c, pick, pick.idx));
             break;
+        }
+    }
+    let name_how = ncer.as_ref().map(|n: &(g2d_cell::Ncer, Pick, usize)| n.1);
+    if let Some((p, how)) = pair::code_override(ctx, i, "cells", name_how) {
+        if let Ok((c, _)) = parse_ncer(ctx.bytes(p[0])) {
+            ncer = Some((c, Pick { idx: p[0], how }, p[0]));
         }
     }
     let Some((cells, cpick, ci)) = ncer else {
@@ -1246,19 +1426,29 @@ fn btx0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     // Palette bindings from the models that use these textures.
     let mut binds = Vec::new();
     let mut used = Vec::new();
-    for pick in pair::rank(ctx, i, &["BMD0"]) {
-        if pick.how == "nearest" {
-            continue;
-        }
+    let mut picks: Vec<Pick> = pair::rank(ctx, i, &["BMD0"])
+        .into_iter()
+        .filter(|p| p.how != "nearest")
+        .collect();
+    let name = picks.first().copied();
+    if let Some((ps, how)) = pair::code_override(ctx, i, "models", name) {
+        picks = ps.into_iter().map(|idx| Pick { idx, how }).collect();
+    }
+    let mut conf = "none";
+    for pick in picks {
         if let Ok(m) = G3dFile::parse(ctx.bytes(pick.idx)) {
             if m.textures().is_none() {
                 binds.extend(bindings(&m));
                 used.push(pick.json(ctx));
+                conf = if pick.how == "code-high" {
+                    "high"
+                } else {
+                    "medium"
+                };
             }
         }
     }
-    out.pairing =
-        json!({"models": used, "confidence": if used.is_empty() { "none" } else { "medium" }});
+    out.pairing = json!({"models": used, "confidence": conf});
     textures(ctx, &mut out, o, t, &binds);
     out
 }
@@ -1407,6 +1597,20 @@ fn g3d_anim(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 paired = Some((pick, m));
                 break;
             }
+        }
+    }
+    let name = paired.as_ref().map(|(p, _): &(Pick, _)| *p);
+    if let Some((p, how)) = pair::code_override(ctx, i, "model", name) {
+        let m = ctx.model_glb(p[0]);
+        if m.as_ref().as_ref().is_some_and(|mg| mg.nodes >= max_node) {
+            paired = Some((Pick { idx: p[0], how }, m));
+        } else {
+            pair::code_veto(
+                ctx,
+                i,
+                "model",
+                "the model has fewer nodes than the animation names".into(),
+            );
         }
     }
     match paired {

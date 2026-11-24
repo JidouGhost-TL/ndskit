@@ -24,7 +24,7 @@ pub mod raw;
 pub mod render;
 
 pub use framed::{BgData, CountedPalette, FramedBody, FramedFile, StoredHeader};
-pub use framing::{parse_blocks, write_blocks, Frame};
+pub use framing::{parse_blocks, parse_blocks_cut, write_blocks, Frame};
 pub use nc::{NcBlock, NcFile, NcKind};
 pub use raw::{
     NbfKind, NbfSet, NbfShape, NtfSet, NtfShape, RawCharacters, RawPalette, RawPaletteIndex,

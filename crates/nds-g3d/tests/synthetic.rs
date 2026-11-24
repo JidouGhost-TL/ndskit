@@ -41,6 +41,7 @@ fn btx0() -> G3dFile {
         pltt_data,
         gaps: Default::default(),
         empty_offsets: [None; 4],
+        size_counts_pools: false,
     };
     G3dFile {
         header: FileHeader {
@@ -126,4 +127,26 @@ fn guess_palette_compares_name_bytes() {
     t.dict_pltt.entries[0].name = ResName::from_bytes(b"\xe9grey_x").unwrap();
     let back = G3dFile::parse(&f.write()).unwrap();
     assert_eq!(back.textures().unwrap().guess_palette(0), Some(0));
+}
+
+#[test]
+fn tex_header_variants_round_trip() {
+    // ofsDict left 0 in one info, and a block size counting only the pools.
+    let mut f = btx0();
+    let G3dBlock::Textures(t) = &mut f.blocks[0] else {
+        unreachable!()
+    };
+    t.tex4x4_info.ofs_dict_zero = true;
+    t.size_counts_pools = true;
+    let bytes = f.write();
+    assert_eq!(u16::from_le_bytes([bytes[0x14 + 30], bytes[0x14 + 31]]), 0);
+    let back = G3dFile::parse(&bytes).unwrap();
+    let bt = back.textures().unwrap();
+    assert!(bt.tex4x4_info.ofs_dict_zero && !bt.tex_info.ofs_dict_zero);
+    assert!(bt.size_counts_pools);
+    assert_eq!(back.write(), bytes);
+    // Both offsets 0 is not accepted.
+    let mut b = bytes.clone();
+    b[0x14 + 14] = 0;
+    assert!(G3dFile::parse(&b).is_err());
 }

@@ -150,6 +150,9 @@ impl Digest for PaletteSubject {
         if p.short_header {
             coverage.insert("palette:short-header".into());
         }
+        if p.slot_mask().is_some() {
+            coverage.insert("palette:slot-mask".into());
+        }
         if p.odd_byte.is_some() {
             coverage.insert("palette:odd-byte".into());
         }

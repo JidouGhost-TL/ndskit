@@ -73,7 +73,7 @@ screens, cells, models and animations were matched to the files they render from
 confidence) and errors; errors never stop the walk. Objects whose bytes are in the ROM
 record their offset; decompressed objects are kept under `raw/`, deduplicated by SHA-256.
 `--verify` re-encodes every decoded object and records whether it is byte-identical.
-`--jobs N` sets decode threads (default up to 4); `--anim-frames` adds per-frame sampled
+`--pairing <file>` merges pairings found in the program code (JSON `pairs` with subject, role, partner, confidence) over the name pairings and records each one's provenance under `pairing.code`. `--jobs N` sets decode threads (default up to 4); `--anim-frames` adds per-frame sampled
 joint-animation JSON (large); `--png-level`, `--raw-all`, `--no-raw` tune the output.
 
 `unpack-all` takes an image apart into a manifest and content-addressed parts: an ordered

@@ -415,3 +415,69 @@ fn header_exclusive_block_sizes_are_opt_in() {
         BlockSizes::IncludeHeader
     );
 }
+
+#[test]
+fn unset_sizes_are_lenient_only_and_exact() {
+    let mut f = sample_nanr();
+    f.blocks
+        .retain(|b| matches!(b, nds_g2d_cell::FileBlock::Bank));
+    f.block_sizes = BlockSizes::Unset;
+    let bytes = f.to_bytes().unwrap();
+    // fileSize is just the header, the block size 0.
+    assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 16);
+    assert_eq!(u32::from_le_bytes(bytes[20..24].try_into().unwrap()), 0);
+    assert!(parse_nanr(&bytes).is_err());
+    let g = parse_nanr_with(&bytes, &nds_g2d_cell::lenient_options()).unwrap();
+    assert_eq!(g, f);
+    assert_eq!(g.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn early_version_and_header_exclusive_file_size_are_lenient_only() {
+    let mut f = sample_ncer();
+    f.version = nds_g2d_cell::EARLY_VERSION;
+    let bytes = f.to_bytes().unwrap();
+    assert!(parse_ncer(&bytes).is_err());
+    let g = parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).unwrap();
+    assert_eq!(g.to_bytes().unwrap(), bytes);
+    // Other versions stay rejected, even leniently.
+    let mut v2 = bytes.clone();
+    v2[6..8].copy_from_slice(&0x0002u16.to_le_bytes());
+    assert!(parse_ncer_with(&v2, &nds_g2d_cell::lenient_options()).is_err());
+
+    let mut f = sample_ncer();
+    f.block_sizes = BlockSizes::FileSizeExcludesHeaders;
+    let bytes = f.to_bytes().unwrap();
+    let declared = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    assert_eq!(declared + 8 * f.blocks.len(), bytes.len());
+    assert!(parse_ncer(&bytes).is_err());
+    let g = parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).unwrap();
+    assert_eq!(g.block_sizes, BlockSizes::FileSizeExcludesHeaders);
+    assert_eq!(g.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn swapped_byte_order_mark_is_lenient_only() {
+    let mut f = sample_ncer();
+    f.byte_order = nds_nitro::BYTE_ORDER_MARK_SWAPPED;
+    let bytes = f.to_bytes().unwrap();
+    assert!(parse_ncer(&bytes).is_err());
+    let g = parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).unwrap();
+    assert_eq!(g.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn cell_radius_carry_bit_is_lenient_only() {
+    let mut f = sample_ncer();
+    f.bank.cells[0].cell_attr |= 0x0040;
+    let bytes = f.to_bytes().unwrap();
+    assert!(parse_ncer(&bytes).is_err());
+    let g = parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).unwrap();
+    assert_eq!(g.bank.cells[0].cell_attr & 0x0040, 0x0040);
+    assert_eq!(g.to_bytes().unwrap(), bytes);
+    // Bit 7 stays reserved.
+    let mut f = sample_ncer();
+    f.bank.cells[0].cell_attr |= 0x0080;
+    let bytes = f.to_bytes().unwrap();
+    assert!(parse_ncer_with(&bytes, &nds_g2d_cell::lenient_options()).is_err());
+}

@@ -4,6 +4,9 @@
 //!   tag-headed stream per sample. The digest records the header, consumed length and
 //!   tail, a hash of the decoded bytes, and whether re-encoding with the matching
 //!   encoder decodes back to the same bytes (and whether it is byte-identical).
+//! - `wrapped-lz77`: one `LZ77`-prefixed stream (either `wrapped` shape) per sample. The
+//!   digest records the shape, a hash of the decoded bytes, and whether re-encoding gives
+//!   the stored bytes back.
 //! - `backward-overlay`: a stored overlay file; `args` carry the overlay-table
 //!   `compressed_size` and `ram_size`, and optionally `capture`, a sidecar holding the
 //!   loader's decoded output to compare against.
@@ -19,7 +22,7 @@ use formatkit_codec::{
     encode_tagged_rle, TaggedDeltaWidth, TaggedHuffmanWidth,
 };
 use formatkit_corpus_test::{corpus_root, hash_bytes, with_file_hash, Args, Digest};
-use nds_compress::{backward, DEFAULT_MAX_OUTPUT};
+use nds_compress::{backward, wrapped, DEFAULT_MAX_OUTPUT};
 use serde_json::json;
 
 fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
@@ -139,6 +142,47 @@ impl Digest for Tagged {
                 "decoded_len": out.bytes.len(),
                 "decoded_hash": hash_bytes(&out.bytes),
                 "reencode_ok": reencode_ok,
+                "reencode_identical": reencode_identical,
+            }),
+            bytes,
+        )
+    }
+}
+
+struct Wrapped;
+
+impl Digest for Wrapped {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        let (shape, out) =
+            wrapped::decode(bytes, DEFAULT_MAX_OUTPUT).map_err(|e| malformed("decode", e))?;
+        let again = wrapped::encode(shape, &out).map_err(|e| malformed("encode", e))?;
+        let reencode_identical = again == bytes;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("shape:{}", shape.name()));
+        if shape == wrapped::Wrapper::Chunked {
+            coverage.insert(
+                if out.len() > wrapped::CHUNK {
+                    "chunks:several"
+                } else {
+                    "chunks:one"
+                }
+                .to_owned(),
+            );
+        }
+        coverage.insert(
+            if reencode_identical {
+                "reencode:identical"
+            } else {
+                "reencode:differs"
+            }
+            .to_owned(),
+        );
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "shape": shape.name(),
+                "decoded_len": out.len(),
+                "decoded_hash": hash_bytes(&out),
                 "reencode_identical": reencode_identical,
             }),
             bytes,
@@ -317,4 +361,9 @@ fn backward_overlay_matches_spec() {
 #[test]
 fn backward_arm9_matches_spec() {
     formatkit_corpus_test::run_dir("backward-arm9", &BackwardArm9);
+}
+
+#[test]
+fn wrapped_lz77_matches_spec() {
+    formatkit_corpus_test::run_dir("wrapped-lz77", &Wrapped);
 }

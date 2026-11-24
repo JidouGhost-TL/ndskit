@@ -303,3 +303,43 @@ fn size_prefixed_nbf_set() {
     let (_, prefixed) = NbfSet::from_files(Some(&pal), Some(&chars), Some(&scr));
     assert!(!prefixed);
 }
+
+#[test]
+fn stripped_files_read_leniently() {
+    // CHAR alone: rejected strictly, accepted leniently, written back exactly.
+    let mut chr = u32s(&[1, 1, 0]);
+    chr.extend(vec![0x12; 32]);
+    let d = file(b"NCCG", 0x0100, &[block(b"CHAR", &chr)]);
+    assert!(NcFile::parse(&d).is_err());
+    let f = NcFile::parse_lenient(&d).unwrap();
+    assert_eq!(f.missing_required(), vec!["ATTR", "LINK"]);
+    assert_eq!(f.to_bytes(), d);
+    // A complete file reports nothing missing.
+    assert!(NcFile::parse_lenient(&ncg(1, 1))
+        .unwrap()
+        .missing_required()
+        .is_empty());
+    // The data block itself is still required.
+    let d = file(b"NCCG", 0x0100, &[block(b"LINK", b"x\0\0\0")]);
+    assert!(NcFile::parse_lenient(&d).is_err());
+}
+
+#[test]
+fn cut_files_read_leniently() {
+    // CHAR stored alone while FileSize and BlockCount count three more blocks.
+    let mut chr = u32s(&[1, 1, 0]);
+    chr.extend(vec![0x34; 32]);
+    let mut d = file(b"NCCG", 0x0100, &[block(b"CHAR", &chr)]);
+    let n = d.len() as u32;
+    d[8..12].copy_from_slice(&(n + 0x40).to_le_bytes());
+    d[14..16].copy_from_slice(&4u16.to_le_bytes());
+    assert!(NcFile::parse(&d).is_err());
+    let f = NcFile::parse_lenient(&d).unwrap();
+    assert_eq!(f.frame.declared_file_size, Some(n + 0x40));
+    assert_eq!(f.frame.missing_blocks, 3);
+    assert_eq!(f.to_bytes(), d);
+    // A stored block that runs past the buffer is not this form.
+    let mut bad = d.clone();
+    bad[20..24].copy_from_slice(&(chr.len() as u32 + 12).to_le_bytes());
+    assert!(NcFile::parse_lenient(&bad).is_err());
+}

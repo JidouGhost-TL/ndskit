@@ -212,6 +212,7 @@ impl G3dFile {
         let file = NitroFile::parse_with(data, &ParseOptions::offset_table())?;
         let mut blocks = Vec::new();
         let mut gaps = Vec::new();
+        let mut pool_sized = false;
         for (i, b) in file.blocks.iter().enumerate() {
             if !b.offset.is_multiple_of(4) {
                 return Err(Error::invalid("block offset", 16 + 4 * i, b.offset as u64));
@@ -220,9 +221,24 @@ impl G3dFile {
             let kind = b.kind.as_stored();
             let blk = b.bytes(&file);
             let block = if kind == BLK_MDL0 && sig.0 == SIG_BMD0 && i == 0 {
-                G3dBlock::Models(ModelSet::parse(blk)?)
+                G3dBlock::Models(match ModelSet::parse(blk) {
+                    // Version 1 files may use the earlier model header layout.
+                    Err(e) if header.version == 1 => {
+                        ModelSet::parse_layout(blk, model::ModelLayout::Version1).map_err(|_| e)?
+                    }
+                    r => r?,
+                })
             } else if kind == BLK_TEX0 && (sig.0 == SIG_BTX0 || i == 1) {
-                G3dBlock::Textures(TexSet::parse(blk)?)
+                match TexSet::parse(blk) {
+                    // A last block whose size counts only its pools runs to the file end.
+                    Err(e) if i + 1 == file.blocks.len() && !file.slack().is_empty() => {
+                        let whole = &file.bytes[b.offset..];
+                        let t = TexSet::parse_pool_sized(whole).map_err(|_| e)?;
+                        pool_sized = true;
+                        G3dBlock::Textures(t)
+                    }
+                    r => G3dBlock::Textures(r?),
+                }
             } else {
                 return Err(Error::invalid(
                     "block kind",
@@ -236,7 +252,11 @@ impl G3dFile {
             header,
             blocks,
             gaps,
-            slack: file.slack().to_vec(),
+            slack: if pool_sized {
+                Vec::new()
+            } else {
+                file.slack().to_vec()
+            },
             trailing: file.trailing.to_vec(),
         })
     }

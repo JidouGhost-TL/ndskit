@@ -34,6 +34,13 @@
 //!   counts more blocks than the file holds, and the blocks present end exactly at
 //!   `fileSize` (corpus-derived: a writer that declares an optional last block it did not
 //!   write). [`NitroFile::missing_blocks`] reports the shortfall.
+//! * **Header-exclusive file size** ([`BlockSizes::FileSizeExcludesHeaders`]): block
+//!   `size` covers the block header as documented, but `fileSize` leaves the block headers
+//!   out (corpus-derived: one early converter's cell files).
+//! * **Unset sizes** ([`BlockSizes::Unset`], [`ParseOptions::allow_unset_sizes`]): a
+//!   one-block file whose `fileSize` is just `headerSize` and whose block `size` is 0, as
+//!   if the writer never filled them in; the block runs to the end of the buffer
+//!   (corpus-derived: one engine family's animation files).
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -207,23 +214,42 @@ pub enum BlockSizes {
     /// `size` is the payload length only, and `fileSize` leaves out every block header
     /// (`fileSize = headerSize + Σ payload`). Found in one title's early G2D files.
     ExcludeHeader,
+    /// `size` includes the 8-byte block header, but `fileSize` leaves out every block
+    /// header (`fileSize = headerSize + Σ (size − 8)`).
+    FileSizeExcludesHeaders,
+    /// Neither field was filled in: `fileSize` equals `headerSize` and the only block's
+    /// `size` is 0. The block runs to the end of the buffer.
+    Unset,
 }
 
 impl BlockSizes {
     /// The `size` value to store for a block with `payload_len` payload bytes.
     pub fn stored_size(self, payload_len: usize) -> usize {
         match self {
-            Self::IncludeHeader => BLOCK_HEADER_SIZE + payload_len,
+            Self::IncludeHeader | Self::FileSizeExcludesHeaders => BLOCK_HEADER_SIZE + payload_len,
             Self::ExcludeHeader => payload_len,
+            Self::Unset => 0,
         }
     }
 
-    /// The `fileSize` value to store for a file `physical_len` bytes long with
-    /// `blocks` data blocks.
-    pub fn stored_file_size(self, physical_len: usize, blocks: usize) -> usize {
+    /// The `fileSize` value to store for a file `physical_len` bytes long, with a
+    /// `header_size`-byte file header and `blocks` data blocks.
+    pub fn stored_file_size(self, header_size: usize, physical_len: usize, blocks: usize) -> usize {
         match self {
             Self::IncludeHeader => physical_len,
-            Self::ExcludeHeader => physical_len - BLOCK_HEADER_SIZE * blocks,
+            Self::ExcludeHeader | Self::FileSizeExcludesHeaders => {
+                physical_len - BLOCK_HEADER_SIZE * blocks
+            }
+            Self::Unset => header_size,
+        }
+    }
+
+    /// Bytes the file occupies beyond `fileSize` (the block headers `fileSize` leaves
+    /// out). Not defined for [`BlockSizes::Unset`], which runs to the buffer end.
+    fn uncounted(self, blocks: usize) -> usize {
+        match self {
+            Self::IncludeHeader | Self::Unset => 0,
+            Self::ExcludeHeader | Self::FileSizeExcludesHeaders => BLOCK_HEADER_SIZE * blocks,
         }
     }
 }
@@ -249,6 +275,9 @@ pub struct ParseOptions {
     /// present end exactly at `fileSize` (no byte is left for another block header).
     /// [`NitroFile::missing_blocks`] reports how many were declared but absent.
     pub allow_missing_blocks: bool,
+    /// When the documented reading fails, accept [`BlockSizes::Unset`]: exactly one block,
+    /// `fileSize == headerSize` and block `size == 0`; the block runs to the buffer end.
+    pub allow_unset_sizes: bool,
 }
 
 impl ParseOptions {
@@ -289,6 +318,12 @@ impl ParseOptions {
         self
     }
 
+    /// Also accept a one-block file whose sizes were never filled in.
+    pub fn with_unset_sizes(mut self) -> Self {
+        self.allow_unset_sizes = true;
+        self
+    }
+
     /// True when no relaxation is enabled (the [`ParseOptions::strict`] reading).
     pub fn is_strict(&self) -> bool {
         *self == Self::default()
@@ -325,8 +360,8 @@ impl Block<'_> {
 pub struct NitroFile<'a> {
     pub header: FileHeader,
     pub blocks: Vec<Block<'a>>,
-    /// The file bytes: `fileSize` long, or `fileSize + 8 × dataBlocks` with
-    /// [`BlockSizes::ExcludeHeader`].
+    /// The file bytes: `fileSize` long, `fileSize + 8 × dataBlocks` when `fileSize`
+    /// leaves out the block headers, or the whole buffer with [`BlockSizes::Unset`].
     pub bytes: &'a [u8],
     /// Bytes after the file in the buffer (alignment padding, usually empty).
     pub trailing: &'a [u8],
@@ -420,10 +455,15 @@ impl<'a> NitroFile<'a> {
             BlockSizes::IncludeHeader,
             missing,
         );
+        if options.allow_unset_sizes && strict.is_err() {
+            if let Ok(f) = Self::frame_unset(data, header) {
+                return Ok(f);
+            }
+        }
         if !options.lenient_block_sizes {
             return strict;
         }
-        // The documented reading wins when it frames the file exactly. Otherwise take the
+        // The documented reading wins when it frames the file exactly. Otherwise take a
         // header-exclusive reading if it frames the file exactly: a header-exclusive file
         // can also pass the documented walk by accident, with slack left over.
         if let Ok(f) = &strict {
@@ -431,16 +471,47 @@ impl<'a> NitroFile<'a> {
                 return strict;
             }
         }
-        match Self::frame(
-            data,
-            header,
-            options.layout,
+        for sizes in [
             BlockSizes::ExcludeHeader,
-            missing,
-        ) {
-            Ok(f) if f.slack().is_empty() => Ok(f),
-            _ => strict,
+            BlockSizes::FileSizeExcludesHeaders,
+        ] {
+            if let Ok(f) = Self::frame(data, header, options.layout, sizes, missing) {
+                if f.slack().is_empty() {
+                    return Ok(f);
+                }
+            }
         }
+        strict
+    }
+
+    /// [`BlockSizes::Unset`]: one block from `headerSize` to the end of `data`.
+    fn frame_unset(data: &'a [u8], header: FileHeader) -> Result<Self, NitroError> {
+        let hs = header.header_size as usize;
+        let unset = header.data_blocks == 1
+            && header.file_size as usize == hs
+            && hs >= FILE_HEADER_SIZE
+            && hs + BLOCK_HEADER_SIZE <= data.len()
+            && u32_at(data, hs + 4) == 0;
+        if !unset {
+            return Err(NitroError::FileSize {
+                declared: header.file_size,
+                have: data.len(),
+            });
+        }
+        let kind = Signature([data[hs], data[hs + 1], data[hs + 2], data[hs + 3]]);
+        Ok(Self {
+            header,
+            blocks: vec![Block {
+                kind,
+                offset: hs,
+                size: 0,
+                payload: &data[hs + BLOCK_HEADER_SIZE..],
+            }],
+            bytes: data,
+            trailing: &[],
+            layout: BlockLayout::Sequential,
+            block_sizes: BlockSizes::Unset,
+        })
     }
 
     fn frame(
@@ -455,10 +526,7 @@ impl<'a> NitroFile<'a> {
             return Err(NitroError::HeaderSize(header.header_size));
         }
         let n = header.data_blocks as usize;
-        let extra = match sizes {
-            BlockSizes::IncludeHeader => 0,
-            BlockSizes::ExcludeHeader => BLOCK_HEADER_SIZE * n,
-        };
+        let extra = sizes.uncounted(n);
         let fs = header.file_size as usize + extra;
         if fs > data.len() || (header.file_size as usize) < hs {
             return Err(NitroError::FileSize {
@@ -505,8 +573,16 @@ impl<'a> NitroFile<'a> {
             let kind = Signature([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
             let size = u32_at(bytes, off + 4);
             let extent = match sizes {
-                BlockSizes::IncludeHeader if (size as usize) < BLOCK_HEADER_SIZE => None,
-                BlockSizes::IncludeHeader => Some(size as usize),
+                BlockSizes::IncludeHeader
+                | BlockSizes::FileSizeExcludesHeaders
+                | BlockSizes::Unset
+                    if (size as usize) < BLOCK_HEADER_SIZE =>
+                {
+                    None
+                }
+                BlockSizes::IncludeHeader
+                | BlockSizes::FileSizeExcludesHeaders
+                | BlockSizes::Unset => Some(size as usize),
                 BlockSizes::ExcludeHeader => (size as usize).checked_add(BLOCK_HEADER_SIZE),
             };
             let end = match extent.and_then(|x| off.checked_add(x)).filter(|&e| e <= fs) {

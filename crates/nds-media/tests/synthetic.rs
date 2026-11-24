@@ -126,6 +126,17 @@ fn bink_header_identities() {
     let b = Bink::parse(&f).map_err(|e| e.to_string()).unwrap();
     assert_eq!(b.keyframes(), 1);
     assert_eq!(b.to_bytes(), f);
+    // Zero padding to a 512-byte multiple is kept; any other tail is not accepted.
+    let mut padded = f.clone();
+    padded.resize(512, 0);
+    let p = Bink::parse(&padded).map_err(|e| e.to_string()).unwrap();
+    assert_eq!(p.padding, 512 - f.len());
+    assert_eq!(p.to_bytes(), padded);
+    let mut odd = f.clone();
+    odd.resize(500, 0);
+    assert!(Bink::parse(&odd).is_err());
+    padded[400] = 1;
+    assert!(Bink::parse(&padded).is_err());
 }
 
 #[test]

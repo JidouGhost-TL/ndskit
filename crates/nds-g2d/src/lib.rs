@@ -32,11 +32,13 @@ pub use nds_nitro::ParseOptions;
 
 /// The framing variants found in shipped G2D image files beyond the documented rule,
 /// for a second parse after the strict one fails: the zero byte-order mark
-/// ([`nds_nitro::BYTE_ORDER_MARK_ZERO`], version 1.0 files) and declared trailing blocks
-/// that are absent. Both are kept in [`Frame`] and written back exactly.
+/// ([`nds_nitro::BYTE_ORDER_MARK_ZERO`], version 1.0 files), the swapped mark
+/// ([`nds_nitro::BYTE_ORDER_MARK_SWAPPED`], the bytes `FE FF`) and declared trailing
+/// blocks that are absent. Each is kept in [`Frame`] and written back exactly.
 pub fn lenient_options() -> ParseOptions {
     ParseOptions::strict()
         .with_zero_byte_order()
+        .with_swapped_byte_order()
         .with_missing_blocks()
 }
 pub use frame::{Frame, RawBlock};

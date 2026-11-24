@@ -404,3 +404,112 @@ fn palette_without_raw_data_offset() {
     bytes[32..36].copy_from_slice(&30u32.to_le_bytes());
     assert!(PaletteFile::parse(&bytes).is_err());
 }
+
+#[test]
+fn swapped_byte_order_mark_is_lenient_only() {
+    let p = PaletteData::new(TexFmt::Pltt16, false, grad_colors(16));
+    let mut bytes = PaletteFile::new(p, None).to_bytes();
+    bytes[4..6].copy_from_slice(&[0xFE, 0xFF]);
+    assert!(PaletteFile::parse(&bytes).is_err());
+    let f = PaletteFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.byte_order, nds_nitro::BYTE_ORDER_MARK_SWAPPED);
+    assert_eq!(f.to_bytes(), bytes);
+}
+
+#[test]
+fn files_cut_after_their_content_are_lenient_only() {
+    let entries = vec![ScreenEntry::from_u16(1); 32 * 2];
+    let s = ScreenData::from_entries(256, 16, ColorMode::Color16x16, ScreenFormat::Text, &entries);
+    let full = ScreenFile::new(s).to_bytes();
+    // The writer counted 4 bytes the stored file does not have, in fileSize and SCRN size.
+    let mut bytes = full.clone();
+    let fs = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) + 4;
+    let bs = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) + 4;
+    bytes[8..12].copy_from_slice(&fs.to_le_bytes());
+    bytes[20..24].copy_from_slice(&bs.to_le_bytes());
+    assert!(ScreenFile::parse(&bytes).is_err());
+    let f = ScreenFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.declared_file_size, Some(fs));
+    assert_eq!(f.screen().entries().len(), entries.len());
+    assert_eq!(f.to_bytes(), bytes);
+    // The screen data itself must be whole: a cut inside the entries is an error.
+    let mut cut = full[..full.len() - 1].to_vec();
+    cut[8..12].copy_from_slice(&(fs - 1).to_le_bytes());
+    cut[20..24].copy_from_slice(&(bs - 1).to_le_bytes());
+    assert!(ScreenFile::parse_with(&cut, &lenient_options()).is_err());
+
+    // A character file whose CHAR padding and declared CPOS block were not stored.
+    let c = CharacterData::new_2d(1, 1, Bpp::Four, CharacterLayout::Character, vec![7; 32]);
+    let mut bytes = CharacterFile::new(c, None).to_bytes();
+    let n = bytes.len() as u32;
+    bytes[8..12].copy_from_slice(&(n + 0x20 + 0x10).to_le_bytes());
+    bytes[14..16].copy_from_slice(&2u16.to_le_bytes());
+    let cs = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) + 0x20;
+    bytes[20..24].copy_from_slice(&cs.to_le_bytes());
+    assert!(CharacterFile::parse(&bytes).is_err());
+    let f = CharacterFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.missing_blocks, 1);
+    assert_eq!(f.to_bytes(), bytes);
+    // A declared cut block that would end past fileSize is not this variant.
+    let mut bad = bytes.clone();
+    bad[8..12].copy_from_slice(&(n + 0x10).to_le_bytes());
+    assert!(CharacterFile::parse_with(&bad, &lenient_options()).is_err());
+}
+
+#[test]
+fn direct_color_bitmap_texels() {
+    // Direct-color bitmap, 1x1 character: 64 16-bit texels; red opaque, then transparent.
+    let mut data = vec![0u8; 128];
+    data[0..2].copy_from_slice(&0x801Fu16.to_le_bytes());
+    let mut c = CharacterData::new_2d(1, 1, Bpp::Eight, CharacterLayout::Bitmap, data);
+    c.pixel_format = TexFmt::Direct;
+    let bytes = CharacterFile::new(c.clone(), None).to_bytes();
+    let back = CharacterFile::parse(&bytes).unwrap();
+    assert_eq!(back.to_bytes(), bytes);
+    let ch = back.characters();
+    assert!(ch.is_direct());
+    assert_eq!(ch.char_count(), 1);
+    assert!(ch.char_indices(0, Some(1)).is_none());
+    let r = render_character_sheet(ch, &[], SheetOptions::default()).unwrap();
+    assert_eq!((r.image.width, r.image.height), (8, 8));
+    assert_eq!(&r.image.rgba[0..4], &[255, 0, 0, 255]);
+    assert_eq!(r.image.rgba[7], 0);
+    // Character layout keeps rejecting it.
+    c.character_format = 0;
+    assert!(CharacterFile::parse(&CharacterFile::new(c, None).to_bytes()).is_err());
+}
+
+#[test]
+fn palette_slot_mask_is_lenient_and_exact() {
+    // Two 16-color palettes stored for slots 0 and 15 (mask in the upper half).
+    let mut p = PaletteData::new(TexFmt::Pltt16, false, grad_colors(32));
+    p.extended = 0x8001_0000;
+    let bytes = PaletteFile::new(p, None).to_bytes();
+    assert!(PaletteFile::parse(&bytes).is_err());
+    let f = PaletteFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.to_bytes(), bytes);
+    assert_eq!(f.palette().slot_mask(), Some(0x8001));
+    assert!(!f.palette().is_extended());
+    let e = f.expanded_colors();
+    assert_eq!(e.len(), 256);
+    assert_eq!(&e[240..256], f.palette().palette(1));
+    // A mask that does not count the stored palettes is rejected.
+    let mut p = PaletteData::new(TexFmt::Pltt16, false, grad_colors(32));
+    p.extended = 0x0001_0000;
+    let bytes = PaletteFile::new(p, None).to_bytes();
+    assert!(PaletteFile::parse_with(&bytes, &lenient_options()).is_err());
+}
+
+#[test]
+fn block_declared_past_file_end_with_later_blocks_absent_is_lenient_only() {
+    let c = CharacterData::new_2d(1, 1, Bpp::Four, CharacterLayout::Character, vec![7; 32]);
+    let mut bytes = CharacterFile::new(c, None).to_bytes();
+    // dataBlocks 2, CHAR size 0x40 past the file end; fileSize is the stored length.
+    bytes[14..16].copy_from_slice(&2u16.to_le_bytes());
+    let cs = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) + 0x40;
+    bytes[20..24].copy_from_slice(&cs.to_le_bytes());
+    assert!(CharacterFile::parse(&bytes).is_err());
+    let f = CharacterFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.missing_blocks, 1);
+    assert_eq!(f.to_bytes(), bytes);
+}

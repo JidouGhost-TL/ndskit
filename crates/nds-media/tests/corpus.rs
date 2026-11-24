@@ -127,6 +127,9 @@ fn fields(m: &Media, c: &mut BTreeSet<String>) -> Value {
         Media::Bink(x) => {
             c.insert(format!("revision:{}", x.revision as char));
             c.insert(format!("tracks:{}", x.tracks.len()));
+            if x.padding > 0 {
+                c.insert("padding:zero-to-512".into());
+            }
             for t in &x.tracks {
                 c.insert(format!("track-flags:{:#06x}", t.flags));
             }
