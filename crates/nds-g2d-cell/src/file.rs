@@ -42,6 +42,12 @@ pub struct G2dFile<B> {
     pub signature: [u8; 4],
     /// `version` (major in the high byte; all known files are 1.0).
     pub version: u16,
+    /// `byteOrder` as stored: `0xFEFF`, or `0x0000` in files read with
+    /// [`ParseOptions::allow_zero_byte_order`].
+    pub byte_order: u16,
+    /// Blocks `dataBlocks` counts that are absent (files read with
+    /// [`ParseOptions::allow_missing_blocks`]; normally 0). Written back into `dataBlocks`.
+    pub missing_blocks: u16,
     /// Bytes between the 16-byte header and `headerSize` (normally none).
     pub header_extension: Vec<u8>,
     pub bank: B,
@@ -68,6 +74,8 @@ impl<B: Bank> G2dFile<B> {
         Self {
             signature,
             version: 0x0100,
+            byte_order: BYTE_ORDER_LITTLE,
+            missing_blocks: 0,
             header_extension: Vec::new(),
             bank,
             blocks,
@@ -131,6 +139,8 @@ impl<B: Bank> G2dFile<B> {
         Ok(Self {
             signature,
             version: f.header.version,
+            byte_order: f.header.byte_order,
+            missing_blocks: f.missing_blocks() as u16,
             header_extension: f.header_extension().to_vec(),
             bank,
             blocks,
@@ -176,7 +186,7 @@ impl<B: Bank> G2dFile<B> {
             .stored_file_size(header_size + body.len(), self.blocks.len());
         let mut out = Vec::with_capacity(file_size + self.trailing.len());
         out.extend_from_slice(&rev(self.signature));
-        out.extend_from_slice(&BYTE_ORDER_LITTLE.to_le_bytes());
+        out.extend_from_slice(&self.byte_order.to_le_bytes());
         out.extend_from_slice(&self.version.to_le_bytes());
         out.extend_from_slice(
             &u32::try_from(file_size)
@@ -187,7 +197,7 @@ impl<B: Bank> G2dFile<B> {
                 .to_le_bytes(),
         );
         out.extend_from_slice(&(header_size as u16).to_le_bytes());
-        out.extend_from_slice(&(self.blocks.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(self.blocks.len() as u16 + self.missing_blocks).to_le_bytes());
         out.extend_from_slice(&self.header_extension);
         out.extend_from_slice(&body);
         out.extend_from_slice(&self.trailing);

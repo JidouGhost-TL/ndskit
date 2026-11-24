@@ -13,6 +13,7 @@ use formatkit_pixel::tilemap::{ScreenBlockLayout, TextTilemapEntry};
 
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};
+use nds_nitro::ParseOptions;
 
 /// `NNS_G2D_BINFILE_SIG_SCRDATA`.
 pub const SIG_NSCR: [u8; 4] = *b"NSCR";
@@ -363,7 +364,14 @@ impl ScreenFile {
 
     /// Parse an NSCR file: exactly one `SCRN`, other blocks kept as bytes.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let (mut frame, file) = parse_frame(data, &[&SIG_NSCR])?;
+        Self::parse_with(data, &ParseOptions::strict())
+    }
+
+    /// [`Self::parse`] with opt-in framing relaxations
+    /// ([`ParseOptions::with_zero_byte_order`], [`ParseOptions::with_missing_blocks`]).
+    /// The accepted variant is kept in [`Frame`] and written back.
+    pub fn parse_with(data: &[u8], options: &ParseOptions) -> Result<Self> {
+        let (mut frame, file) = parse_frame(data, &[&SIG_NSCR], options)?;
         let last = file.blocks.len().saturating_sub(1);
         let mut blocks = Vec::with_capacity(file.blocks.len());
         let mut have = false;

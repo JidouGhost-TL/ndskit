@@ -28,6 +28,17 @@ pub use character::{
 };
 pub use error::{G2dError, Result};
 pub use formatkit_core::Image;
+pub use nds_nitro::ParseOptions;
+
+/// The framing variants found in shipped G2D image files beyond the documented rule,
+/// for a second parse after the strict one fails: the zero byte-order mark
+/// ([`nds_nitro::BYTE_ORDER_MARK_ZERO`], version 1.0 files) and declared trailing blocks
+/// that are absent. Both are kept in [`Frame`] and written back exactly.
+pub fn lenient_options() -> ParseOptions {
+    ParseOptions::strict()
+        .with_zero_byte_order()
+        .with_missing_blocks()
+}
 pub use frame::{Frame, RawBlock};
 pub use palette::{PaletteBlock, PaletteCompressInfo, PaletteData, PaletteFile};
 pub use render::{
@@ -104,14 +115,25 @@ pub enum G2dFile {
 impl G2dFile {
     /// Parse by signature: NCLR/NCPR, NCGR/NCBR or NSCR.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let h = nds_nitro::read_header(data)?;
-        let s = h.signature;
+        Self::parse_with(data, &ParseOptions::strict())
+    }
+
+    /// [`G2dFile::parse`] with opt-in framing relaxations (see [`lenient_options`]).
+    pub fn parse_with(data: &[u8], options: &ParseOptions) -> Result<Self> {
+        // Sniff the signature under any mark; the format parser applies `options`.
+        let s = nds_nitro::read_header_allowing(
+            data,
+            &[data
+                .get(4..6)
+                .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))],
+        )?
+        .signature;
         if s.is(&palette::SIG_NCLR) || s.is(&palette::SIG_NCPR) {
-            PaletteFile::parse(data).map(Self::Palette)
+            PaletteFile::parse_with(data, options).map(Self::Palette)
         } else if s.is(&character::SIG_NCGR) || s.is(&character::SIG_NCBR) {
-            CharacterFile::parse(data).map(Self::Character)
+            CharacterFile::parse_with(data, options).map(Self::Character)
         } else if s.is(&screen::SIG_NSCR) {
-            ScreenFile::parse(data).map(Self::Screen)
+            ScreenFile::parse_with(data, options).map(Self::Screen)
         } else {
             Err(G2dError::Signature(s))
         }

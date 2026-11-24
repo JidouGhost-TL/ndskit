@@ -1,7 +1,8 @@
 //! The NITRO-System framing shared by every G2D file, kept exact for byte-identical writes.
 
 use nds_nitro::{
-    NitroError, NitroFile, Signature, BLOCK_HEADER_SIZE, BYTE_ORDER_LITTLE, FILE_HEADER_SIZE,
+    NitroError, NitroFile, ParseOptions, Signature, BLOCK_HEADER_SIZE, BYTE_ORDER_LITTLE,
+    FILE_HEADER_SIZE,
 };
 
 use crate::error::{G2dError, Result};
@@ -40,6 +41,13 @@ pub struct Frame {
     pub signature: Signature,
     /// `version`: major in the high byte, minor in the low byte.
     pub version: u16,
+    /// `byteOrder` as stored: [`BYTE_ORDER_LITTLE`], or `0x0000` in files read with
+    /// [`ParseOptions::allow_zero_byte_order`].
+    pub byte_order: u16,
+    /// Blocks `dataBlocks` counts that the file does not hold (files read with
+    /// [`ParseOptions::allow_missing_blocks`]; normally 0). Written back into
+    /// `dataBlocks`.
+    pub missing_blocks: u16,
     /// Bytes between the 16-byte header and `headerSize` (normally empty).
     pub header_extension: Vec<u8>,
     /// Bytes after the last block inside `fileSize` (normally empty).
@@ -72,6 +80,8 @@ impl Frame {
         Self {
             signature: Signature([d, c, b, a]),
             version,
+            byte_order: BYTE_ORDER_LITTLE,
+            missing_blocks: 0,
             header_extension: Vec::new(),
             slack: Vec::new(),
             trailing: Vec::new(),
@@ -114,12 +124,27 @@ impl Frame {
 /// When `fileSize` disagrees with the buffer (too small for the blocks, or larger than
 /// the bytes present) and the whole buffer frames correctly, the buffer length is used
 /// and the stored value kept in [`Frame::declared_file_size`].
-pub(crate) fn parse_frame(data: &[u8], signatures: &[&[u8; 4]]) -> Result<(Frame, OwnedFile)> {
-    let first = match NitroFile::parse(data) {
+pub(crate) fn parse_frame(
+    data: &[u8],
+    signatures: &[&[u8; 4]],
+    options: &ParseOptions,
+) -> Result<(Frame, OwnedFile)> {
+    // Image files keep the documented block layout; header-exclusive block sizes are
+    // not modelled here (the writer could not reproduce them).
+    let options = &ParseOptions {
+        lenient_block_sizes: false,
+        layout: nds_nitro::BlockLayout::Sequential,
+        ..*options
+    };
+    let first = match NitroFile::parse_with(data, options) {
         Ok(f) => return finish(OwnedFile::from_file(&f), None, None, signatures),
         Err(e) => e,
     };
-    let header = nds_nitro::read_header(data)?;
+    if matches!(first, NitroError::ByteOrder(_)) {
+        return Err(first.into());
+    }
+    // The mark was accepted by the framing parse above; read the rest of the header.
+    let header = nds_nitro::read_header_allowing(data, &[read_bom(data)])?;
     // A `fileSize` that disagrees with the bytes framed: use the buffer length.
     if matches!(
         first,
@@ -127,7 +152,7 @@ pub(crate) fn parse_frame(data: &[u8], signatures: &[&[u8; 4]]) -> Result<(Frame
     ) {
         let mut patched = data.to_vec();
         patched[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
-        if let Ok(f) = NitroFile::parse(&patched) {
+        if let Ok(f) = NitroFile::parse_with(&patched, options) {
             return finish(
                 OwnedFile::from_file(&f),
                 Some(header.file_size),
@@ -148,7 +173,7 @@ pub(crate) fn parse_frame(data: &[u8], signatures: &[&[u8; 4]]) -> Result<(Frame
         if index + 1 == header.data_blocks as usize && fs <= data.len() && offset + 8 <= fs {
             let mut patched = data.to_vec();
             patched[offset + 4..offset + 8].copy_from_slice(&((fs - offset) as u32).to_le_bytes());
-            if let Ok(f) = NitroFile::parse(&patched) {
+            if let Ok(f) = NitroFile::parse_with(&patched, options) {
                 let over = Overrun {
                     block_size: size,
                     from_trailing: 0,
@@ -172,6 +197,8 @@ fn finish(
     let frame = Frame {
         signature: file.signature,
         version: file.version,
+        byte_order: file.byte_order,
+        missing_blocks: file.missing_blocks,
         header_extension: file.header_extension.clone(),
         slack: file.slack.clone(),
         trailing: file.trailing.clone(),
@@ -185,6 +212,8 @@ fn finish(
 pub(crate) struct OwnedFile {
     signature: Signature,
     version: u16,
+    byte_order: u16,
+    missing_blocks: u16,
     header_extension: Vec<u8>,
     slack: Vec<u8>,
     trailing: Vec<u8>,
@@ -202,6 +231,8 @@ impl OwnedFile {
         Self {
             signature: f.header.signature,
             version: f.header.version,
+            byte_order: f.header.byte_order,
+            missing_blocks: f.missing_blocks() as u16,
             header_extension: f.header_extension().to_vec(),
             slack: f.slack().to_vec(),
             trailing: f.trailing.to_vec(),
@@ -229,12 +260,12 @@ pub(crate) fn write_frame(frame: &Frame, blocks: &[(Signature, Vec<u8>)]) -> Vec
     let file_size = header_size + body + frame.slack.len() - from_trailing;
     let mut out = Vec::with_capacity(file_size + frame.trailing.len());
     out.extend_from_slice(&frame.signature.0);
-    out.extend_from_slice(&BYTE_ORDER_LITTLE.to_le_bytes());
+    out.extend_from_slice(&frame.byte_order.to_le_bytes());
     out.extend_from_slice(&frame.version.to_le_bytes());
     let stored_size = frame.declared_file_size.unwrap_or(file_size as u32);
     out.extend_from_slice(&stored_size.to_le_bytes());
     out.extend_from_slice(&(header_size as u16).to_le_bytes());
-    out.extend_from_slice(&(blocks.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(blocks.len() as u16 + frame.missing_blocks).to_le_bytes());
     out.extend_from_slice(&frame.header_extension);
     for (i, (kind, payload)) in blocks.iter().enumerate() {
         let size = match frame.overrun {
@@ -254,4 +285,10 @@ pub(crate) fn write_frame(frame: &Frame, blocks: &[(Signature, Vec<u8>)]) -> Vec
 pub(crate) fn stored(name: &[u8; 4]) -> Signature {
     let [a, b, c, d] = *name;
     Signature([d, c, b, a])
+}
+
+/// The stored `byteOrder` (only meaningful after a framing parse accepted it).
+fn read_bom(data: &[u8]) -> u16 {
+    data.get(4..6)
+        .map_or(BYTE_ORDER_LITTLE, |b| u16::from_le_bytes([b[0], b[1]]))
 }

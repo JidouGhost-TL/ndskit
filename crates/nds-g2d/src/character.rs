@@ -16,6 +16,7 @@
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};
 use crate::TexFmt;
+use nds_nitro::ParseOptions;
 
 /// `NNS_G2D_BINFILE_SIG_CHARACTERDATA`.
 pub const SIG_NCGR: [u8; 4] = *b"NCGR";
@@ -120,7 +121,8 @@ pub struct CharacterData {
     pub height: u16,
     /// `W`: width in characters, or `0xFFFF` for 1D mapping.
     pub width: u16,
-    /// `pixelFmt`: `PLTT16` (4bpp) or `PLTT256` (8bpp).
+    /// `pixelFmt`: `PLTT16` (4bpp) or `PLTT256` (8bpp); `A3I5`/`A5I3` for translucent
+    /// bitmap data ([`CharacterData::is_translucent`]).
     pub pixel_format: TexFmt,
     /// `mapingType`.
     pub mapping: Mapping,
@@ -190,12 +192,21 @@ impl CharacterData {
         }
     }
 
-    /// Bits per pixel.
+    /// Bits per pixel. The translucent texture formats store one byte per pixel.
     pub fn bpp(&self) -> Bpp {
         match self.pixel_format {
-            TexFmt::Pltt256 => Bpp::Eight,
+            TexFmt::Pltt256 | TexFmt::A3I5 | TexFmt::A5I3 => Bpp::Eight,
             _ => Bpp::Four,
         }
+    }
+
+    /// True for bitmap data in a translucent texture format (`GX_TEXFMT_A3I5`: 3-bit
+    /// alpha over a 5-bit color number; `GX_TEXFMT_A5I3`: 5-bit alpha over a 3-bit
+    /// color number). The G2D format lists only `PLTT16`/`PLTT256`; these occur in
+    /// bitmap-layout (NCBR) files from a non-SDK converter and are accepted for that
+    /// layout only. [`CharacterData::char_indices`] returns the raw texel bytes.
+    pub fn is_translucent(&self) -> bool {
+        matches!(self.pixel_format, TexFmt::A3I5 | TexFmt::A5I3)
     }
 
     /// Pixel ordering from the low byte of `characterFmt`.
@@ -219,6 +230,28 @@ impl CharacterData {
         } else {
             Some((self.width as usize, self.height as usize))
         }
+    }
+
+    /// True for a character-compressed set: 2D data whose `W`×`H` (the size of the
+    /// source sheet, "in 2D map terms") hold more characters than `szByte` stores, where
+    /// the stored data is a whole number of characters that are all distinct. The
+    /// converter keeps one copy of each distinct character, so the data cannot fill the
+    /// declared sheet; a screen or map addresses the characters by index. Character
+    /// files are accepted in this form; any other short sheet is rejected.
+    pub fn is_compressed_set(&self) -> bool {
+        let Some((w, h)) = self.size_in_chars() else {
+            return false;
+        };
+        let n = self.bpp().char_bytes();
+        if self.layout() != CharacterLayout::Character
+            || self.data.is_empty()
+            || !self.data.len().is_multiple_of(n)
+            || self.data.len() >= w * h * n
+        {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::with_capacity(self.data.len() / n);
+        self.data.chunks_exact(n).all(|c| seen.insert(c))
     }
 
     /// Number of whole 8×8 characters in the data.
@@ -267,12 +300,6 @@ impl CharacterData {
         let height = u16_at(payload, 0);
         let width = u16_at(payload, 2);
         let pixel_format = TexFmt::from_u32(u32_at(payload, 4));
-        if !matches!(pixel_format, TexFmt::Pltt16 | TexFmt::Pltt256) {
-            return Err(G2dError::Field {
-                what: "CHAR pixelFmt",
-                value: pixel_format.to_u32() as u64,
-            });
-        }
         let raw_mapping = u32_at(payload, 8);
         let mapping = Mapping::from_u32(raw_mapping).ok_or(G2dError::Field {
             what: "CHAR mapingType",
@@ -283,6 +310,20 @@ impl CharacterData {
             return Err(G2dError::Field {
                 what: "CHAR characterFmt",
                 value: character_format as u64,
+            });
+        }
+        // G2D documents PLTT16 and PLTT256 only. Bitmap-layout data (texture data for
+        // the 3D engine) also occurs with the translucent one-byte texture formats.
+        let bitmap = character_format & 0xFF == 1;
+        let ok = match pixel_format {
+            TexFmt::Pltt16 | TexFmt::Pltt256 => true,
+            TexFmt::A3I5 | TexFmt::A5I3 => bitmap,
+            _ => false,
+        };
+        if !ok {
+            return Err(G2dError::Field {
+                what: "CHAR pixelFmt",
+                value: pixel_format.to_u32() as u64,
             });
         }
         let size_bytes = u32_at(payload, 16);
@@ -323,7 +364,7 @@ impl CharacterData {
         }
         if let Some((w, h)) = c.size_in_chars() {
             let sheet = w * h * c.bpp().char_bytes();
-            if sheet > c.data.len() {
+            if sheet > c.data.len() && !c.is_compressed_set() {
                 return Err(G2dError::Field {
                     what: "CHAR W*H exceeds szByte",
                     value: sheet as u64,
@@ -423,7 +464,14 @@ impl CharacterFile {
 
     /// Parse an NCGR/NCBR file: exactly one `CHAR`, at most one `CPOS`, other blocks kept.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let (mut frame, file) = parse_frame(data, &[&SIG_NCGR, &SIG_NCBR])?;
+        Self::parse_with(data, &ParseOptions::strict())
+    }
+
+    /// [`Self::parse`] with opt-in framing relaxations
+    /// ([`ParseOptions::with_zero_byte_order`], [`ParseOptions::with_missing_blocks`]).
+    /// The accepted variant is kept in [`Frame`] and written back.
+    pub fn parse_with(data: &[u8], options: &ParseOptions) -> Result<Self> {
+        let (mut frame, file) = parse_frame(data, &[&SIG_NCGR, &SIG_NCBR], options)?;
         let last = file.blocks.len().saturating_sub(1);
         let mut blocks = Vec::with_capacity(file.blocks.len());
         let (mut have_char, mut have_cpos) = (false, false);

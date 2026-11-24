@@ -103,7 +103,8 @@ fn bitmap_layout_cuts_characters_from_lines() {
 
 #[test]
 fn rejects_bad_fields() {
-    let c = CharacterData::new_2d(4, 4, Bpp::Four, CharacterLayout::Character, vec![0; 32]);
+    // A short sheet whose characters repeat is not a character-compressed set.
+    let c = CharacterData::new_2d(4, 4, Bpp::Four, CharacterLayout::Character, vec![0; 64]);
     let bytes = CharacterFile::new(c, None).to_bytes();
     assert!(matches!(
         CharacterFile::parse(&bytes),
@@ -301,4 +302,78 @@ fn wide_text_screen_block_order() {
         s.entry_at(33, 1, ScreenLayout::Blocks).unwrap().char_name,
         64 + 33
     );
+}
+
+#[test]
+fn character_compressed_set_is_accepted() {
+    // 3 distinct characters stored for a 4x4 sheet: kept, rendered into the first cells.
+    let data: Vec<u8> = (0..3u8).flat_map(|k| [k + 1; 32]).collect();
+    let c = CharacterData::new_2d(4, 4, Bpp::Four, CharacterLayout::Character, data);
+    assert!(c.is_compressed_set());
+    let bytes = CharacterFile::new(c, None).to_bytes();
+    let back = CharacterFile::parse(&bytes).unwrap();
+    assert_eq!(back.to_bytes(), bytes);
+    let ch = back.characters();
+    assert_eq!(ch.char_count(), 3);
+    let r = render_character_sheet(ch, &grad_colors(16), SheetOptions::default()).unwrap();
+    assert_eq!(
+        (r.image.width, r.image.height, r.missing_chars),
+        (32, 32, 13)
+    );
+    // A partial last character is never a set.
+    let c = CharacterData::new_2d(4, 4, Bpp::Four, CharacterLayout::Character, vec![1; 40]);
+    assert!(!c.is_compressed_set());
+    // A full sheet is not flagged.
+    let full: Vec<u8> = (0..16u8).flat_map(|k| [k; 32]).collect();
+    let c = CharacterData::new_2d(4, 4, Bpp::Four, CharacterLayout::Character, full);
+    assert!(!c.is_compressed_set());
+}
+
+#[test]
+fn translucent_bitmap_texels() {
+    // A3I5 bitmap, 1x1 character: texel = alpha 7 / color 1, then alpha 0.
+    let mut data = vec![0u8; 64];
+    data[0] = 0xE1;
+    let mut c = CharacterData::new_2d(1, 1, Bpp::Eight, CharacterLayout::Bitmap, data.clone());
+    c.pixel_format = TexFmt::A3I5;
+    let bytes = CharacterFile::new(c.clone(), None).to_bytes();
+    let back = CharacterFile::parse(&bytes).unwrap();
+    assert_eq!(back.to_bytes(), bytes);
+    assert!(back.characters().is_translucent());
+    let colors = [0u16, 0x001F];
+    let r = render_character_sheet(back.characters(), &colors, SheetOptions::default()).unwrap();
+    assert_eq!(&r.image.rgba[0..4], &[255, 0, 0, 255]);
+    assert_eq!(r.image.rgba[7], 0);
+    // Character layout keeps rejecting the texture formats.
+    c.character_format = 0;
+    let bytes = CharacterFile::new(c, None).to_bytes();
+    assert!(matches!(
+        CharacterFile::parse(&bytes),
+        Err(G2dError::Field {
+            what: "CHAR pixelFmt",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn framing_variants_are_opt_in_and_exact() {
+    let p = PaletteData::new(TexFmt::Pltt16, false, grad_colors(16));
+    let mut bytes = PaletteFile::new(p, None).to_bytes();
+    bytes[4..6].copy_from_slice(&[0, 0]);
+    assert!(PaletteFile::parse(&bytes).is_err());
+    let f = PaletteFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.byte_order, 0);
+    assert_eq!(f.to_bytes(), bytes);
+    let g = G2dFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(g.to_bytes(), bytes);
+
+    // dataBlocks = 2 with only CHAR present.
+    let c = CharacterData::new_2d(1, 1, Bpp::Four, CharacterLayout::Character, vec![0; 32]);
+    let mut bytes = CharacterFile::new(c, None).to_bytes();
+    bytes[14..16].copy_from_slice(&2u16.to_le_bytes());
+    assert!(CharacterFile::parse(&bytes).is_err());
+    let f = CharacterFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.missing_blocks, 1);
+    assert_eq!(f.to_bytes(), bytes);
 }

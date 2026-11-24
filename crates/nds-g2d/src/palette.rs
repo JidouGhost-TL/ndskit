@@ -9,6 +9,7 @@
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};
 use crate::TexFmt;
+use nds_nitro::ParseOptions;
 
 /// `NNS_G2D_BINFILE_SIG_PALETTEDATA`.
 pub const SIG_NCLR: [u8; 4] = *b"NCLR";
@@ -245,7 +246,14 @@ impl PaletteFile {
     /// Parse an NCLR or NCPR file. Exactly one `PLTT` block is required; `PCMP` may
     /// appear once; any other block (`UEXT`, `LABL`, unknown) is kept as bytes.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let (mut frame, file) = parse_frame(data, &[&SIG_NCLR, &SIG_NCPR])?;
+        Self::parse_with(data, &ParseOptions::strict())
+    }
+
+    /// [`Self::parse`] with opt-in framing relaxations
+    /// ([`ParseOptions::with_zero_byte_order`], [`ParseOptions::with_missing_blocks`]).
+    /// The accepted variant is kept in [`Frame`] and written back.
+    pub fn parse_with(data: &[u8], options: &ParseOptions) -> Result<Self> {
+        let (mut frame, file) = parse_frame(data, &[&SIG_NCLR, &SIG_NCPR], options)?;
         let last = file.blocks.len().saturating_sub(1);
         let mut blocks = Vec::with_capacity(file.blocks.len());
         let (mut have_pltt, mut have_pcmp) = (false, false);
