@@ -274,6 +274,16 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
             } else {
                 r.status
             };
+        // Headerless files are identified by extension, media by the container kind.
+        let format = match o.ext.as_str() {
+            "nbfp" | "nbfc" | "nbfs" | "ntft" | "ntfp" | "ntfi" if r.decoder.is_some() => {
+                o.ext.clone()
+            }
+            _ => match r.info.get("kind").and_then(Value::as_str) {
+                Some(k) if r.decoder == Some("nds-media") => k.to_string(),
+                _ => o.sig.clone(),
+            },
+        };
         let mut row = json!({
             "i": i,
             "path": o.path,
@@ -284,6 +294,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
             "size": content.len(),
             "sha256": sha,
             "signature": o.sig,
+            "format": format,
             "ext": o.ext,
             "parent": o.parent,
             "decoder": r.decoder,
@@ -305,7 +316,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         if !o.meta.is_null() {
             row["container_meta"] = o.meta.clone();
         }
-        let st = stats.entry(o.sig.clone()).or_default();
+        let st = stats.entry(format).or_default();
         st.objects += 1;
         st.bytes += content.len() as u64;
         st.exports += row["exports"].as_array().map_or(0, |a| a.len() as u64);
@@ -361,7 +372,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         "raw_bytes": sink.raw_bytes.load(Ordering::Relaxed),
         "walk_sec": (t_walk * 10.0).round() / 10.0,
         "elapsed_sec": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
-        "by_signature": by_sig,
+        "by_format": by_sig,
     });
     std::fs::write(
         out.join("summary.json"),

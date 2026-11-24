@@ -206,6 +206,11 @@ pub fn nbf(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             out.pairing = json!({"set": {"nbfp": part(p), "nbfc": part(c), "nbfs": part(s)},
                                  "how": "basename", "confidence": "medium",
                                  "note": "shape inferred: NBF files record neither format nor size"});
+            if shape.kind == legacy::NbfKind::ScreenOnly {
+                // A text screen whose characters are not in the set: nothing to draw.
+                out.pairing["confidence"] = json!("none");
+                return out;
+            }
             match set.render(&shape) {
                 Ok(r) => png(ctx, &mut out, ex(o, ".png"), &r.image),
                 Err(e) => out.errors.push(format!("render: {e}")),

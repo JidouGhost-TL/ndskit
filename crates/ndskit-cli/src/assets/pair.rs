@@ -10,6 +10,10 @@
 //! `prefix` (one name extends the other at a word boundary; medium),
 //! `best-fit` (fewest missing characters among the nearest candidates; low) or
 //! `nearest` (low).
+//!
+//! When the group has no candidate, [`rank_title`] looks title-wide, but only at names that
+//! match (`title-basename`, medium) or extend each other (`title-prefix`, low): engines
+//! often keep animations and textures in their own directories.
 
 use serde_json::{json, Value};
 
@@ -25,7 +29,7 @@ impl Pick {
     pub fn confidence(&self) -> &'static str {
         match self.how {
             "basename" => "high",
-            "only" | "prefix" => "medium",
+            "only" | "prefix" | "title-basename" => "medium",
             _ => "low",
         }
     }
@@ -131,4 +135,48 @@ fn related(a: &str, b: &str) -> bool {
             long.as_bytes()[short.len()],
             b'_' | b'-' | b'.' | b'0'..=b'9'
         )
+}
+
+/// Title-wide candidates outside `i`'s group whose names match or extend `i`'s.
+pub fn rank_title(ctx: &Ctx, i: usize, sigs: &[&str]) -> Vec<Pick> {
+    let me = &ctx.objs[i];
+    let my_stem = stem(&me.name);
+    if my_stem.is_empty() {
+        return Vec::new();
+    }
+    let mut c: Vec<(u8, usize, usize)> = sigs
+        .iter()
+        .flat_map(|s| ctx.by_sig.get(s).map(Vec::as_slice).unwrap_or(&[]))
+        .copied()
+        .filter(|&j| ctx.objs[j].group != me.group)
+        .filter_map(|j| {
+            let st = stem(&ctx.objs[j].name);
+            let tier = if st == my_stem {
+                0
+            } else if related(&st, &my_stem) {
+                1
+            } else {
+                return None;
+            };
+            Some((tier, usize::MAX - lcp(&st, &my_stem), j))
+        })
+        .collect();
+    c.sort();
+    c.into_iter()
+        .map(|(tier, _, idx)| Pick {
+            idx,
+            how: if tier == 0 {
+                "title-basename"
+            } else {
+                "title-prefix"
+            },
+        })
+        .collect()
+}
+
+/// Group candidates, then title-wide name matches.
+pub fn rank_wide(ctx: &Ctx, i: usize, sigs: &[&str]) -> Vec<Pick> {
+    let mut v = rank(ctx, i, sigs);
+    v.extend(rank_title(ctx, i, sigs));
+    v
 }

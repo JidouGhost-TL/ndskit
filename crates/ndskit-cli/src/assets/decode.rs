@@ -63,6 +63,8 @@ pub struct Ctx<'a> {
     pub rom: &'a [u8],
     pub objs: &'a [Obj],
     pub groups: HashMap<&'a str, Vec<usize>>,
+    /// Objects by signature, title-wide.
+    pub by_sig: HashMap<&'a str, Vec<usize>>,
     pub opts: &'a Opts,
     pub sink: &'a Sink,
     models: Mutex<HashMap<usize, Arc<Option<ModelGlb>>>>,
@@ -71,13 +73,16 @@ pub struct Ctx<'a> {
 impl<'a> Ctx<'a> {
     pub fn new(rom: &'a [u8], objs: &'a [Obj], opts: &'a Opts, sink: &'a Sink) -> Self {
         let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut by_sig: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, o) in objs.iter().enumerate() {
             groups.entry(o.group.as_str()).or_default().push(i);
+            by_sig.entry(o.sig.as_str()).or_default().push(i);
         }
         Self {
             rom,
             objs,
             groups,
+            by_sig,
             opts,
             sink,
             models: Mutex::new(HashMap::new()),
@@ -880,7 +885,7 @@ fn bmd0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     // External textures: a BTX0 in the same group.
     let mut ext_file = None;
     if f.textures().is_none() && !binds.is_empty() {
-        for pick in pair::rank(ctx, i, &["BTX0"]) {
+        for pick in pair::rank_wide(ctx, i, &["BTX0"]) {
             if let Ok(t) = G3dFile::parse(ctx.bytes(pick.idx)) {
                 if t.textures().is_some() {
                     ext_file = Some((t, pick));
@@ -1094,7 +1099,7 @@ fn g3d_anim(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         .max()
         .unwrap_or(0);
     let mut paired = None;
-    for pick in pair::rank(ctx, i, &["BMD0"]) {
+    for pick in pair::rank_wide(ctx, i, &["BMD0"]) {
         let m = ctx.model_glb(pick.idx);
         if let Some(mg) = m.as_ref() {
             if mg.nodes >= max_node {
