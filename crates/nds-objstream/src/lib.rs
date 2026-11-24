@@ -17,6 +17,9 @@
 //! corpus for a revision no decompiled program reads. Every parser is strict: each read
 //! must be in bounds, count identities are checked, and the whole file must be consumed.
 //! Every model writes back byte-identically.
+//!
+//! The same stream engine stores its 3D resources (palettes `TTLP`, textures `TXET`, …)
+//! the same way; those classes are not read here.
 #![forbid(unsafe_code)]
 
 use std::fmt;

@@ -232,7 +232,7 @@ fn palette(ctx: &Ctx, i: usize, name: &[u8]) -> (Vec<u16>, Option<String>) {
         .and_then(|(j, p)| {
             let d = ctx.bytes(j);
             let n = u32::from_le_bytes(d.get(4..8)?.try_into().ok()?) as usize;
-            (d.starts_with(b"TTLP") && d.len() == 8 + n && n % 2 == 0).then(|| {
+            (d.starts_with(b"TTLP") && d.len() == 8 + n && n.is_multiple_of(2)).then(|| {
                 let c = d[8..]
                     .chunks_exact(2)
                     .map(|c| u16::from_le_bytes([c[0], c[1]]))

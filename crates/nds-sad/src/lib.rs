@@ -215,7 +215,7 @@ impl Sad {
             return None;
         }
         let ch = self.channels();
-        if self.data.len() % (16 * ch) != 0 {
+        if !self.data.len().is_multiple_of(16 * ch) {
             return Some(Err(bad("sadl: data is not whole 16-byte channel blocks")));
         }
         let mut out = Vec::with_capacity(ch);
