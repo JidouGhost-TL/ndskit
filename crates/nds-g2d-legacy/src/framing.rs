@@ -25,6 +25,11 @@ pub struct Frame {
     pub slack: Vec<u8>,
     /// Bytes after `FileSize` in the buffer.
     pub trailing: Vec<u8>,
+    /// `FileSize` as stored, when it counts bytes the buffer does not have (a file cut
+    /// after its last stored block; [`parse_blocks_cut`]). `None` normally.
+    pub declared_file_size: Option<u32>,
+    /// Blocks `BlockCount` declares that are not stored (cut files only; normally 0).
+    pub missing_blocks: u16,
 }
 
 impl Frame {
@@ -37,6 +42,8 @@ impl Frame {
             header_extension: Vec::new(),
             slack: Vec::new(),
             trailing: Vec::new(),
+            declared_file_size: None,
+            missing_blocks: 0,
         }
     }
 }
@@ -51,6 +58,8 @@ pub fn parse_blocks(data: &[u8]) -> Result<(Frame, Vec<RawBlock>)> {
         header_extension: f.header_extension().to_vec(),
         slack: f.slack().to_vec(),
         trailing: f.trailing.to_vec(),
+        declared_file_size: None,
+        missing_blocks: 0,
     };
     let blocks = f
         .blocks
@@ -63,6 +72,50 @@ pub fn parse_blocks(data: &[u8]) -> Result<(Frame, Vec<RawBlock>)> {
     Ok((frame, blocks))
 }
 
+/// [`parse_blocks`] for a file cut after its last stored block (corpus-derived):
+/// `FileSize` exceeds the buffer and `BlockCount` declares more blocks than are stored,
+/// while the stored blocks are whole and end exactly at the buffer end. The declared
+/// `FileSize` and the absent block count are kept in the [`Frame`] and written back.
+/// Fails (with [`parse_blocks`]'s error) for anything else.
+pub fn parse_blocks_cut(data: &[u8]) -> Result<(Frame, Vec<RawBlock>)> {
+    let first = match parse_blocks(data) {
+        Ok(r) => return Ok(r),
+        Err(e) => e,
+    };
+    let fail = || Err(first.clone());
+    if data.len() < FILE_HEADER_SIZE {
+        return fail();
+    }
+    let declared = u32::from_le_bytes(data[8..12].try_into().unwrap());
+    let hs = u16::from_le_bytes([data[12], data[13]]) as usize;
+    let n = u16::from_le_bytes([data[14], data[15]]) as usize;
+    if declared as usize <= data.len() || hs < FILE_HEADER_SIZE || hs > data.len() {
+        return fail();
+    }
+    let (mut off, mut k) = (hs, 0);
+    while off < data.len() && k < n {
+        if off + BLOCK_HEADER_SIZE > data.len() {
+            return fail();
+        }
+        let size = u32::from_le_bytes(data[off + 4..off + 8].try_into().unwrap()) as usize;
+        if size < BLOCK_HEADER_SIZE || off + size > data.len() {
+            return fail();
+        }
+        off += size;
+        k += 1;
+    }
+    if off != data.len() || k == 0 || k >= n {
+        return fail();
+    }
+    let mut patched = data.to_vec();
+    patched[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
+    patched[14..16].copy_from_slice(&(k as u16).to_le_bytes());
+    let (mut frame, blocks) = parse_blocks(&patched).map_err(|_| first)?;
+    frame.declared_file_size = Some(declared);
+    frame.missing_blocks = (n - k) as u16;
+    Ok((frame, blocks))
+}
+
 /// Write a frame around `(kind, payload)` blocks with recomputed sizes.
 pub fn write_blocks(frame: &Frame, blocks: &[(Signature, Vec<u8>)]) -> Vec<u8> {
     let header_size = FILE_HEADER_SIZE + frame.header_extension.len();
@@ -70,14 +123,16 @@ pub fn write_blocks(frame: &Frame, blocks: &[(Signature, Vec<u8>)]) -> Vec<u8> {
         .iter()
         .map(|(_, p)| BLOCK_HEADER_SIZE + p.len())
         .sum();
-    let file_size = header_size + body + frame.slack.len();
+    let file_size = frame
+        .declared_file_size
+        .map_or(header_size + body + frame.slack.len(), |v| v as usize);
     let mut out = Vec::with_capacity(file_size + frame.trailing.len());
     out.extend_from_slice(&frame.signature.0);
     out.extend_from_slice(&frame.byte_order.to_le_bytes());
     out.extend_from_slice(&frame.version.to_le_bytes());
     out.extend_from_slice(&(file_size as u32).to_le_bytes());
     out.extend_from_slice(&(header_size as u16).to_le_bytes());
-    out.extend_from_slice(&(blocks.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(blocks.len() as u16 + frame.missing_blocks).to_le_bytes());
     out.extend_from_slice(&frame.header_extension);
     for (kind, payload) in blocks {
         out.extend_from_slice(&kind.0);

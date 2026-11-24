@@ -30,7 +30,7 @@ use nds_nitro::Signature;
 
 pub use blocks::*;
 
-use crate::framing::{field, parse_blocks, write_blocks, Frame};
+use crate::framing::{field, parse_blocks, parse_blocks_cut, write_blocks, Frame};
 
 /// The five NITRO-CHARACTER data file types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -309,7 +309,9 @@ impl NcFile {
     /// `SCRN` alone, an `NCOB` with `CELL` and `CHAR`) and leave out the editor's other
     /// always-output blocks. The kind's data block (`CHAR`, `PALT`, `SCRN`, `CELL`,
     /// `MCEL`) is still required; [`NcFile::missing_required`] lists what is absent. The
-    /// blocks present are parsed and written back exactly as in the strict reading.
+    /// blocks present are parsed and written back exactly as in the strict reading. A
+    /// file cut after its last stored block (see [`crate::parse_blocks_cut`]) is
+    /// accepted too.
     /// (Corpus-derived: no NITRO-CHARACTER version writes this form.)
     pub fn parse_lenient(data: &[u8]) -> Result<Self> {
         Self::parse_inner(data, true)
@@ -327,7 +329,11 @@ impl NcFile {
     }
 
     fn parse_inner(data: &[u8], stripped: bool) -> Result<Self> {
-        let (frame, raw) = parse_blocks(data)?;
+        let (frame, raw) = if stripped {
+            parse_blocks_cut(data)?
+        } else {
+            parse_blocks(data)?
+        };
         let kind = NcKind::from_signature(&frame.signature.0)
             .ok_or(G2dError::Signature(frame.signature))?;
         // §3.2: HeaderSize "is always 16"; §3.3: block sizes are multiples of 4.

@@ -73,8 +73,15 @@ pub fn nc(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     };
     verify(&mut out, ctx, data, Ok(f.to_bytes()));
     let missing = f.missing_required();
+    let mut variants = Vec::new();
     if !missing.is_empty() {
-        out.info = json!({"framing_variants": ["stripped"], "missing_blocks": missing});
+        variants.push("stripped");
+    }
+    if f.frame.declared_file_size.is_some() {
+        variants.push("cut");
+    }
+    if !variants.is_empty() {
+        out.info = json!({"framing_variants": variants, "missing_blocks": missing});
     }
     json_file(ctx, &mut out, ex(o, ".json"), &nc_to_json(&f));
     let opts = PaletteOptions::default();

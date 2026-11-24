@@ -79,8 +79,11 @@ impl Digest for NcSubject {
         let mut coverage = BTreeSet::new();
         let roundtrip_ok = roundtrip(bytes, &f.to_bytes(), &mut coverage);
         coverage.insert(format!("version:{:#06x}", f.frame.version));
-        if stripped {
+        if stripped && !f.missing_required().is_empty() {
             coverage.insert("variant:stripped".into());
+        }
+        if f.frame.declared_file_size.is_some() {
+            coverage.insert("framing:cut".into());
         }
         let layout: Vec<String> = f.blocks.iter().map(|b| kind_name(&b.kind())).collect();
         for k in &layout {
