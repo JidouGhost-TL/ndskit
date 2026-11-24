@@ -18,10 +18,11 @@
 //! Every parser is strict and every writer reproduces the input bytes exactly; bytes the
 //! format does not describe (alignment padding) are kept in the model as `pad`/`gap` fields.
 //!
-//! File framing: G3D files use the common NITRO-System 16-byte header (read with
-//! [`nds_nitro::read_header`]) followed by a table of `dataBlocks` block offsets
-//! (`u32 offset[dataBlocks]`, G3D_BinaryFormat §3.1.1). `headerSize` is 16, so the table
-//! sits outside the declared header and the generic block walk does not apply.
+//! File framing: G3D files use the common NITRO-System 16-byte header followed by a table
+//! of `dataBlocks` block offsets (`u32 offset[dataBlocks]`, G3D_BinaryFormat §3.1.1).
+//! `headerSize` is 16, so the table sits outside the declared header; it is read with
+//! [`nds_nitro::ParseOptions::offset_table`] and written with
+//! [`nds_nitro::write_offset_table_file`].
 #![forbid(unsafe_code)]
 
 pub mod dict;
@@ -37,6 +38,7 @@ use std::fmt;
 pub use dict::{DictEntry, ResDict, ResName, TreeNode};
 pub use model::{Model, ModelSet};
 pub use nds_nitro::{FileHeader, NitroError, Signature};
+use nds_nitro::{NitroFile, ParseOptions};
 pub use tex::TexSet;
 
 /// Errors from parsing G3D data.
@@ -202,33 +204,21 @@ impl G3dFile {
         if header.header_size as usize != nds_nitro::FILE_HEADER_SIZE {
             return Err(NitroError::HeaderSize(header.header_size).into());
         }
-        let fs = header.file_size as usize;
-        if fs > data.len() {
-            return Err(NitroError::FileSize {
-                declared: header.file_size,
-                have: data.len(),
-            }
-            .into());
-        }
-        let bytes = &data[..fs];
-        let r = Reader::new(bytes);
         let n = header.data_blocks as usize;
         let max_blocks = if sig.0 == SIG_BMD0 { 2 } else { 1 };
         if n == 0 || n > max_blocks {
             return Err(Error::invalid("dataBlocks", 14, n as u64));
         }
-        let mut pos = 16 + 4 * n;
+        let file = NitroFile::parse_with(data, &ParseOptions::offset_table())?;
         let mut blocks = Vec::new();
         let mut gaps = Vec::new();
-        for i in 0..n {
-            let off = r.u32(16 + 4 * i)? as usize;
-            if off < pos || !off.is_multiple_of(4) {
-                return Err(Error::invalid("block offset", 16 + 4 * i, off as u64));
+        for (i, b) in file.blocks.iter().enumerate() {
+            if !b.offset.is_multiple_of(4) {
+                return Err(Error::invalid("block offset", 16 + 4 * i, b.offset as u64));
             }
-            gaps.push(r.bytes(pos, off - pos)?.to_vec());
-            let kind = r.bytes(off, 4)?;
-            let size = r.u32(off + 4)? as usize;
-            let blk = r.bytes(off, size)?;
+            gaps.push(file.gap_before(i).to_vec());
+            let kind = b.kind.as_stored();
+            let blk = b.bytes(&file);
             let block = if kind == BLK_MDL0 && sig.0 == SIG_BMD0 && i == 0 {
                 G3dBlock::Models(ModelSet::parse(blk)?)
             } else if kind == BLK_TEX0 && (sig.0 == SIG_BTX0 || i == 1) {
@@ -236,47 +226,41 @@ impl G3dFile {
             } else {
                 return Err(Error::invalid(
                     "block kind",
-                    off,
-                    u32::from_le_bytes([kind[0], kind[1], kind[2], kind[3]]) as u64,
+                    b.offset,
+                    u32::from_le_bytes(kind) as u64,
                 ));
             };
             blocks.push(block);
-            pos = off + size;
         }
         Ok(Self {
             header,
             blocks,
             gaps,
-            slack: bytes[pos..].to_vec(),
-            trailing: data[fs..].to_vec(),
+            slack: file.slack().to_vec(),
+            trailing: file.trailing.to_vec(),
         })
     }
 
     /// Write the file (plus [`G3dFile::trailing`]).
     pub fn write(&self) -> Vec<u8> {
-        let n = self.blocks.len();
-        let mut body = Vec::new();
-        let mut offsets = Vec::new();
-        let base = 16 + 4 * n;
-        for (i, b) in self.blocks.iter().enumerate() {
-            if let Some(g) = self.gaps.get(i) {
-                body.extend_from_slice(g);
-            }
-            offsets.push((base + body.len()) as u32);
-            match b {
-                G3dBlock::Models(m) => m.write(&mut body),
-                G3dBlock::Textures(t) => t.write(&mut body),
-            }
-        }
-        body.extend_from_slice(&self.slack);
-        let mut h = self.header;
-        h.data_blocks = n as u16;
-        h.file_size = (base + body.len()) as u32;
-        let mut out = h.to_bytes().to_vec();
-        for o in offsets {
-            put32(&mut out, o);
-        }
-        out.extend_from_slice(&body);
+        let bodies: Vec<Vec<u8>> = self
+            .blocks
+            .iter()
+            .map(|b| {
+                let mut body = Vec::new();
+                match b {
+                    G3dBlock::Models(m) => m.write(&mut body),
+                    G3dBlock::Textures(t) => t.write(&mut body),
+                }
+                body
+            })
+            .collect();
+        let parts: Vec<(&[u8], &[u8])> = bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (self.gaps.get(i).map_or(&[][..], |g| &g[..]), &b[..]))
+            .collect();
+        let mut out = nds_nitro::write_offset_table_file(self.header, &parts, &self.slack);
         out.extend_from_slice(&self.trailing);
         out
     }

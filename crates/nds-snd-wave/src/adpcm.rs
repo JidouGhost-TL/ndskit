@@ -8,30 +8,66 @@
 //! The codes, step table and index table are those of the IMA ADPCM recommendation that
 //! the documents name ("IMA-ADPCM"): 89 step sizes and a ±index adjustment per code
 //! magnitude, with the predictor clamped to the signed 16-bit range and the index to
-//! `0..=88`.
+//! `0..=88`. The arithmetic is `formatkit_codec::ima_adpcm` (low nibble first, header
+//! predictor as state only); this module keeps the DS framing and its error types.
 
 use crate::WaveError;
+use formatkit_codec::ima_adpcm::{
+    decode_ima_adpcm_block, decode_ima_adpcm_codes, encode_ima_adpcm_codes_nearest, ImaAdpcmState,
+    ImaHeaderSample, ImaNibbleOrder, IMA_INDEX_TABLE, IMA_MAX_STEP_INDEX, IMA_STEP_TABLE,
+};
 
-/// IMA ADPCM step sizes.
-pub const STEP_TABLE: [i32; 89] = [
-    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
-    73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
-    494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
-    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
-    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
-];
+/// DS codes: the low nibble of each byte comes first.
+const ORDER: ImaNibbleOrder = ImaNibbleOrder::LowFirst;
+
+/// IMA ADPCM step sizes (`formatkit_codec::ima_adpcm::IMA_STEP_TABLE`, widened).
+pub const STEP_TABLE: [i32; 89] = {
+    let mut t = [0i32; 89];
+    let mut i = 0;
+    while i < 89 {
+        t[i] = IMA_STEP_TABLE[i] as i32;
+        i += 1;
+    }
+    t
+};
 
 /// IMA ADPCM index adjustment per code magnitude (`code & 7`).
-pub const INDEX_TABLE: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+pub const INDEX_TABLE: [i32; 8] = {
+    let mut t = [0i32; 8];
+    let mut i = 0;
+    while i < 8 {
+        t[i] = IMA_INDEX_TABLE[i] as i32;
+        i += 1;
+    }
+    t
+};
 
 /// Largest step-table index.
-pub const MAX_INDEX: u8 = 88;
+pub const MAX_INDEX: u8 = IMA_MAX_STEP_INDEX;
 
 /// Decoder state: the last sample and the step-table index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
     pub predictor: i16,
     pub index: u8,
+}
+
+impl From<State> for ImaAdpcmState {
+    fn from(s: State) -> Self {
+        Self {
+            predictor: s.predictor,
+            step_index: s.index,
+        }
+    }
+}
+
+impl From<ImaAdpcmState> for State {
+    fn from(s: ImaAdpcmState) -> Self {
+        Self {
+            predictor: s.predictor,
+            index: s.step_index,
+        }
+    }
 }
 
 /// The 4-byte header that starts every ADPCM wave and stream block.
@@ -72,22 +108,10 @@ impl Header {
 impl State {
     /// Apply one 4-bit code and return the new sample.
     pub fn step(&mut self, code: u8) -> i16 {
-        let step = STEP_TABLE[self.index as usize];
-        let mut diff = step >> 3;
-        if code & 1 != 0 {
-            diff += step >> 2;
-        }
-        if code & 2 != 0 {
-            diff += step >> 1;
-        }
-        if code & 4 != 0 {
-            diff += step;
-        }
-        let p = i32::from(self.predictor);
-        let p = if code & 8 != 0 { p - diff } else { p + diff };
-        self.predictor = p.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
-        self.index = (i32::from(self.index) + INDEX_TABLE[(code & 7) as usize]).clamp(0, 88) as u8;
-        self.predictor
+        let mut s = ImaAdpcmState::from(*self);
+        let out = s.decode_code(code);
+        *self = s.into();
+        out
     }
 }
 
@@ -100,40 +124,25 @@ pub fn decode_codes(state: State, codes: &[u8], count: usize) -> Result<Vec<i16>
             have: codes.len(),
         });
     }
-    let mut s = state;
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let byte = codes[i / 2];
-        let code = if i % 2 == 0 { byte & 0x0f } else { byte >> 4 };
-        out.push(s.step(code));
-    }
-    Ok(out)
+    decode_ima_adpcm_codes(state.into(), codes, count, ORDER)
+        .map(|(pcm, _)| pcm)
+        .map_err(|e| WaveError::Inconsistent(format!("ADPCM codes: {e}")))
 }
 
 /// Decode a block that starts with its header. `count` is the number of samples after the
-/// header (the header's own sample is the state, not an output sample).
+/// header (the header's own sample is the state, not an output sample:
+/// `ImaHeaderSample::StateOnly`).
 pub fn decode_block(block: &[u8], count: usize) -> Result<Vec<i16>, WaveError> {
-    let h = Header::parse(block)?;
-    decode_codes(h.state, &block[Header::SIZE..], count)
-}
-
-/// Choose the code for `target` from `state`: an exact reconstruction when one exists
-/// (so decoded data re-encodes to the same codes), otherwise the nearest.
-fn best_code(state: State, target: i16) -> u8 {
-    let mut best = 0u8;
-    let mut best_err = i32::MAX;
-    for code in 0..16u8 {
-        let mut s = state;
-        let err = (i32::from(s.step(code)) - i32::from(target)).abs();
-        if err < best_err {
-            best_err = err;
-            best = code;
-            if err == 0 {
-                break;
-            }
-        }
+    Header::parse(block)?;
+    if count.div_ceil(2) > block.len() - Header::SIZE {
+        return Err(WaveError::Truncated {
+            what: "ADPCM codes",
+            need: count.div_ceil(2),
+            have: block.len() - Header::SIZE,
+        });
     }
-    best
+    decode_ima_adpcm_block(block, count, ORDER, ImaHeaderSample::StateOnly)
+        .map_err(|e| WaveError::Inconsistent(format!("ADPCM block: {e}")))
 }
 
 /// Encode samples into codes (no header), starting from `state`. Returns the codes and
@@ -141,20 +150,42 @@ fn best_code(state: State, target: i16) -> u8 {
 ///
 /// When the samples are exactly reachable from `state` (decoded ADPCM), the codes
 /// reproduce them exactly: codes that yield the same sample but a different step index
-/// (clamped steps) are resolved by searching the index paths. Otherwise each sample takes the
-/// nearest code.
+/// (clamped steps) are resolved by searching the index paths. Otherwise each sample takes
+/// the nearest code (`encode_ima_adpcm_codes_nearest`).
+///
+/// The exact search stays here rather than using `encode_ima_adpcm_codes_exact`: that
+/// one prefers the lowest step index where this takes the first surviving path, which
+/// reproduces the original codes more often on the corpus (38,886 vs 38,881 of 38,951
+/// SDAT waves), and it is about six times slower on long streams.
 pub fn encode_codes(state: State, samples: &[i16]) -> (Vec<u8>, State) {
     if let Some(r) = encode_codes_exact(state, samples) {
         return r;
     }
-    let mut s = state;
-    let mut out = vec![0u8; samples.len().div_ceil(2)];
-    for (i, &x) in samples.iter().enumerate() {
-        let code = best_code(s, x);
-        s.step(code);
-        out[i / 2] |= if i % 2 == 0 { code } else { code << 4 };
+    let (codes, end) = encode_ima_adpcm_codes_nearest(state.into(), samples, ORDER);
+    (codes, end.into())
+}
+
+/// `ImaAdpcmState::decode_code` over the same tables, inlined for the exact search's
+/// inner loop (a cross-crate call there doubles the corpus sweep time). Unit-tested
+/// against `decode_code` for every state and code.
+#[inline(always)]
+fn step_inline(predictor: i16, index: u8, code: u8) -> (i16, u8) {
+    let step = STEP_TABLE[usize::from(index.min(MAX_INDEX))];
+    let mut diff = step >> 3;
+    if code & 1 != 0 {
+        diff += step >> 2;
     }
-    (out, s)
+    if code & 2 != 0 {
+        diff += step >> 1;
+    }
+    if code & 4 != 0 {
+        diff += step;
+    }
+    let p = i32::from(predictor);
+    let p = if code & 8 != 0 { p - diff } else { p + diff };
+    let index = (i32::from(index.min(MAX_INDEX)) + INDEX_TABLE[usize::from(code & 7)])
+        .clamp(0, i32::from(MAX_INDEX)) as u8;
+    (p.clamp(i16::MIN.into(), i16::MAX.into()) as i16, index)
 }
 
 /// Exact encoding: a forward pass over the step indices that can reproduce each sample
@@ -184,14 +215,11 @@ fn encode_codes_exact(state: State, samples: &[i16]) -> Option<(Vec<u8>, State)>
         for at in lo..hi {
             let from = nodes[at].index;
             for code in 0..16u8 {
-                let mut s = State {
-                    predictor,
-                    index: from,
-                };
-                if s.step(code) == target && !seen[s.index as usize] {
-                    seen[s.index as usize] = true;
+                let (sample, index) = step_inline(predictor, from, code);
+                if sample == target && !seen[usize::from(index)] {
+                    seen[usize::from(index)] = true;
                     nodes.push(Node {
-                        index: s.index,
+                        index,
                         code,
                         prev: at as u32,
                     });
@@ -275,6 +303,19 @@ mod tests {
         };
         s.step(0);
         assert_eq!(s.index, 0);
+    }
+
+    #[test]
+    fn inline_step_matches_formatkit() {
+        for index in 0..=MAX_INDEX {
+            for predictor in [i16::MIN, -20000, -1, 0, 1, 12345, i16::MAX] {
+                for code in 0..16u8 {
+                    let mut s = ImaAdpcmState::new(predictor, index).unwrap();
+                    let sample = s.decode_code(code);
+                    assert_eq!(step_inline(predictor, index, code), (sample, s.step_index));
+                }
+            }
+        }
     }
 
     #[test]

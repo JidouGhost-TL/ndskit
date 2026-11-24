@@ -7,7 +7,8 @@
 
 use std::path::Path;
 
-use nds_snd_wave::{sdat_walk, Strm, Swar, Swav};
+use nds_snd::Sdat;
+use nds_snd_wave::{Strm, Swar, Swav};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -28,16 +29,13 @@ fn main() {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let (name, bytes): (String, &[u8]) = match id {
-            Some(id) => {
-                let files = sdat_walk::files(&file).unwrap();
-                let (_, b) = files
-                    .into_iter()
-                    .find(|(i, _)| *i == id)
-                    .expect("no such FAT id");
+        let sdat = id.map(|_| Sdat::parse(&file).unwrap());
+        let (name, bytes): (String, &[u8]) = match (id, &sdat) {
+            (Some(id), Some(sdat)) => {
+                let b = &sdat.files.get(id as usize).expect("no such FAT id").data;
                 (format!("{stem}_{id}"), b)
             }
-            None => (stem, &file),
+            _ => (stem, &file),
         };
         let emit = |n: String, wav: Vec<u8>, what: String| {
             let p = out.join(format!("{n}.wav"));

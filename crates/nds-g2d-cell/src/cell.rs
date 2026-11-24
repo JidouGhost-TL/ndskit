@@ -215,14 +215,12 @@ impl CellBank {
     }
 }
 
-impl Bank for CellBank {
-    const BLOCK: [u8; 4] = *b"CEBK";
-
-    fn parse_payload(p: &[u8]) -> Result<Self> {
+impl CellBank {
+    fn parse_bank(p: &[u8], lenient: bool) -> Result<Self> {
         let mut r = Reader::new(p);
         let n = r.u16("numCells", 0)? as usize;
         let cell_bank_attr = r.u16("cellBankAttr", 2)?;
-        if cell_bank_attr & !1 != 0 {
+        if !lenient && cell_bank_attr & !1 != 0 {
             return Err(Error::Invalid {
                 what: "cellBankAttr",
                 value: cell_bank_attr as u32,
@@ -317,6 +315,20 @@ impl Bank for CellBank {
             gaps: r.gaps(),
             size: p.len() as u32,
         })
+    }
+}
+
+impl Bank for CellBank {
+    const BLOCK: [u8; 4] = *b"CEBK";
+
+    fn parse_payload(p: &[u8]) -> Result<Self> {
+        Self::parse_bank(p, false)
+    }
+
+    /// Bits of `cellBankAttr` other than `NNS_G2D_CELLBK_ATTR_CELLWITHBR` are accepted and
+    /// kept (an early converter leaves them set, alongside a non-enum `mappingMode`).
+    fn parse_payload_lenient(p: &[u8]) -> Result<Self> {
+        Self::parse_bank(p, true)
     }
 
     fn to_payload(&self) -> Result<Vec<u8>> {

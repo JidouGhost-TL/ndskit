@@ -29,7 +29,7 @@
 use std::fmt;
 
 pub mod adpcm;
-pub mod sdat_walk;
+pub mod preview;
 pub mod strm;
 pub mod swar;
 pub mod swav;
