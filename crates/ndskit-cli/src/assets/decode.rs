@@ -756,10 +756,9 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             }
         }
     }
-    // One atlas row per sequence (wrapping when long).
-    let mut rows: Vec<Image> = Vec::new();
-    let mut index = Vec::new();
-    let mut y = 0u32;
+    // One atlas row per sequence (wrapping when long); rows are packed into as many
+    // atlases as needed to keep each under the pixel cap.
+    let mut rows: Vec<(usize, Image, Vec<Value>)> = Vec::new();
     let mut k = 0;
     while k < frames.len() {
         let si = frames[k].0;
@@ -773,42 +772,85 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 .iter()
                 .zip(&pos)
                 .map(|(f, (x, yy))| {
-                    json!({"frame": f.1, "duration": f.2, "x": x, "y": y + yy,
-                                           "w": f.3.width, "h": f.3.height})
+                    json!({"frame": f.1, "duration": f.2, "x": x, "y": yy,
+                           "w": f.3.width, "h": f.3.height})
                 })
                 .collect();
-            index.push(json!({"sequence": si, "frames": fr}));
-            y += row.height + 2;
-            rows.push(row);
+            rows.push((si, row, fr));
         }
         k = end;
     }
-    let refs: Vec<&Image> = rows.iter().collect();
-    let total_h: u64 = rows.iter().map(|r| r.height as u64 + 2).sum();
-    let w = rows.iter().map(|r| r.width).max().unwrap_or(0);
-    if !rows.is_empty() && (w as u64) * total_h <= 64 << 20 {
+    let mut sheets: Vec<Vec<usize>> = Vec::new();
+    let (mut cur, mut cur_w, mut cur_h) = (Vec::new(), 0u64, 0u64);
+    let mut oversized = 0;
+    for (ri, (_, row, _)) in rows.iter().enumerate() {
+        let (w, h) = (row.width as u64, row.height as u64 + 2);
+        if w * h > MAX_ATLAS_PX {
+            oversized += 1;
+            continue;
+        }
+        if !cur.is_empty() && cur_w.max(w) * (cur_h + h) > MAX_ATLAS_PX {
+            sheets.push(std::mem::take(&mut cur));
+            (cur_w, cur_h) = (0, 0);
+        }
+        cur.push(ri);
+        cur_w = cur_w.max(w);
+        cur_h += h;
+    }
+    if !cur.is_empty() {
+        sheets.push(cur);
+    }
+    let mut index = Vec::new();
+    let mut atlases = Vec::new();
+    for (n, sheet) in sheets.iter().enumerate() {
+        let name = if n == 0 {
+            ex(o, ".frames.png")
+        } else {
+            ex(o, &format!(".frames.{n}.png"))
+        };
+        let w = sheet.iter().map(|&r| rows[r].1.width).max().unwrap_or(0);
+        let total_h: u32 = sheet.iter().map(|&r| rows[r].1.height + 2).sum();
         let mut a = Image {
             width: w,
-            height: total_h as u32,
-            rgba: vec![0; (w as u64 * total_h * 4) as usize],
+            height: total_h,
+            rgba: vec![0; w as usize * total_h as usize * 4],
         };
-        let mut yy = 0;
-        for r in refs {
-            blit(&mut a, r, 0, yy);
-            yy += r.height + 2;
+        let mut y = 0;
+        for &r in sheet {
+            let (si, row, fr) = &rows[r];
+            blit(&mut a, row, 0, y);
+            let fr: Vec<Value> = fr
+                .iter()
+                .map(|f| {
+                    let mut f = f.clone();
+                    f["y"] = json!(f["y"].as_u64().unwrap_or(0) + y as u64);
+                    f
+                })
+                .collect();
+            index.push(json!({"sequence": si, "atlas": name, "frames": fr}));
+            y += row.height + 2;
         }
-        png(ctx, &mut out, ex(o, ".frames.png"), &a);
+        png(ctx, &mut out, name.clone(), &a);
+        atlases.push(name);
+    }
+    if !atlases.is_empty() {
         json_file(
             ctx,
             &mut out,
             ex(o, ".frames.json"),
-            &json!({"atlas": ex(o, ".frames.png"), "sequences": index}),
+            &json!({"atlas": atlases[0], "atlases": atlases, "sequences": index}),
         );
-    } else if !rows.is_empty() {
-        out.errors.push("frame atlas too large".into());
+    }
+    if oversized > 0 {
+        out.errors.push(format!(
+            "{oversized} sequence row(s) exceed the frame atlas cap"
+        ));
     }
     out
 }
+
+/// Largest frame or cell atlas, in pixels.
+const MAX_ATLAS_PX: u64 = 64 << 20;
 
 fn g2d_cell_json(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
     let mut out = Outcome::new("nds-g2d-cell");
