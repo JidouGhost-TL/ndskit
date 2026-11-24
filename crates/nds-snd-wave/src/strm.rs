@@ -20,6 +20,8 @@
 //! a 4-byte boundary. Each ADPCM block starts with its own 4-byte
 //! [`adpcm::Header`](crate::adpcm::Header).
 //!
+//! An empty stream has `block_count == 0`, `sample_count == 0` and an empty `DATA`.
+//!
 //! A few single-block ADPCM streams count the last block without its header (their last
 //! block is `last_block_len + 4` bytes per channel); [`Strm::last_stride`] records the
 //! actual size so the write stays exact.
@@ -153,7 +155,12 @@ impl StrmHead {
             return bad("STRM timer", 0);
         }
         if self.block_count == 0 {
-            return bad("STRM block count", 0);
+            // An empty stream: no samples and no blocks (the block fields keep the
+            // converter's nominal values and are not cross-checked).
+            if self.sample_count != 0 {
+                return bad("STRM block count", 0);
+            }
+            return Ok(());
         }
         if u64::from(self.block_count) * u64::from(self.channels) > MAX_BLOCKS {
             return bad("STRM block count", self.block_count.into());
@@ -230,6 +237,22 @@ impl Strm {
         }
         let payload = data_block.payload;
         let ch = head.channels as usize;
+        if head.block_count == 0 {
+            if payload.len() >= 4 {
+                return Err(WaveError::Inconsistent(format!(
+                    "empty stream has {} bytes of DATA",
+                    payload.len()
+                )));
+            }
+            return Ok(Self {
+                version: file.header.version,
+                head,
+                channels: vec![Vec::new(); ch],
+                last_stride: 0,
+                data_padding: payload.to_vec(),
+                trailing: file.trailing.to_vec(),
+            });
+        }
         let full = (head.block_count as usize - 1)
             .checked_mul(head.block_len as usize)
             .and_then(|v| v.checked_mul(ch))
@@ -323,13 +346,15 @@ impl Strm {
         let bl = self.head.block_len as usize;
         let nb = self.head.block_count as usize;
         let mut data = Vec::with_capacity(self.channels.iter().map(Vec::len).sum::<usize>() + 4);
-        for b in 0..nb - 1 {
+        for b in 0..nb.saturating_sub(1) {
             for c in &self.channels {
                 data.extend_from_slice(&c[b * bl..(b + 1) * bl]);
             }
         }
-        for c in &self.channels {
-            data.extend_from_slice(&c[(nb - 1) * bl..]);
+        if nb > 0 {
+            for c in &self.channels {
+                data.extend_from_slice(&c[(nb - 1) * bl..]);
+            }
         }
         data.extend_from_slice(&self.data_padding);
         crate::write_framed(
@@ -479,6 +504,27 @@ mod tests {
         assert_eq!(p.with_pcm(&pcm).unwrap().decode().unwrap(), pcm);
         let wav = p.to_wav().unwrap();
         assert_eq!(u16_at(&wav, 22), 2);
+    }
+
+    #[test]
+    fn empty_stream() {
+        let mut h = head(WaveFormat::Adpcm, 1, 1, 16, 16);
+        h.block_count = 0;
+        h.sample_count = 0;
+        h.loop_flag = false;
+        let s = Strm {
+            version: 0x100,
+            head: h,
+            channels: vec![vec![]],
+            last_stride: 0,
+            data_padding: vec![],
+            trailing: vec![0; 8],
+        };
+        let b = s.to_bytes();
+        let p = Strm::parse(&b).unwrap();
+        assert_eq!(p, s);
+        assert_eq!(p.decode().unwrap(), vec![Vec::<i16>::new()]);
+        p.to_wav().unwrap();
     }
 
     #[test]
