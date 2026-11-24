@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::decode::{atlas, ex, json_file, png, sheet, verify, Ctx, Outcome};
 use super::pair::Pick;
+use ndskit::engine_gfx::bldt::{self, Bldt, Body, Kind};
 use ndskit::engine_gfx::ftex::Ftex;
 use ndskit::engine_gfx::gif::Gif;
 use ndskit::engine_gfx::grph::Grph;
@@ -22,6 +23,7 @@ pub fn claims(sig: &str, data: &[u8]) -> bool {
         "RGCA" | "NTEX" | "FTEX" | "VCHR" | "VPAL" | "VSCR" => true,
         // A GRPH the typed reader refuses stays with the generic NITRO-framed model.
         "GRPH" => Grph::parse(data).is_ok(),
+        "BLDT" => Bldt::parse(data).is_ok(),
         _ => false,
     }
 }
@@ -35,6 +37,7 @@ pub fn decode(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
         "FTEX" => ftex(ctx, i, data),
         "VCHR" | "VPAL" | "VSCR" => vfile(ctx, i, data, sig),
         "GRPH" => grph(ctx, i, data),
+        "BLDT" => bldt(ctx, i, data),
         _ => unreachable!("claims() admits only the signatures handled here"),
     }
 }
@@ -362,6 +365,193 @@ fn grph(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             ex(o, ".anim.json"),
             &json!({"animations": anims}),
         );
+    }
+    out
+}
+
+/// The typed body of BLDT object `j` (kind from its extension).
+fn bldt_body(ctx: &Ctx, j: usize) -> Option<Body> {
+    let f = Bldt::parse(ctx.bytes(j)).ok()?;
+    let (inner, _) = f.inner().ok()?;
+    Body::parse(Kind::from_ext(&ctx.objs[j].ext), &inner).ok()
+}
+
+/// Same-directory BLDT files of `ext` whose names pass `want`, in name order.
+fn bldt_partners(ctx: &Ctx, i: usize, ext: &str, want: impl Fn(&str) -> bool) -> Vec<usize> {
+    let mut v: Vec<usize> = ctx
+        .group_of(i)
+        .iter()
+        .copied()
+        .filter(|&j| ctx.objs[j].sig == "BLDT" && ctx.objs[j].ext.eq_ignore_ascii_case(ext))
+        .filter(|&j| want(&ctx.objs[j].name))
+        .collect();
+    v.sort_by(|&a, &b| ctx.objs[a].name.cmp(&ctx.objs[b].name));
+    v
+}
+
+/// The palette of a picture: the first `<stem>_col_*.dscr` (alternates sort after it).
+fn bldt_palette(ctx: &Ctx, i: usize) -> Option<(Vec<u16>, Pick)> {
+    let st = bldt::stem(&ctx.objs[i].name)?.to_string();
+    let pre = format!("{st}_col_");
+    bldt_partners(ctx, i, "dscr", |n| n.starts_with(&pre))
+        .into_iter()
+        .find_map(|j| match bldt_body(ctx, j) {
+            Some(Body::Palette(p)) => Some((
+                p.colors,
+                Pick {
+                    idx: j,
+                    how: "prefix",
+                },
+            )),
+            _ => None,
+        })
+}
+
+fn bldt(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-engine-gfx");
+    let o = &ctx.objs[i];
+    let f = match Bldt::parse(data) {
+        Ok(f) => f,
+        Err(e) => {
+            fail(&mut out, "BLDT", e);
+            return out;
+        }
+    };
+    let kind = Kind::from_ext(&o.ext);
+    let body = match f
+        .inner()
+        .and_then(|(b, nested)| Ok((Body::parse(kind, &b)?, b, nested)))
+    {
+        Ok(b) => b,
+        Err(e) => {
+            fail(&mut out, "BLDT body", e);
+            return out;
+        }
+    };
+    let (body, raw, nested) = body;
+    let back = (body.to_bytes() == raw)
+        .then(|| f.to_bytes())
+        .ok_or("body re-encodes differently".to_string());
+    verify(&mut out, ctx, data, back);
+    out.info = json!({"kind": kind.name(), "compressed": f.stream.is_some(), "nested": nested});
+    let pal = bldt_palette(ctx, i);
+    let pal_json = |out: &mut Outcome, extra: serde_json::Value| {
+        let mut p = json!({"palette": pal.as_ref().map(|p| p.1.json(ctx)),
+                           "confidence": pal.as_ref().map_or("none", |p| p.1.confidence())});
+        if let (Some(m), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+            m.extend(e.clone());
+        }
+        out.pairing = p;
+    };
+    match &body {
+        Body::Palette(p) => match ndskit::g2d::palette_swatch(&p.colors, 16) {
+            Ok(img) => png(ctx, &mut out, ex(o, ".palette.png"), &img),
+            Err(e) => fail(&mut out, "swatch", e),
+        },
+        Body::Characters(c) if c.mode < 4 => {
+            pal_json(&mut out, json!({}));
+            png(
+                ctx,
+                &mut out,
+                ex(o, ".sheet.png"),
+                &c.sheet(pal.as_ref().map(|p| p.0.as_slice())),
+            );
+        }
+        Body::Screen(s) => {
+            let st = bldt::stem(&o.name).map(|s| format!("{s}_img_"));
+            let cands = st.map_or_else(Vec::new, |pre| {
+                bldt_partners(ctx, i, "dsir", |n| n.starts_with(&pre))
+            });
+            // Of several candidates, the one that leaves the fewest entries unresolved.
+            let best = cands
+                .iter()
+                .filter_map(|&j| match bldt_body(ctx, j) {
+                    Some(Body::Characters(c)) if c.mode & 2 == 0 => {
+                        let (img, m) = s.render(&c, pal.as_ref().map(|p| p.0.as_slice()));
+                        Some((m, j, img))
+                    }
+                    _ => None,
+                })
+                .min_by_key(|x| x.0);
+            let Some((missing, j, img)) = best else {
+                pal_json(&mut out, json!({"characters": null}));
+                out.pairing["confidence"] = json!("none");
+                return out;
+            };
+            let cp = Pick {
+                idx: j,
+                how: if cands.len() == 1 {
+                    "prefix"
+                } else {
+                    "nearest"
+                },
+            };
+            pal_json(&mut out, json!({"characters": cp.json(ctx)}));
+            if missing > 0 {
+                out.info["missing_chars"] = json!(missing);
+            }
+            png(ctx, &mut out, ex(o, ".png"), &img);
+        }
+        Body::Sprites(sp) => {
+            let base = o
+                .name
+                .rsplit_once('.')
+                .map_or(o.name.as_str(), |(b, _)| b)
+                .to_string();
+            let chars = bldt_partners(ctx, i, "dsir", |n| {
+                n.rsplit_once('.')
+                    .map_or(n, |(b, _)| b)
+                    .trim_end_matches("_LZ")
+                    == base
+            })
+            .into_iter()
+            .find_map(|j| match bldt_body(ctx, j) {
+                Some(Body::Characters(c)) => Some((
+                    c,
+                    Pick {
+                        idx: j,
+                        how: "basename",
+                    },
+                )),
+                _ => None,
+            });
+            out.info["cells"] = json!(sp.cells.len());
+            out.info["animations"] = json!(sp.animations.len());
+            if sp.frames_past_cells() > 0 {
+                out.info["frames_past_cells"] = json!(sp.frames_past_cells());
+            }
+            let Some((c, cp)) = chars else {
+                pal_json(&mut out, json!({"characters": null}));
+                out.pairing["confidence"] = json!("none");
+                return out;
+            };
+            pal_json(&mut out, json!({"characters": cp.json(ctx)}));
+            let cells: Vec<(usize, formatkit_core::Image, (i32, i32))> = (0..sp.cells.len())
+                .filter_map(|k| {
+                    sp.render_cell(k, &c, pal.as_ref().map(|p| p.0.as_slice()))
+                        .map(|(im, org)| (k, im, org))
+                })
+                .collect();
+            let imgs: Vec<&formatkit_core::Image> = cells.iter().map(|x| &x.1).collect();
+            if let Some((a, pos)) = atlas(&imgs, 1024, 2) {
+                png(ctx, &mut out, ex(o, ".cells.png"), &a);
+                let index: Vec<_> = cells.iter().zip(&pos).map(|((k, im, org), (x, y))| {
+                    json!({"cell": k, "x": x, "y": y, "w": im.width, "h": im.height, "origin": [org.0, org.1]})
+                }).collect();
+                json_file(
+                    ctx,
+                    &mut out,
+                    ex(o, ".cells.json"),
+                    &json!({"atlas": ex(o, ".cells.png"), "cells": index}),
+                );
+            }
+        }
+        Body::PaletteAnimation(p) => {
+            let tracks: Vec<_> = p.tracks.iter().map(|t| json!({"first_color": t.first_color,
+                "keys": t.keys.iter().map(|k| json!({"duration": k.duration, "colors": k.colors})).collect::<Vec<_>>()})).collect();
+            json_file(ctx, &mut out, ex(o, ".json"), &json!({"tracks": tracks}));
+        }
+        _ => {}
     }
     out
 }

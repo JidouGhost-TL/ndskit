@@ -9,6 +9,10 @@ pub struct Check {
 }
 
 pub fn check(group: &str, d: &[u8]) -> Result<Check, String> {
+    check_named(group, "", d)
+}
+
+pub fn check_named(group: &str, name: &str, d: &[u8]) -> Result<Check, String> {
     let s = |e: crate::Error| e.to_string();
     match group {
         "GIF8" => {
@@ -185,6 +189,34 @@ pub fn check(group: &str, d: &[u8]) -> Result<Check, String> {
             Ok(Check {
                 exact: g.to_bytes() == d,
                 decode,
+                atoms,
+            })
+        }
+        "BLDT" => {
+            use crate::bldt::{Bldt, Body, Kind};
+            let f = Bldt::parse(d).map_err(s)?;
+            let ext = name.rsplit('.').next().unwrap_or("");
+            let kind = Kind::from_ext(ext);
+            let (inner, nested) = f.inner().map_err(s)?;
+            let b = Body::parse(kind, &inner).map_err(s)?;
+            let mut atoms = vec![
+                format!("kind:{}", kind.name()),
+                if f.stream.is_some() {
+                    "lz".into()
+                } else {
+                    "plain".into()
+                },
+            ];
+            if nested {
+                atoms.push("nested".into());
+            }
+            if let Body::Characters(c) = &b {
+                atoms.push(format!("mode:{}", c.mode));
+            }
+            let exact = b.to_bytes() == inner && f.to_bytes() == d;
+            Ok(Check {
+                exact,
+                decode: Ok(()),
                 atoms,
             })
         }

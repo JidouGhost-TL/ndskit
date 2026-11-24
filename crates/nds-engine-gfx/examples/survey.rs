@@ -32,7 +32,8 @@ fn main() {
                 let p = f.path();
                 let d = std::fs::read(&p).unwrap();
                 n += 1;
-                match nds_engine_gfx::survey::check(&g, &d) {
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                match nds_engine_gfx::survey::check_named(&g, &name, &d) {
                     Ok(r) => {
                         if r.exact {
                             exact += 1;

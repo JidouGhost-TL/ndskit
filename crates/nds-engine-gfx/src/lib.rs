@@ -8,6 +8,7 @@
 //! Every parser is strict and every `to_bytes()` reproduces its input exactly.
 #![forbid(unsafe_code)]
 
+pub mod bldt;
 pub mod error;
 pub mod ftex;
 pub mod gif;
