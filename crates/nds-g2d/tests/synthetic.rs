@@ -404,3 +404,42 @@ fn palette_without_raw_data_offset() {
     bytes[32..36].copy_from_slice(&30u32.to_le_bytes());
     assert!(PaletteFile::parse(&bytes).is_err());
 }
+
+#[test]
+fn swapped_byte_order_mark_is_lenient_only() {
+    let p = PaletteData::new(TexFmt::Pltt16, false, grad_colors(16));
+    let mut bytes = PaletteFile::new(p, None).to_bytes();
+    bytes[4..6].copy_from_slice(&[0xFE, 0xFF]);
+    assert!(PaletteFile::parse(&bytes).is_err());
+    let f = PaletteFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.byte_order, nds_nitro::BYTE_ORDER_MARK_SWAPPED);
+    assert_eq!(f.to_bytes(), bytes);
+}
+
+#[test]
+fn sizes_counting_a_few_missing_tail_bytes_are_kept() {
+    let entries = vec![ScreenEntry::from_u16(1); 32 * 2];
+    let s = ScreenData::from_entries(256, 16, ColorMode::Color16x16, ScreenFormat::Text, &entries);
+    let full = ScreenFile::new(s).to_bytes();
+    // The writer counted 4 bytes the stored file does not have, in fileSize and SCRN size.
+    let mut bytes = full.clone();
+    let fs = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) + 4;
+    let bs = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) + 4;
+    bytes[8..12].copy_from_slice(&fs.to_le_bytes());
+    bytes[20..24].copy_from_slice(&bs.to_le_bytes());
+    let f = ScreenFile::parse(&bytes).unwrap();
+    assert_eq!(f.frame.declared_file_size, Some(fs));
+    assert_eq!(f.screen().entries().len(), entries.len());
+    assert_eq!(f.to_bytes(), bytes);
+    // The screen data itself must be whole: 4 bytes short where one of them is entry
+    // data is an error.
+    let mut cut = full[..full.len() - 1].to_vec();
+    cut[8..12].copy_from_slice(&(fs - 1).to_le_bytes());
+    cut[20..24].copy_from_slice(&(bs - 1).to_le_bytes());
+    assert!(ScreenFile::parse(&cut).is_err());
+    // More than 4 bytes short is not this variant.
+    let mut far = full.clone();
+    far[8..12].copy_from_slice(&(fs + 4).to_le_bytes());
+    far[20..24].copy_from_slice(&(bs + 4).to_le_bytes());
+    assert!(ScreenFile::parse(&far).is_err());
+}

@@ -135,14 +135,24 @@ pub fn parse_nenr(data: &[u8]) -> Result<Nenr> {
 
 /// The framing variants found in shipped cell files beyond the documented rule, for a
 /// second parse after the strict one fails: header-exclusive block sizes (with the early
-/// converter's bank quirks), the zero byte-order mark and declared trailing blocks that
-/// are absent. Each is kept in the model and written back exactly.
+/// converter's bank quirks) or a `fileSize` that leaves the block headers out, the zero
+/// and swapped byte-order marks, declared trailing blocks that are absent, and unset
+/// sizes (a one-block file whose `fileSize` and block `size` were never filled in). Any
+/// relaxed parse also accepts `version` 0x0001 ([`EARLY_VERSION`]). Each variant is kept
+/// in the model and written back exactly.
 pub fn lenient_options() -> ParseOptions {
     ParseOptions::strict()
         .with_lenient_block_sizes()
         .with_zero_byte_order()
+        .with_swapped_byte_order()
         .with_missing_blocks()
+        .with_unset_sizes()
 }
+
+/// `version` 0x0001, stored by early converters whose blocks follow the 1.0 layout
+/// (corpus-derived; BinaryFormat documents only 1.0, `0x0100`). Accepted only by a
+/// relaxed parse ([`lenient_options`]) and kept verbatim.
+pub const EARLY_VERSION: u16 = 0x0001;
 
 /// [`parse_ncer`] with opt-in framing relaxations (see [`G2dFile::parse_with`]).
 pub fn parse_ncer_with(data: &[u8], options: &ParseOptions) -> Result<Ncer> {

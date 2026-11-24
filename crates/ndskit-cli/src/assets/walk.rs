@@ -1,7 +1,8 @@
 //! Enumerate every object in a cartridge image: the filesystem files, then whatever they
 //! contain. Tagged-compressed streams are expanded (strict `nds_compress::probe`), as
-//! are whole-file zlib streams (checksum verified),
-//! `.blz` files are expanded with the backward codec, and NARC and SDAT archives are
+//! are whole-file zlib streams (checksum verified), both `LZ77`-prefixed shapes
+//! (`nds_compress::wrapped`) and `.blz` files (backward codec); a 4-byte `nftr` prefix in
+//! front of a font is stepped over. NARC and SDAT archives and `TBND` bundles are
 //! recursed into, and a buffer holding several NITRO-System files back to back (each
 //! `fileSize` ending where the next header starts) is split into its files (`CONCAT`).
 //! Each object records the container chain that leads to it, so it can
@@ -9,7 +10,7 @@
 
 use std::sync::Arc;
 
-use ndskit::compress::{self, backward, Method, DEFAULT_MAX_OUTPUT};
+use ndskit::compress::{self, backward, wrapped, Method, DEFAULT_MAX_OUTPUT};
 use ndskit::fs::{FileKind, FileSystem};
 use serde_json::{json, Value};
 
@@ -218,9 +219,9 @@ pub(crate) fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8
             return Some(("blz", out));
         }
     }
-    if data.len() > 8 && &data[..4] == b"LZ77" && data[4] == 0x10 {
-        if let Some(out) = compress::probe(&data[4..], DEFAULT_MAX_OUTPUT) {
-            return Some(("LZ77+lz10", out.bytes));
+    if wrapped::detect(data).is_some() {
+        if let Ok((shape, out)) = wrapped::decode(data, DEFAULT_MAX_OUTPUT) {
+            return Some((shape.name(), out));
         }
     }
     // A zlib stream (RFC 1950): header check bits, then DEFLATE, then an Adler-32 of
@@ -240,6 +241,79 @@ pub(crate) fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8
         }
     }
     None
+}
+
+/// Layer name of a 4-byte `nftr` prefix in front of an `RTFN` font.
+pub const NFTR_PREFIX: &str = "nftr-prefix";
+
+/// A font behind the 4-byte ASCII prefix `nftr` (corpus-derived: one engine stores its
+/// fonts this way; the rest of the file is a complete NFTR).
+pub(crate) fn is_nftr_prefixed(data: &[u8]) -> bool {
+    data.len() > 8 && data.starts_with(b"nftr") && &data[4..8] == b"RTFN"
+}
+
+/// The members of a `TBND` bundle (corpus-derived, one title): `"TBND"`, a u32 member
+/// count, then per member a 4-byte ASCII type tag (`NCGR`, `NCLR`, `.que`, ...) and a u32
+/// offset.
+/// Members follow the table in order and run to the next offset (the last to the end of
+/// the file); each is a tagged-compressed stream in the corpus, padded with `0xFF` to a
+/// multiple of 4 bytes (see [`ff_padding`]). Returns `(tag, start, len)`, or `None` unless
+/// the table is exactly that.
+pub(crate) fn tbnd_members(data: &[u8]) -> Option<Vec<([u8; 4], usize, usize)>> {
+    let u32_at = |o: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(data.get(o..o + 4)?.try_into().ok()?) as usize)
+    };
+    if !data.starts_with(b"TBND") {
+        return None;
+    }
+    let n = u32_at(4)?;
+    if n == 0 || n > 4096 {
+        return None;
+    }
+    let table_end = 8 + 8 * n;
+    let mut ents = Vec::with_capacity(n);
+    for k in 0..n {
+        let tag: [u8; 4] = data.get(8 + 8 * k..12 + 8 * k)?.try_into().ok()?;
+        if !tag.iter().all(|c| c.is_ascii_graphic()) {
+            return None;
+        }
+        ents.push((tag, u32_at(12 + 8 * k)?));
+    }
+    if ents[0].1 != table_end {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
+    for k in 0..n {
+        let start = ents[k].1;
+        let end = ents.get(k + 1).map_or(data.len(), |e| e.1);
+        if end <= start || end > data.len() {
+            return None;
+        }
+        out.push((ents[k].0, start, end - start));
+    }
+    Some(out)
+}
+
+/// The `0xFF` alignment bytes after a tagged-compressed stream that starts at `start` of
+/// its buffer: fewer than 4, all `0xFF`, ending on a 4-byte boundary. 0 when `member` is
+/// not such a stream followed by such padding.
+fn ff_padding(member: &[u8], start: usize) -> usize {
+    if !plausible_tagged(member) {
+        return 0;
+    }
+    let Ok(out) = compress::decode(member, DEFAULT_MAX_OUTPUT) else {
+        return 0;
+    };
+    let tail = &member[out.consumed..];
+    if !tail.is_empty()
+        && tail.len() < 4
+        && tail.iter().all(|&b| b == 0xFF)
+        && (start + member.len()).is_multiple_of(4)
+    {
+        tail.len()
+    } else {
+        0
+    }
 }
 
 /// SDK extension for a signature, used to name unnamed members.
@@ -372,7 +446,9 @@ impl<'r> Walker<'r> {
         let ext = ext_of(&p.name);
         let data = stored.bytes(self.rom);
         let mut walk_errors = Vec::new();
-        let (compression, content) = if depth < MAX_DEPTH {
+        let (compression, content) = if is_nftr_prefixed(data) {
+            (Some(NFTR_PREFIX), stored.slice(4, data.len() - 4))
+        } else if depth < MAX_DEPTH {
             match decompress(data, &ext) {
                 Some((m, out)) => {
                     let n = out.len();
@@ -412,6 +488,7 @@ impl<'r> Walker<'r> {
         let r = match sig.as_str() {
             "NARC" => self.narc(idx, depth),
             "SDAT" => self.sdat(idx, depth),
+            "TBND" => self.tbnd(idx, depth),
             _ => {
                 self.concat(idx, depth);
                 Ok(())
@@ -548,6 +625,42 @@ impl<'r> Walker<'r> {
         }
     }
 
+    /// `TBND` bundle members: `#<k>:<TAG>`, chain step `{"tbnd": k, "tag": .., "offset": o}`,
+    /// named after the bundle with the tag as extension (so the parts pair by name).
+    fn tbnd(&mut self, idx: usize, depth: usize) -> Result<(), String> {
+        let content = self.objs[idx].content.clone();
+        let members = tbnd_members(content.bytes(self.rom))
+            .ok_or_else(|| "TBND: member table does not frame the file".to_string())?;
+        let chain = self.member_chain(idx);
+        let o = &self.objs[idx];
+        let (ppath, pkey) = (o.path.clone(), o.key.clone());
+        let stem = o.name.split('.').next().unwrap_or("member").to_string();
+        for (k, (tag, start, len)) in members.into_iter().enumerate() {
+            let tag = String::from_utf8_lossy(&tag).into_owned();
+            let pad = ff_padding(&content.bytes(self.rom)[start..start + len], start);
+            let len = len - pad;
+            let mut ch = chain.clone();
+            let mut step = json!({"tbnd": k, "tag": tag, "offset": start});
+            if pad > 0 {
+                step["pad_ff"] = json!(pad);
+            }
+            ch.push(step);
+            let leaf = format!("{stem}.{}", tag.trim_matches('.').to_ascii_lowercase());
+            let place = Place {
+                path: format!("{ppath}#{k}:{tag}"),
+                key: format!("{pkey}/{k:02}_{}", safe_component(&leaf)),
+                chain: ch,
+                group: format!("obj:{idx}"),
+                order: k,
+                name: leaf,
+                parent: Some(idx),
+                meta: Value::Null,
+            };
+            self.add(content.slice(start, len), place, depth + 1);
+        }
+        Ok(())
+    }
+
     fn sdat(&mut self, idx: usize, depth: usize) -> Result<(), String> {
         use ndskit::snd::{Sdat, Section};
         let content = self.objs[idx].content.clone();
@@ -640,5 +753,58 @@ impl<'r> Walker<'r> {
             self.add(src, place, depth + 1);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lz11(data: &[u8]) -> Vec<u8> {
+        compress::encode(0x11, data).unwrap()
+    }
+
+    #[test]
+    fn tbnd_members_frame_exactly_and_strip_ff_padding() {
+        let a = lz11(b"RNAN member bytes, repeated repeated repeated");
+        let b = lz11(b"RLCN palette");
+        let mut f = b"TBND".to_vec();
+        f.extend_from_slice(&2u32.to_le_bytes());
+        let first = 8 + 16;
+        let mut second = first + a.len();
+        let pad = (4 - second % 4) % 4;
+        second += pad;
+        for (tag, off) in [(b"NANR", first), (b"NCLR", second)] {
+            f.extend_from_slice(tag);
+            f.extend_from_slice(&(off as u32).to_le_bytes());
+        }
+        f.extend_from_slice(&a);
+        f.extend(std::iter::repeat_n(0xFF, pad));
+        f.extend_from_slice(&b);
+        let m = tbnd_members(&f).unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!((m[0].1, m[1].1), (first, second));
+        let p0 = ff_padding(&f[m[0].1..m[0].1 + m[0].2], m[0].1);
+        assert_eq!(p0, pad);
+        // A table whose first offset is not the table end is not a bundle.
+        let mut bad = f.clone();
+        bad[12..16].copy_from_slice(&(first as u32 + 4).to_le_bytes());
+        assert!(tbnd_members(&bad).is_none());
+    }
+
+    #[test]
+    fn nftr_prefix_needs_a_font_behind_it() {
+        assert!(is_nftr_prefixed(b"nftrRTFN\xff\xfe\x00\x01"));
+        assert!(!is_nftr_prefixed(b"nftrRGCN\xff\xfe\x00\x01"));
+    }
+
+    #[test]
+    fn both_lz77_wrapper_shapes_expand() {
+        let plain = b"message text message text message text".repeat(200);
+        for shape in [wrapped::Wrapper::Plain, wrapped::Wrapper::Chunked] {
+            let w = wrapped::encode(shape, &plain).unwrap();
+            let (name, out) = decompress(&w, "bin").unwrap();
+            assert_eq!((name, out.as_slice()), (shape.name(), plain.as_slice()));
+        }
     }
 }

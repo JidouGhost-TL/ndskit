@@ -117,7 +117,7 @@ fn lenient_block_sizes_are_opt_in() {
     assert!(f.slack().is_empty() && f.trailing.is_empty());
     assert_eq!(BlockSizes::ExcludeHeader.stored_size(4), 4);
     assert_eq!(
-        BlockSizes::ExcludeHeader.stored_file_size(file.len(), 2),
+        BlockSizes::ExcludeHeader.stored_file_size(16, file.len(), 2),
         f.header.file_size as usize
     );
     // A well-formed file still parses the documented way under the lenient option.
@@ -212,5 +212,65 @@ fn missing_trailing_blocks_are_opt_in_and_exact() {
     assert_eq!(
         NitroFile::parse_with(&ok, &opts).unwrap().missing_blocks(),
         0
+    );
+}
+
+#[test]
+fn file_size_excluding_block_headers_is_opt_in_and_exact() {
+    let mut file = write_file(
+        Signature(*b"RECN"),
+        0x0001,
+        &[(Signature(*b"KBEC"), &[5; 12])],
+    );
+    // Block size stays header-inclusive; fileSize leaves the block header out.
+    let n = file.len() as u32 - 8;
+    file[8..12].copy_from_slice(&n.to_le_bytes());
+    assert!(NitroFile::parse(&file).is_err());
+    let f =
+        NitroFile::parse_with(&file, &ParseOptions::strict().with_lenient_block_sizes()).unwrap();
+    assert_eq!(f.block_sizes, BlockSizes::FileSizeExcludesHeaders);
+    assert_eq!(f.blocks[0].payload, &[5; 12]);
+    assert!(f.slack().is_empty() && f.trailing.is_empty());
+    assert_eq!(
+        BlockSizes::FileSizeExcludesHeaders.stored_file_size(16, file.len(), 1),
+        n as usize
+    );
+    assert_eq!(BlockSizes::FileSizeExcludesHeaders.stored_size(12), 20);
+}
+
+#[test]
+fn unset_sizes_are_opt_in_and_single_block_only() {
+    let mut file = write_file(
+        Signature(*b"RNAN"),
+        0x0100,
+        &[(Signature(*b"KNBA"), &[3; 10])],
+    );
+    file[8..12].copy_from_slice(&16u32.to_le_bytes());
+    file[20..24].copy_from_slice(&0u32.to_le_bytes());
+    assert!(NitroFile::parse(&file).is_err());
+    let opts = ParseOptions::strict().with_unset_sizes();
+    let f = NitroFile::parse_with(&file, &opts).unwrap();
+    assert_eq!(f.block_sizes, BlockSizes::Unset);
+    assert_eq!(f.blocks.len(), 1);
+    assert_eq!(f.blocks[0].payload, &[3; 10]);
+    assert!(f.slack().is_empty() && f.trailing.is_empty());
+    assert_eq!(BlockSizes::Unset.stored_size(10), 0);
+    assert_eq!(BlockSizes::Unset.stored_file_size(16, file.len(), 1), 16);
+    // A nonzero block size, or two declared blocks, is not this variant.
+    let mut sized = file.clone();
+    sized[20..24].copy_from_slice(&4u32.to_le_bytes());
+    assert!(NitroFile::parse_with(&sized, &opts).is_err());
+    let mut two = file.clone();
+    two[14..16].copy_from_slice(&2u16.to_le_bytes());
+    assert!(NitroFile::parse_with(&two, &opts).is_err());
+    // Documented files are unaffected.
+    let ok = write_file(
+        Signature(*b"RNAN"),
+        0x0100,
+        &[(Signature(*b"KNBA"), &[3; 8])],
+    );
+    assert_eq!(
+        NitroFile::parse_with(&ok, &opts).unwrap().block_sizes,
+        BlockSizes::IncludeHeader
     );
 }

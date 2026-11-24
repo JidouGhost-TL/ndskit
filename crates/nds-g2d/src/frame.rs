@@ -7,6 +7,10 @@ use nds_nitro::{
 
 use crate::error::{G2dError, Result};
 
+/// Most bytes a stored file may lack at its end while `fileSize` and the last block's
+/// `size` still count them.
+const MAX_SHORT_TAIL: usize = 4;
+
 /// `NNS_G2D_BLKSIG_NAMELABEL`.
 pub const BLOCK_LABL: [u8; 4] = *b"LABL";
 /// `NNS_G2D_BLKSIG_USEREXT`.
@@ -159,6 +163,43 @@ pub(crate) fn parse_frame(
                 None,
                 signatures,
             );
+        }
+    }
+    // `fileSize` and the last block's `size` both end the same few bytes past the buffer
+    // (the stored file lacks the last up to 4 bytes the writer counted, corpus-derived):
+    // frame the block up to the buffer end and keep both stored values. The block's own
+    // content must still fit; the format parsers check that.
+    if let NitroError::FileSize { declared, have } = first {
+        let short = (declared as usize).saturating_sub(have);
+        if (1..=MAX_SHORT_TAIL).contains(&short) && header.data_blocks > 0 {
+            let mut patched = data.to_vec();
+            patched[8..12].copy_from_slice(&(have as u32).to_le_bytes());
+            if let Err(NitroError::BlockSize {
+                index,
+                offset,
+                size,
+            }) = NitroFile::parse_with(&patched, options)
+            {
+                if index + 1 == header.data_blocks as usize
+                    && offset + size as usize == declared as usize
+                    && size as usize >= BLOCK_HEADER_SIZE + short
+                {
+                    patched[offset + 4..offset + 8]
+                        .copy_from_slice(&(size - short as u32).to_le_bytes());
+                    if let Ok(f) = NitroFile::parse_with(&patched, options) {
+                        let over = Overrun {
+                            block_size: size,
+                            from_trailing: 0,
+                        };
+                        return finish(
+                            OwnedFile::from_file(&f),
+                            Some(declared),
+                            Some(over),
+                            signatures,
+                        );
+                    }
+                }
+            }
         }
     }
     // A last block whose size runs past `fileSize`: frame it up to `fileSize` and keep

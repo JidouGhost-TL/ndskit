@@ -167,7 +167,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     let mut out = match sig {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
-        "CONCAT" => concat(ctx, i),
+        "CONCAT" | "TBND" => concat(ctx, i),
         "SDAT" => sdat(ctx, i, data),
         "NCLR" | "NCPR" => nclr(ctx, i, data),
         "NCGR" | "NCBR" => ncgr(ctx, i, data),
@@ -381,31 +381,55 @@ fn sdat(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 // ------------------------------------------------------------------ 2D
 
 /// Parse strictly, then once more with the format crate's documented framing variants
-/// (`lenient`). The flag is true when only the second reading succeeded; the strict
-/// error is returned when neither does.
-fn strict_then<T, E>(
+/// (`lenient`). The flag is true when only the second reading succeeded. When neither
+/// does, the strict error is returned, with the relaxed reading's error appended when it
+/// failed differently (so a variant that was recognised but then stopped elsewhere shows).
+fn strict_then<T, E: std::fmt::Display>(
     parse: impl Fn(&g2d::ParseOptions) -> Result<T, E>,
     lenient: g2d::ParseOptions,
-) -> Result<(T, bool), E> {
+) -> Result<(T, bool), Failed<E>> {
     match parse(&g2d::ParseOptions::strict()) {
         Ok(v) => Ok((v, false)),
-        Err(e) => parse(&lenient).map(|v| (v, true)).map_err(|_| e),
+        Err(e) => match parse(&lenient) {
+            Ok(v) => Ok((v, true)),
+            Err(l) => Err(Failed {
+                strict: e,
+                relaxed: l.to_string(),
+            }),
+        },
     }
 }
 
-fn parse_palette(d: &[u8]) -> Result<(PaletteFile, bool), g2d::G2dError> {
+/// Both readings of [`strict_then`] failed.
+pub(super) struct Failed<E> {
+    strict: E,
+    relaxed: String,
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for Failed<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self.strict.to_string();
+        if s == self.relaxed {
+            f.write_str(&s)
+        } else {
+            write!(f, "{s} (relaxed reading: {})", self.relaxed)
+        }
+    }
+}
+
+fn parse_palette(d: &[u8]) -> Result<(PaletteFile, bool), Failed<g2d::G2dError>> {
     strict_then(|o| PaletteFile::parse_with(d, o), g2d::lenient_options())
 }
 
-fn parse_chars(d: &[u8]) -> Result<(CharacterFile, bool), g2d::G2dError> {
+fn parse_chars(d: &[u8]) -> Result<(CharacterFile, bool), Failed<g2d::G2dError>> {
     strict_then(|o| CharacterFile::parse_with(d, o), g2d::lenient_options())
 }
 
-fn parse_screen(d: &[u8]) -> Result<(ScreenFile, bool), g2d::G2dError> {
+fn parse_screen(d: &[u8]) -> Result<(ScreenFile, bool), Failed<g2d::G2dError>> {
     strict_then(|o| ScreenFile::parse_with(d, o), g2d::lenient_options())
 }
 
-fn parse_ncer(d: &[u8]) -> Result<(g2d_cell::Ncer, bool), g2d_cell::Error> {
+fn parse_ncer(d: &[u8]) -> Result<(g2d_cell::Ncer, bool), Failed<g2d_cell::Error>> {
     strict_then(
         |o| g2d_cell::parse_ncer_with(d, o),
         g2d_cell::lenient_options(),
@@ -421,20 +445,33 @@ fn frame_variants(f: &g2d::Frame) -> Vec<String> {
     if f.missing_blocks > 0 {
         v.push(format!("missing-blocks:{}", f.missing_blocks));
     }
+    if let Some(n) = f.declared_file_size {
+        v.push(format!("declared-file-size:{n}"));
+    }
+    if let Some(o) = f.overrun {
+        v.push(format!("declared-block-size:{}", o.block_size));
+    }
     v
 }
 
 /// The framing variants a cell file was read with.
 fn cell_variants<B>(f: &g2d_cell::G2dFile<B>) -> Vec<String> {
+    use ndskit::nitro::BlockSizes;
     let mut v = Vec::new();
     if f.byte_order != ndskit::nitro::BYTE_ORDER_LITTLE {
         v.push(format!("byte-order:{:04x}", f.byte_order));
     }
+    if f.version == g2d_cell::EARLY_VERSION {
+        v.push(format!("version:{:04x}", f.version));
+    }
     if f.missing_blocks > 0 {
         v.push(format!("missing-blocks:{}", f.missing_blocks));
     }
-    if f.block_sizes != ndskit::nitro::BlockSizes::IncludeHeader {
-        v.push("block-sizes:exclude-header".into());
+    match f.block_sizes {
+        BlockSizes::IncludeHeader => {}
+        BlockSizes::ExcludeHeader => v.push("block-sizes:exclude-header".into()),
+        BlockSizes::FileSizeExcludesHeaders => v.push("file-size:exclude-block-headers".into()),
+        BlockSizes::Unset => v.push("sizes:unset".into()),
     }
     v
 }
