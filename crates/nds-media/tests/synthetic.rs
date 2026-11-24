@@ -39,6 +39,10 @@ fn mods_n3_with_codebook() {
     let mut g = f.clone();
     g[0x20] = 13;
     assert!(Mods::parse(&g).is_err());
+    // A huge frame count is an error, not a huge reservation.
+    let mut g = f.clone();
+    g[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Mods::parse(&g).is_err());
 }
 
 #[test]
@@ -55,6 +59,9 @@ fn vx_without_audio() {
     let v = Vx::parse(&f).unwrap();
     assert_eq!(v.fps(), 15.0);
     assert_eq!(v.to_bytes(), f);
+    let mut g = f.clone();
+    g[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Vx::parse(&g).is_err());
 }
 
 #[test]
@@ -202,8 +209,9 @@ fn mutated_headers_never_panic() {
         x ^= x << 17;
         x
     };
-    let magics: [&[u8]; 8] = [
-        b"MODS",
+    let magics: [&[u8]; 9] = [
+        b"MODSN3\n\0",
+        b"MODSN2\n\0",
         b"VXDS",
         b"#define ",
         b"\x80\x00",
