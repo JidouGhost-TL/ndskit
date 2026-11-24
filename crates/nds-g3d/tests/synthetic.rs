@@ -1,0 +1,102 @@
+//! Synthetic files built through the public model: write → parse → write is stable, the
+//! texture decodes, and truncated or corrupted inputs fail without panicking.
+use nds_g3d::dict::{DictEntry, ResDict, ResName};
+use nds_g3d::tex::{PoolInfo, TexSet};
+use nds_g3d::{FileHeader, G3dBlock, G3dFile, Signature};
+
+fn btx0() -> G3dFile {
+    // one 8x8 16-color texture at offset 0, one palette at offset 0
+    let param: u32 = 3 << 26; // 16-color, S and T size codes 0 (8x8)
+    let extra: u32 = 8 | (8 << 11) | (1 << 31);
+    let mut tex_data = vec![0u8; 32];
+    for (i, b) in tex_data.iter_mut().enumerate() {
+        *b = (i as u8 & 0xf) | ((15 - (i as u8 & 0xf)) << 4);
+    }
+    let pltt_data: Vec<u8> = (0..16u16)
+        .flat_map(|c| (c * 0x0421).to_le_bytes())
+        .collect();
+    let mut td = param.to_le_bytes().to_vec();
+    td.extend_from_slice(&extra.to_le_bytes());
+    let set = TexSet {
+        tex_info: PoolInfo::default(),
+        tex4x4_info: PoolInfo::default(),
+        pltt_info: PoolInfo::default(),
+        dict_tex: ResDict::from_entries(
+            8,
+            vec![DictEntry {
+                name: ResName::new("grey").unwrap(),
+                data: td,
+            }],
+        ),
+        dict_pltt: ResDict::from_entries(
+            4,
+            vec![DictEntry {
+                name: ResName::new("grey_pl").unwrap(),
+                data: vec![0, 0, 0, 0],
+            }],
+        ),
+        tex_data,
+        tex4x4_data: Vec::new(),
+        tex4x4_idx: Vec::new(),
+        pltt_data,
+        gaps: Default::default(),
+        empty_offsets: [None; 4],
+    };
+    G3dFile {
+        header: FileHeader {
+            signature: Signature(*b"BTX0"),
+            byte_order: 0xfeff,
+            version: 1,
+            file_size: 0,
+            header_size: 16,
+            data_blocks: 1,
+        },
+        blocks: vec![G3dBlock::Textures(set)],
+        gaps: vec![Vec::new()],
+        slack: Vec::new(),
+        trailing: Vec::new(),
+    }
+}
+
+#[test]
+fn build_write_parse() {
+    let f = btx0();
+    let bytes = f.write();
+    let back = G3dFile::parse(&bytes).unwrap();
+    assert_eq!(back.write(), bytes);
+    let t = back.textures().unwrap();
+    assert!(t.dict_tex.tree_is_canonical());
+    assert_eq!(t.guess_palette(0), Some(0));
+    let d = t.decode(0, Some(0)).unwrap();
+    assert_eq!((d.image.width, d.image.height), (8, 8));
+    // first byte 0xf0: texel 0 = color 0 (black), texel 1 = color 15 (white)
+    assert_eq!(&d.image.rgba[0..4], &[0, 0, 0, 255]);
+    assert_eq!(&d.image.rgba[4..8], &[123, 123, 123, 255]);
+}
+
+#[test]
+fn truncation_and_corruption_never_panic() {
+    let bytes = btx0().write();
+    for n in 0..bytes.len() {
+        let mut b = bytes[..n].to_vec();
+        // keep fileSize consistent with the cut so the inner parsers are reached
+        if n >= 12 {
+            b[8..12].copy_from_slice(&(n as u32).to_le_bytes());
+        }
+        let _ = G3dFile::parse(&b);
+    }
+    for i in 16..bytes.len() {
+        for v in [0x00, 0xff, 0x80] {
+            let mut b = bytes.clone();
+            b[i] = v;
+            if let Ok(f) = G3dFile::parse(&b) {
+                let _ = f.write();
+                if let Some(t) = f.textures() {
+                    for k in 0..t.num_textures() {
+                        let _ = t.decode(k, Some(0));
+                    }
+                }
+            }
+        }
+    }
+}
