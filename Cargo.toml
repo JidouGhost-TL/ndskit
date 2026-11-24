@@ -8,6 +8,7 @@ members = [
     "crates/nds-font",
     "crates/nds-snd",
     "crates/nds-snd-wave",
+    "crates/nds-g3d",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]

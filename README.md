@@ -16,6 +16,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; the backward codec of compressed overlays and the ARM9 static module (decode, probe, encode); `nds-fs` decompressor |
 | `nds-nitro` | NITRO-System binary framing: common file header and data blocks |
 | `nds-font` | NFTR fonts: glyphs (1–8 bpp), widths, code maps; byte-identical write; PNG sheet, JSON, BDF; text rendering |
+| `nds-g3d` | G3D models and textures: BMD0/BTX0 (MDL0 nodes, SBC, materials, shapes and display lists; TEX0, all texture formats incl. 4×4); byte-identical write; bind-pose evaluation; glTF and PNG export |
 | `nds-snd` | NITRO-Composer sound data: SDAT archives (symbols, info records, FAT/FILE; list, extract by name, byte-identical repack), SSEQ/SSAR sequence command streams with SMF export, SBNK instrument banks with JSON export |
 | `nds-snd-wave` | SWAV, SWAR and STRM over PCM8/PCM16/IMA-ADPCM; byte-identical write; WAV export with loop points |
 | `ndskit` | Facade re-exporting the format crates |
