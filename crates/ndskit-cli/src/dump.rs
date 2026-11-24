@@ -4,10 +4,12 @@
 //! directory. Overlay records follow `FSOverlayInfo` (NitroSDK 3.0 `include/nitro/fs/overlay.h`);
 //! each overlay's static-initializer functions are read from its own image bytes, because
 //! `[sinit_init, sinit_init_end)` is an array of u32 code pointers inside `[ram_address,
-//! ram_address + ram_size)`. Those are the addresses the dynamic layer hooks.
+//! ram_address + ram_size)`. Those are the addresses the dynamic layer hooks. Compressed
+//! overlays are expanded first (`nds_compress::backward`), as `FS_StartOverlay` does.
 
 use std::path::Path;
 
+use ndskit::compress::{backward, DEFAULT_MAX_OUTPUT};
 use ndskit::fs::{FileKind, FileSystem, OverlayEntry, Processor};
 use ndskit::rom::{release_key, Header};
 use serde_json::{json, Value};
@@ -18,15 +20,16 @@ fn hex(v: u32) -> String {
     format!("0x{v:08x}")
 }
 
-/// The initializer function pointers of one overlay, read from its stored image.
-fn sinit_functions(ov: &OverlayEntry, stored: Option<&[u8]>) -> Value {
+/// The initializer function pointers of one overlay, read from its RAM image (the stored
+/// file, expanded first when the record is flagged compressed).
+fn sinit_functions(ov: &OverlayEntry, image: Option<&[u8]>, decode_error: Option<&str>) -> Value {
     if ov.sinit_init_end <= ov.sinit_init {
         return json!({"status": "none", "functions": []});
     }
-    if ov.is_compressed() {
-        return json!({"status": "unread_compressed", "functions": []});
+    if let Some(e) = decode_error {
+        return json!({"status": "unread_decode_error", "error": e, "functions": []});
     }
-    let Some(img) = stored else {
+    let Some(img) = image else {
         return json!({"status": "unread_no_image", "functions": []});
     };
     let (start, end) = (
@@ -58,13 +61,32 @@ fn overlay_doc(fs: &FileSystem, image: &[u8], processor: Processor) -> Value {
         .map(|(index, ov)| {
             let file = fs.file(ov.file_id as u16);
             let stored = fs.data(image, ov.file_id as u16).ok();
+            // Compressed overlays are expanded as the loader does before their tables are read.
+            let (ram_image, decode_error) = match (ov.is_compressed(), stored) {
+                (true, Some(s)) => match backward::decode_overlay(
+                    ov.compressed_size,
+                    ov.ram_size,
+                    s,
+                    DEFAULT_MAX_OUTPUT,
+                ) {
+                    Ok(v) => (Some(v), None),
+                    Err(e) => (None, Some(e.to_string())),
+                },
+                (_, s) => (s.map(<[u8]>::to_vec), None),
+            };
+            let decoded_size = if ov.is_compressed() {
+                ram_image.as_ref().map(|v| json!(v.len())).unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
             json!({
                 "index": index, "id": ov.id, "file_id": ov.file_id,
                 "ram_address": hex(ov.ram_address), "ram_size": ov.ram_size, "bss_size": ov.bss_size,
                 "extent_end": hex(ov.ram_address.wrapping_add(ov.ram_size).wrapping_add(ov.bss_size)),
                 "sinit_init": hex(ov.sinit_init), "sinit_init_end": hex(ov.sinit_init_end),
-                "sinit": sinit_functions(ov, stored),
+                "sinit": sinit_functions(ov, ram_image.as_deref(), decode_error.as_deref()),
                 "compressed": ov.is_compressed(), "compressed_size": ov.compressed_size,
+                "decoded_size": decoded_size, "decode_error": decode_error,
                 "authenticated": ov.is_authenticated(), "flag": ov.flag,
                 "file_start": file.map(|f| hex(f.start)), "file_end": file.map(|f| hex(f.end)),
             })
@@ -112,11 +134,17 @@ pub fn dump_static(rom: &str, out_dir: &str) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{out_dir}: {e}"))?;
     let h = Header::parse(&image).map_err(|e| format!("{rom}: {e}"))?;
     let key = release_key(&h, &image);
+    // The ARM9 static module may be stored packed (crt0 expands it with the backward codec).
+    let arm9_static = match crate::unpack::arm9_module(&image, &h) {
+        Ok(m) => json!({"compressed": m.compressed, "decoded_size": m.bytes.len(),
+            "module_params_offset": m.module_params.map(|p| p.offset)}),
+        Err(e) => json!({"compressed": true, "decode_error": e}),
+    };
     let header = json!({
         "schema": SCHEMA, "release_key": key, "title": h.title, "game_code": h.game_code,
         "header_family": h.header_family(), "maker_code": h.maker_code, "revision": h.revision,
         "unit_code": h.unit_code, "capacity_bytes": h.capacity_bytes(), "image_bytes": image.len(),
-        "arm9": {"rom_offset": hex(h.arm9.rom_offset), "entry": hex(h.arm9.entry), "ram_address": hex(h.arm9.ram_address), "size": h.arm9.size},
+        "arm9": {"rom_offset": hex(h.arm9.rom_offset), "entry": hex(h.arm9.entry), "ram_address": hex(h.arm9.ram_address), "size": h.arm9.size, "static": arm9_static},
         "arm7": {"rom_offset": hex(h.arm7.rom_offset), "entry": hex(h.arm7.entry), "ram_address": hex(h.arm7.ram_address), "size": h.arm7.size},
         "header_crc16_ok": h.header_crc16_ok, "logo_crc16_ok": h.logo_crc16_ok,
         "total_used_rom_size": h.total_used_rom_size, "banner_offset": hex(h.banner_offset),

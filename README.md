@@ -13,7 +13,7 @@ Nintendo DS cartridge images and their contents. Built on
 |---|---|
 | `nds-rom` | Checked cartridge header: fields, header/logo CRC-16, release identity |
 | `nds-fs` | Cartridge filesystem: FAT, FNT name tree, ARM9/ARM7 overlay tables, extract, byte-identical repack |
-| `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; `nds-fs` decompressor |
+| `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; the backward codec of compressed overlays and the ARM9 static module (decode, probe, encode); `nds-fs` decompressor |
 | `ndskit` | Facade re-exporting the format crates |
 | `ndskit-cli` | `ndskit` command-line tool |
 
@@ -26,11 +26,17 @@ cargo run -p ndskit-cli -- ls game.nds --flat     # id/kind/start/end/size/path,
 cargo run -p ndskit-cli -- extract game.nds out/  # out/files/..., out/overlay9/, out/overlay7/
 cargo run -p ndskit-cli -- extract game.nds out/ /data/sub   # one file or directory
 cargo run -p ndskit-cli -- dump-static game.nds out/   # header.json, files.jsonl, overlays.json, manifest.json
+cargo run -p ndskit-cli -- unpack-code game.nds out/   # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
+cargo run -p ndskit-cli -- decompress-overlay game.nds 3 ov3.bin [--arm7]
 ```
 
 `dump-static` writes the static research layer: header facts and CRC checks, every file with
 its path and extent, and the overlay tables (load slots, mutually-exclusive overlays, and each
-overlay's static-initializer functions).
+overlay's static-initializer functions, read after expanding compressed overlays).
+
+`unpack-code` writes each executable module as it sits in RAM after loading: the ARM9 static
+module expanded as crt0 does, every overlay expanded as `FS_StartOverlay` does, with load
+addresses and sizes in `code.json` (for import into a disassembler).
 
 Repack (`nds_fs::Repacker`) writes files back into an image. Unmodified files are
 reproduced byte for byte; a modified file stays in place when it fits its slot

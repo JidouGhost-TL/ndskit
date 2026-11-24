@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod dump;
+mod unpack;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -13,7 +14,9 @@ const USAGE: &str = "usage:
   ndskit info <rom.nds>
   ndskit ls <rom.nds> [--flat]
   ndskit extract <rom.nds> <outdir> [path]
-  ndskit dump-static <rom.nds> <outdir>";
+  ndskit dump-static <rom.nds> <outdir>
+  ndskit unpack-code <rom.nds> <outdir>
+  ndskit decompress-overlay <rom.nds> <overlay-id> <out.bin> [--arm7]";
 
 /// `writeln!` into a `String` (infallible).
 macro_rules! outln {
@@ -191,6 +194,28 @@ fn info(path: &str) -> Result<(), String> {
     emit(&out)
 }
 
+fn decompress_overlay(path: &str, id: &str, out: &str, processor: Processor) -> Result<(), String> {
+    let (image, fs) = load(path)?;
+    let id: u32 = id.parse().map_err(|_| format!("bad overlay id {id:?}"))?;
+    let ov = fs
+        .overlays(processor)
+        .iter()
+        .find(|o| o.id == id)
+        .ok_or_else(|| format!("no {} overlay {id}", processor.label()))?;
+    let bytes = unpack::overlay_image(&fs, &image, ov)?;
+    std::fs::write(out, &bytes).map_err(|e| format!("{out}: {e}"))?;
+    emit(&format!(
+        "overlay {id}: {} bytes at 0x{:08x}{}\n",
+        bytes.len(),
+        ov.ram_address,
+        if ov.is_compressed() {
+            " (expanded)"
+        } else {
+            ""
+        }
+    ))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
@@ -200,6 +225,13 @@ fn main() -> ExitCode {
         [cmd, path, out] if cmd == "extract" => extract(path, out, None),
         [cmd, path, out, inner] if cmd == "extract" => extract(path, out, Some(inner)),
         [cmd, path, out] if cmd == "dump-static" => dump::dump_static(path, out),
+        [cmd, path, out] if cmd == "unpack-code" => unpack::unpack_code(path, out),
+        [cmd, path, id, out] if cmd == "decompress-overlay" => {
+            decompress_overlay(path, id, out, Processor::Arm9)
+        }
+        [cmd, path, id, out, flag] if cmd == "decompress-overlay" && flag == "--arm7" => {
+            decompress_overlay(path, id, out, Processor::Arm7)
+        }
         _ => Err(USAGE.to_string()),
     };
     match result {

@@ -9,8 +9,7 @@
 //! and plugs them into [`nds_fs::Decompressor`].
 //!
 //! Overlays and the ARM9 static module use a different, backward-running scheme with a
-//! `CompFooter` trailer (same header, `MIi_UncompressBackward`); see
-//! [`backward`] — not yet implemented.
+//! footer at the end of the packed image (`MIi_UncompressBackward`); see [`backward`].
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -98,23 +97,10 @@ pub fn probe(input: &[u8], max_output: usize) -> Option<DecodeOutcome> {
     (tail.len() < 4 && tail.iter().all(|&b| b == 0)).then_some(out)
 }
 
-/// Placeholder for the backward-running overlay/static-module scheme.
-pub mod backward {
-    /// The 12-byte trailer described by NitroSDK 3.0 `mi/uncompress.h`
-    /// (`MIi_UncompressBackward`): offsets measured from the end of the packed data.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct CompFooter {
-        /// Offset to the top of the compressed data (`bufferTop`).
-        pub buffer_top: i32,
-        /// Offset to the bottom of the compressed data (`compressBottom`).
-        pub compress_bottom: i32,
-        /// Offset to the bottom of the original data (`originalBottom`).
-        pub original_bottom: i32,
-    }
-}
+pub mod backward;
 
 /// [`Decompressor`] for `nds-fs`: tagged streams for plain files (strict [`probe`]).
-/// Compressed overlays are refused until the backward scheme is derived.
+/// Compressed overlays are expanded with [`backward::decode_overlay`].
 #[derive(Debug, Clone, Copy)]
 pub struct TaggedDecompressor {
     /// Upper bound on any decoded size.
@@ -130,11 +116,19 @@ impl Default for TaggedDecompressor {
 }
 
 impl Decompressor for TaggedDecompressor {
-    fn decompress_overlay(&self, entry: &OverlayEntry, _stored: &[u8]) -> Result<Vec<u8>, FsError> {
-        Err(FsError::Decompress(format!(
-            "overlay {} (file {}) uses backward compression, which is not implemented yet",
-            entry.id, entry.file_id
-        )))
+    fn decompress_overlay(&self, entry: &OverlayEntry, stored: &[u8]) -> Result<Vec<u8>, FsError> {
+        backward::decode_overlay(
+            entry.compressed_size,
+            entry.ram_size,
+            stored,
+            self.max_output,
+        )
+        .map_err(|e| {
+            FsError::Decompress(format!(
+                "overlay {} (file {}): {e}",
+                entry.id, entry.file_id
+            ))
+        })
     }
 
     fn decompress_file(&self, _file: &FileInfo, stored: &[u8]) -> Option<Result<Vec<u8>, FsError>> {
