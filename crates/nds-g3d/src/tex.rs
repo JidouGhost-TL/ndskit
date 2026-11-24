@@ -138,6 +138,10 @@ pub struct PoolInfo {
     pub vram_key: u32,
     pub flag: u16,
     pub dummy: u16,
+    /// `ofsDict` is stored as 0 instead of the texture dictionary's offset (texInfo and
+    /// tex4x4Info only). Corpus-derived: some converters leave one of the two unset; the
+    /// dictionary is still the one after the block header.
+    pub ofs_dict_zero: bool,
 }
 
 /// `NNS_G3D_RESPLTT_USEPLTT4`.
@@ -169,23 +173,52 @@ pub struct TexSet {
     /// Offsets stored for empty pools that differ from where a sequential write puts them
     /// (texData, tex4x4Data, tex4x4IdxData, plttData).
     pub empty_offsets: [Option<u32>; 4],
+    /// The block `size` counts only the data pools (texel, 4×4 texel and index, palette
+    /// bytes) instead of the whole block. Corpus-derived: one converter writes this; the
+    /// block then runs to the end of the file. See [`TexSet::parse_pool_sized`].
+    pub size_counts_pools: bool,
 }
 
 impl TexSet {
     /// Parse the block (`data` starts at the `TEX0` header and is `size` bytes long).
     pub fn parse(data: &[u8]) -> Result<Self> {
+        Self::parse_inner(data, false)
+    }
+
+    /// Parse a block whose stored `size` is the sum of its pool sizes
+    /// ([`TexSet::size_counts_pools`]); `data` is the whole block, which must end exactly
+    /// where its last pool (or gap) ends.
+    pub fn parse_pool_sized(data: &[u8]) -> Result<Self> {
+        Self::parse_inner(data, true)
+    }
+
+    fn pool_bytes(r: &Reader) -> Result<usize> {
+        let tex = (r.u16(12)? as usize) << 3;
+        let t4 = (r.u16(28)? as usize) << 3;
+        let pl = (r.u16(48)? as usize) << 3;
+        Ok(tex + t4 + t4 / 2 + pl)
+    }
+
+    fn parse_inner(data: &[u8], pool_sized: bool) -> Result<Self> {
         let r = Reader::new(data);
         if r.bytes(0, 4)? != b"TEX0" {
             return Err(Error::invalid("TEX0 kind", 0, r.u32(0)? as u64));
         }
-        let size = r.u32(4)? as usize;
-        if size != data.len() || size < TEX_HEADER_SIZE {
-            return Err(Error::invalid("TEX0 size", 4, size as u64));
+        let stored = r.u32(4)? as usize;
+        let ok = if pool_sized {
+            stored == Self::pool_bytes(&r)? && stored != data.len()
+        } else {
+            stored == data.len()
+        };
+        let size = data.len();
+        if !ok || size < TEX_HEADER_SIZE {
+            return Err(Error::invalid("TEX0 size", 4, stored as u64));
         }
         let tex_info = PoolInfo {
             vram_key: r.u32(8)?,
             flag: r.u16(16)?,
             dummy: r.u16(18)?,
+            ofs_dict_zero: r.u16(14)? == 0,
         };
         let size_tex = (r.u16(12)? as usize) << 3;
         let ofs_dict = r.u16(14)? as usize;
@@ -194,6 +227,7 @@ impl TexSet {
             vram_key: r.u32(24)?,
             flag: r.u16(32)?,
             dummy: r.u16(34)?,
+            ofs_dict_zero: r.u16(30)? == 0,
         };
         let size_4x4 = (r.u16(28)? as usize) << 3;
         let ofs_dict4 = r.u16(30)? as usize;
@@ -203,16 +237,19 @@ impl TexSet {
             vram_key: r.u32(44)?,
             flag: r.u16(50)?,
             dummy: r.u16(54)?,
+            ofs_dict_zero: false,
         };
         let size_pltt = (r.u16(48)? as usize) << 3;
         let ofs_dict_pltt = r.u16(52)? as usize;
         let ofs_pltt = r.u32(56)? as usize;
-        if ofs_dict != TEX_HEADER_SIZE {
+        // Each is the dictionary offset, or 0 when the converter left it unset (not both).
+        if ofs_dict != TEX_HEADER_SIZE && !(ofs_dict == 0 && ofs_dict4 == TEX_HEADER_SIZE) {
             return Err(Error::invalid("texInfo ofsDict", 14, ofs_dict as u64));
         }
-        if ofs_dict4 != ofs_dict {
+        if ofs_dict4 != TEX_HEADER_SIZE && !(ofs_dict4 == 0 && ofs_dict == TEX_HEADER_SIZE) {
             return Err(Error::invalid("tex4x4Info ofsDict", 30, ofs_dict4 as u64));
         }
+        let ofs_dict = TEX_HEADER_SIZE;
         let dict_tex = ResDict::parse_at(data, ofs_dict)?;
         if dict_tex.size_unit != 8 {
             return Err(Error::invalid(
@@ -280,6 +317,7 @@ impl TexSet {
             pltt_data,
             gaps,
             empty_offsets,
+            size_counts_pools: pool_sized,
         })
     }
 
@@ -309,16 +347,41 @@ impl TexSet {
         }
         body.extend_from_slice(&self.gaps[5]);
         out.extend_from_slice(b"TEX0");
-        put32(out, (base + body.len()) as u32);
+        let pools = self.tex_data.len()
+            + self.tex4x4_data.len()
+            + self.tex4x4_idx.len()
+            + self.pltt_data.len();
+        put32(
+            out,
+            if self.size_counts_pools {
+                pools
+            } else {
+                base + body.len()
+            } as u32,
+        );
         put32(out, self.tex_info.vram_key);
         put16(out, (self.tex_data.len() >> 3) as u16);
-        put16(out, base as u16);
+        put16(
+            out,
+            if self.tex_info.ofs_dict_zero {
+                0
+            } else {
+                base as u16
+            },
+        );
         put16(out, self.tex_info.flag);
         put16(out, self.tex_info.dummy);
         put32(out, offs[0]);
         put32(out, self.tex4x4_info.vram_key);
         put16(out, (self.tex4x4_data.len() >> 3) as u16);
-        put16(out, base as u16);
+        put16(
+            out,
+            if self.tex4x4_info.ofs_dict_zero {
+                0
+            } else {
+                base as u16
+            },
+        );
         put16(out, self.tex4x4_info.flag);
         put16(out, self.tex4x4_info.dummy);
         put32(out, offs[1]);

@@ -85,6 +85,12 @@ fn textures_json(
         }
         formats.push(json!([p.format().name(), p.width(), p.height()]));
     }
+    if t.tex_info.ofs_dict_zero || t.tex4x4_info.ofs_dict_zero {
+        coverage.insert("tex:ofs-dict-zero".into());
+    }
+    if t.size_counts_pools {
+        coverage.insert("tex:size-counts-pools".into());
+    }
     let gaps: Vec<usize> = t.gaps.iter().map(Vec::len).collect();
     for (k, g) in t.gaps.iter().enumerate() {
         if !g.is_empty() {
@@ -164,6 +170,9 @@ impl Digest for Bmd0Subject {
         let mut models = Vec::new();
         let mut bindings = Vec::new();
         for m in &ms.models {
+            if m.layout == nds_g3d::model::ModelLayout::Version1 {
+                coverage.insert("model:layout-version1".into());
+            }
             coverage.insert(format!("scaling-rule:{}", m.info.scaling_rule));
             coverage.insert(format!("tex-mtx-mode:{}", m.info.tex_mtx_mode));
             let mut sbc: BTreeMap<&str, usize> = BTreeMap::new();
