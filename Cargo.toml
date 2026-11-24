@@ -12,6 +12,7 @@ members = [
     "crates/nds-g3d-anim",
     "crates/nds-g2d",
     "crates/nds-g2d-cell",
+    "crates/nds-g2d-legacy",
     "crates/nds-narc",
     "crates/nds-banner",
     "crates/nds-media",
@@ -43,6 +44,7 @@ nds-g3d = { path = "crates/nds-g3d", version = "=0.1.0" }
 nds-g3d-anim = { path = "crates/nds-g3d-anim", version = "=0.1.0" }
 nds-snd = { path = "crates/nds-snd", version = "=0.1.0" }
 nds-g2d = { path = "crates/nds-g2d", version = "=0.1.0" }
+nds-g3d = { path = "crates/nds-g3d", version = "=0.1.0" }
 nds-narc = { path = "crates/nds-narc", version = "=0.1.0" }
 nds-banner = { path = "crates/nds-banner", version = "=0.1.0" }
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }

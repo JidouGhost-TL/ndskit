@@ -1,0 +1,16 @@
+[package]
+name = "nds-g2d-legacy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "NITRO-CHARACTER data files (ncg/ncl/nsc/nce/nmc), headerless ntexconv outputs (NBF/NTF) and other small NITRO-framed 2D files"
+
+[dependencies]
+formatkit-core.workspace = true
+formatkit-pixel.workspace = true
+nds-nitro.workspace = true
+nds-g2d.workspace = true
+nds-g3d.workspace = true
+serde_json.workspace = true
