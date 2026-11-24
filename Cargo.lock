@@ -147,6 +147,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-banner"
+version = "0.1.0"
+dependencies = [
+ "formatkit-codec",
+ "formatkit-core",
+ "formatkit-pixel",
+ "nds-rom",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-compress"
 version = "0.1.0"
 dependencies = [
@@ -215,6 +226,20 @@ dependencies = [
  "nds-fs",
  "nds-nitro",
  "serde_json",
+]
+
+[[package]]
+name = "nds-narc"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "nds-banner",
+ "nds-compress",
+ "nds-fs",
+ "nds-nitro",
+ "nds-rom",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
