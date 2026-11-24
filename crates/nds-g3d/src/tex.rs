@@ -420,7 +420,8 @@ impl TexSet {
         // Names are compared as bytes: they are not necessarily ASCII or UTF-8.
         let name = self.dict_tex.entries[tex].name;
         let name = name.bytes();
-        let try_name = |b: &[u8]| crate::ResName::from_bytes(b).and_then(|n| self.palette_index(&n));
+        let try_name =
+            |b: &[u8]| crate::ResName::from_bytes(b).and_then(|n| self.palette_index(&n));
         let mut pl = name.to_vec();
         pl.extend_from_slice(b"_pl");
         pl.truncate(16);
