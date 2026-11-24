@@ -190,6 +190,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-snd"
+version = "0.1.0"
+dependencies = [
+ "nds-compress",
+ "nds-fs",
+ "nds-nitro",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-snd-wave"
 version = "0.1.0"
 dependencies = [
