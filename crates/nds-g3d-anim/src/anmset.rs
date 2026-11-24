@@ -142,7 +142,7 @@ impl<A: Anim> AnimFile<A> {
         for ((_, off), anim) in self.dict.entries.iter().zip(&self.anims) {
             anim.write(&mut c, *off as usize)?;
         }
-        self.frame.write(&c.buf)
+        self.frame.write(c.as_bytes())
     }
 
     /// Animation names in index order.

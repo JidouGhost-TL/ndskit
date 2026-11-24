@@ -16,6 +16,7 @@
 
 use crate::bytes::*;
 use crate::MediaError;
+use formatkit_core::audio::{parse_wav, parse_wav_smpl_loops, ParsedWav, WavFmt, WavFormatTag};
 use nds_snd_wave::adpcm::State;
 use serde_json::{json, Value};
 
@@ -167,12 +168,12 @@ impl Riff {
     }
 
     pub fn codec_name(tag: u16) -> &'static str {
-        match tag {
-            1 => "PCM",
-            2 => "MS-ADPCM",
-            0x11 => "IMA-ADPCM",
-            3 => "IEEE float",
-            _ => "other",
+        match WavFormatTag::from_raw(tag) {
+            WavFormatTag::Pcm => "PCM",
+            WavFormatTag::MsAdpcm => "MS-ADPCM",
+            WavFormatTag::ImaAdpcm => "IMA-ADPCM",
+            WavFormatTag::IeeeFloat => "IEEE float",
+            WavFormatTag::Extensible | WavFormatTag::Other(_) => "other",
         }
     }
 
@@ -191,18 +192,15 @@ impl Riff {
 
     /// `smpl` loops (start, end inclusive) as written by sample editors.
     pub fn loops(&self) -> Vec<(u32, u32)> {
-        let Some(c) = self.chunk(b"smpl") else {
-            return vec![];
-        };
-        let d = &c.data;
-        if d.len() < 36 {
-            return vec![];
-        }
-        let n = le32(d, 28) as usize;
-        (0..n)
-            .filter(|i| d.len() >= 36 + 24 * i + 24)
-            .map(|i| (le32(d, 36 + 24 * i + 8), le32(d, 36 + 24 * i + 12)))
-            .collect()
+        self.chunk(b"smpl")
+            .and_then(|c| parse_wav_smpl_loops(&c.data).ok())
+            .map(|loops| {
+                loops
+                    .into_iter()
+                    .map(|l| (l.start_frame, l.end_frame - 1))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Decode linear PCM (8/16-bit), IMA-ADPCM or MS-ADPCM WAVE data to interleaved 16-bit
@@ -215,18 +213,32 @@ impl Riff {
             .data;
         let ch = usize::from(f.channels);
         match (f.tag, f.bits) {
-            (1, 8) => Ok((
-                f.rate,
-                f.channels,
-                data.iter().map(|&b| (i16::from(b) - 128) << 8).collect(),
-            )),
-            (1, 16) => {
-                let n = data.len() / 2 / ch * ch;
-                Ok((
-                    f.rate,
-                    f.channels,
-                    (0..n).map(|i| le16(data, 2 * i) as i16).collect(),
-                ))
+            (1, 8) | (1, 16) => {
+                let bytes = self.to_bytes();
+                let pcm = if let Ok(wav) = parse_wav(&bytes) {
+                    wav.decode_pcm()
+                } else {
+                    let bytes_per_sample = usize::from(f.bits / 8);
+                    let frame_bytes = ch * bytes_per_sample;
+                    let aligned = &data[..data.len() / frame_bytes * frame_bytes];
+                    ParsedWav {
+                        fmt: WavFmt {
+                            format_tag: WavFormatTag::Pcm,
+                            channels: f.channels,
+                            sample_rate: f.rate,
+                            avg_bytes_per_sec: f.byte_rate,
+                            block_align: (ch * bytes_per_sample) as u16,
+                            bits_per_sample: f.bits,
+                            extra: &[],
+                        },
+                        data: aligned,
+                        fact_samples: None,
+                        loops: Vec::new(),
+                    }
+                    .decode_pcm()
+                }
+                .map_err(|e| bad(format!("WAVE: {e}")))?;
+                Ok((pcm.sample_rate(), pcm.channels(), pcm.into_samples()))
             }
             (0x11, 4) => {
                 let ba = usize::from(f.block_align);

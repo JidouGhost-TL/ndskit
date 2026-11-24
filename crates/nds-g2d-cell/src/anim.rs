@@ -431,6 +431,6 @@ impl Bank for AnimBank {
             b.write(&mut c, *o as usize)?;
         }
         c.gaps(&self.gaps)?;
-        Ok(c.buf)
+        Ok(c.into_bytes())
     }
 }

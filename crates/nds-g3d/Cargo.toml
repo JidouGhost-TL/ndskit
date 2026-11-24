@@ -11,6 +11,7 @@ description = "NITRO-System G3D models and textures: BMD0/BTX0 files, MDL0 model
 nds-nitro.workspace = true
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
+formatkit-gltf.workspace = true
 formatkit-pixel.workspace = true
 serde_json.workspace = true
 

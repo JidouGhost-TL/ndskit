@@ -10,6 +10,7 @@ description = "NITRO-System G2D cells, cell animations, multi-cells and entities
 [dependencies]
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
+formatkit-layout.workspace = true
 formatkit-pixel.workspace = true
 nds-nitro.workspace = true
 nds-g2d.workspace = true

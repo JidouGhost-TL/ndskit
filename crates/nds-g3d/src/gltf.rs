@@ -428,28 +428,8 @@ pub fn export_model(model: &Model, name: &str, textures: &[&TexSet]) -> Result<E
 
 /// Pack a JSON document and binary buffer into a `.glb`.
 pub fn glb(doc: &Value, bin: &[u8]) -> Vec<u8> {
-    let mut j = serde_json::to_vec(doc).unwrap();
-    while !j.len().is_multiple_of(4) {
-        j.push(b' ');
-    }
-    let mut b = bin.to_vec();
-    while !b.len().is_multiple_of(4) {
-        b.push(0);
-    }
-    let total = 12 + 8 + j.len() + if b.is_empty() { 0 } else { 8 + b.len() };
-    let mut out = Vec::with_capacity(total);
-    out.extend_from_slice(b"glTF");
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&(total as u32).to_le_bytes());
-    out.extend_from_slice(&(j.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"JSON");
-    out.extend_from_slice(&j);
-    if !b.is_empty() {
-        out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-        out.extend_from_slice(b"BIN\0");
-        out.extend_from_slice(&b);
-    }
-    out
+    let j = serde_json::to_vec(doc).unwrap();
+    formatkit_gltf::write_glb(&j, (!bin.is_empty()).then_some(bin)).expect("GLB size fits in u32")
 }
 
 /// Export model `index` of a `.nsbmd`, binding textures from the file's own `TEX0` or,

@@ -435,35 +435,9 @@ pub fn animate_model_glb(
     file: &Nsbca,
     opts: &GltfOptions,
 ) -> Result<(Vec<u8>, GltfStats), String> {
-    let u32_at = |o: usize| -> Result<u32, String> {
-        model_glb
-            .get(o..o + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .ok_or_else(|| "truncated glb".to_string())
-    };
-    if model_glb.get(..4) != Some(b"glTF") || u32_at(4)? != 2 {
-        return Err("not a glTF 2.0 binary".into());
-    }
-    let jlen = u32_at(12)? as usize;
-    if model_glb.get(16..20) != Some(b"JSON") {
-        return Err("first glb chunk is not JSON".into());
-    }
-    let jend = 20usize
-        .checked_add(jlen)
-        .filter(|&e| e <= model_glb.len())
-        .ok_or("truncated glb")?;
-    let mut doc: Value = serde_json::from_slice(&model_glb[20..jend]).map_err(|e| e.to_string())?;
-    let mut bin = Vec::new();
-    if jend + 8 <= model_glb.len() {
-        let blen = u32_at(jend)? as usize;
-        if model_glb.get(jend + 4..jend + 8) != Some(b"BIN\0") {
-            return Err("second glb chunk is not BIN".into());
-        }
-        bin = model_glb
-            .get(jend + 8..jend + 8 + blen)
-            .ok_or("truncated glb")?
-            .to_vec();
-    }
+    let (json_bytes, bin_bytes) = formatkit_gltf::read_glb(model_glb).map_err(|e| e.to_string())?;
+    let mut doc: Value = serde_json::from_slice(json_bytes).map_err(|e| e.to_string())?;
+    let mut bin = bin_bytes.unwrap_or(&[]).to_vec();
     let Parts {
         nodes: max_node,
         mut animations,

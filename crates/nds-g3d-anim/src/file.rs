@@ -195,7 +195,7 @@ impl G3dFrame {
             c.u32(FILE_HEADER_SIZE + 4 * i, *o)?;
             c.put(*o as usize, b)?;
         }
-        Ok(c.buf)
+        Ok(c.into_bytes())
     }
 
     /// A fresh frame for a new single-block file of signature `sig` (version 1.0).

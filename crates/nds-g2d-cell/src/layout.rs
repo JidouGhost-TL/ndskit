@@ -2,10 +2,16 @@
 //!
 //! Every G2D bank is a pointer graph: the bank header holds offsets to arrays, and the
 //! arrays hold offsets to further arrays. The parser reads each structure through a
-//! [`Reader`] that records which bytes a typed structure claimed; whatever no
-//! structure claimed (alignment padding, unreferenced records) is kept as [`Gap`]s so
-//! the writer can rebuild the payload byte for byte by placing every structure back
-//! at its recorded offset on a [`Canvas`] and filling the gaps.
+//! [`Reader`] that delegates claimed-range tracking to
+//! [`formatkit_layout::offset_graph::ClaimedReader`]; whatever no structure claimed
+//! (alignment padding, unreferenced records) is kept as [`Gap`]s so the writer can
+//! rebuild the payload byte for byte on a [`Canvas`] backed by
+//! [`formatkit_layout::offset_graph::PlacementCanvas`].
+
+use formatkit_core::Error as CoreError;
+use formatkit_layout::offset_graph::{
+    checked_element, checked_offset, ClaimedReader, OverlapPolicy, PlacementCanvas, UnclaimedGap,
+};
 
 use crate::{Error, Result};
 
@@ -17,123 +23,112 @@ pub struct Gap {
     pub bytes: Vec<u8>,
 }
 
-/// Bounds-checked reader over a bank payload that tracks claimed bytes.
-pub(crate) struct Reader<'a> {
-    data: &'a [u8],
-    claimed: Vec<bool>,
-    /// Field reads left. Records may share bytes (frames sharing content), so a hostile
-    /// file could make small counts fan out; reads are capped relative to the size.
-    budget: usize,
+fn map_err(err: CoreError, what: &'static str, at: usize, len: usize, size: usize) -> Error {
+    match err.leaf() {
+        CoreError::ResourceLimit { .. } => Error::Limit {
+            what: "field reads (overlapping records)",
+            value: size,
+        },
+        CoreError::Truncated { .. } if at.checked_add(len).is_none() => Error::Offset {
+            what,
+            offset: at as u32,
+        },
+        _ => Error::OutOfBounds {
+            what,
+            offset: at,
+            len,
+            size,
+        },
+    }
 }
+
+/// Bounds-checked reader over a bank payload that tracks claimed bytes.
+pub(crate) struct Reader<'a>(ClaimedReader<'a>);
 
 impl<'a> Reader<'a> {
     pub fn new(data: &'a [u8]) -> Self {
-        Self {
-            data,
-            claimed: vec![false; data.len()],
-            budget: data.len().saturating_mul(16).saturating_add(1 << 16),
-        }
+        Self(ClaimedReader::new(data))
     }
 
     pub fn len(&self) -> usize {
-        self.data.len()
+        self.0.len()
     }
 
     pub fn bytes(&mut self, what: &'static str, at: usize, len: usize) -> Result<&'a [u8]> {
-        self.budget = self.budget.checked_sub(1).ok_or(Error::Limit {
-            what: "field reads (overlapping records)",
-            value: self.data.len(),
-        })?;
-        let start = at;
-        let end = start.checked_add(len).ok_or(Error::Offset {
-            what,
-            offset: at as u32,
-        })?;
-        if end > self.data.len() {
-            return Err(Error::OutOfBounds {
-                what,
-                offset: start,
-                len,
-                size: self.data.len(),
-            });
-        }
-        self.claimed[start..end].iter_mut().for_each(|c| *c = true);
-        Ok(&self.data[start..end])
+        let size = self.0.len();
+        self.0
+            .bytes(what, at, len)
+            .map_err(|e| map_err(e, what, at, len, size))
     }
 
     pub fn u16(&mut self, what: &'static str, at: usize) -> Result<u16> {
-        let b = self.bytes(what, at, 2)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
+        let size = self.0.len();
+        self.0
+            .u16_le(what, at)
+            .map_err(|e| map_err(e, what, at, 2, size))
     }
 
     pub fn i16(&mut self, what: &'static str, at: usize) -> Result<i16> {
-        Ok(self.u16(what, at)? as i16)
+        let size = self.0.len();
+        self.0
+            .i16_le(what, at)
+            .map_err(|e| map_err(e, what, at, 2, size))
     }
 
     pub fn u32(&mut self, what: &'static str, at: usize) -> Result<u32> {
-        let b = self.bytes(what, at, 4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        let size = self.0.len();
+        self.0
+            .u32_le(what, at)
+            .map_err(|e| map_err(e, what, at, 4, size))
     }
 
     pub fn i32(&mut self, what: &'static str, at: usize) -> Result<i32> {
-        Ok(self.u32(what, at)? as i32)
+        let size = self.0.len();
+        self.0
+            .i32_le(what, at)
+            .map_err(|e| map_err(e, what, at, 4, size))
     }
 
     /// Unclaimed byte runs.
     pub fn gaps(&self) -> Vec<Gap> {
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < self.data.len() {
-            if self.claimed[i] {
-                i += 1;
-                continue;
-            }
-            let s = i;
-            while i < self.data.len() && !self.claimed[i] {
-                i += 1;
-            }
-            out.push(Gap {
-                offset: s as u32,
-                bytes: self.data[s..i].to_vec(),
-            });
-        }
-        out
+        self.0
+            .gaps()
+            .into_iter()
+            .map(|g| Gap {
+                offset: g.offset as u32,
+                bytes: g.bytes,
+            })
+            .collect()
     }
 }
 
 /// Fixed-size output buffer that structures are placed onto at absolute offsets.
-pub(crate) struct Canvas {
-    pub buf: Vec<u8>,
-}
+pub(crate) struct Canvas(PlacementCanvas);
 
 impl Canvas {
     pub fn new(len: usize) -> Self {
-        Self { buf: vec![0; len] }
+        Self(PlacementCanvas::new(len, 0, OverlapPolicy::Overwrite))
     }
 
     pub fn put(&mut self, what: &'static str, at: usize, bytes: &[u8]) -> Result<()> {
-        let end = at.checked_add(bytes.len()).ok_or(Error::Offset {
-            what,
-            offset: at as u32,
-        })?;
-        if end > self.buf.len() {
-            return Err(Error::OutOfBounds {
-                what,
-                offset: at,
-                len: bytes.len(),
-                size: self.buf.len(),
-            });
-        }
-        self.buf[at..end].copy_from_slice(bytes);
-        Ok(())
+        let size = self.0.len();
+        self.0
+            .put(what, at, bytes)
+            .map_err(|e| map_err(e, what, at, bytes.len(), size))
     }
 
     pub fn u16(&mut self, what: &'static str, at: usize, v: u16) -> Result<()> {
-        self.put(what, at, &v.to_le_bytes())
+        let size = self.0.len();
+        self.0
+            .put_u16_le(what, at, v)
+            .map_err(|e| map_err(e, what, at, 2, size))
     }
 
     pub fn u32(&mut self, what: &'static str, at: usize, v: u32) -> Result<()> {
-        self.put(what, at, &v.to_le_bytes())
+        let size = self.0.len();
+        self.0
+            .put_u32_le(what, at, v)
+            .map_err(|e| map_err(e, what, at, 4, size))
     }
 
     pub fn gaps(&mut self, gaps: &[Gap]) -> Result<()> {
@@ -142,23 +137,23 @@ impl Canvas {
         }
         Ok(())
     }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0.into_bytes()
+    }
 }
 
 /// `base + off` as `usize`, checked.
 pub(crate) fn at(what: &'static str, base: usize, off: u32) -> Result<usize> {
-    base.checked_add(off as usize)
-        .ok_or(Error::Offset { what, offset: off })
+    checked_offset(what, base, u64::from(off)).map_err(|_| Error::Offset { what, offset: off })
 }
 
 /// `base + index * stride`, checked.
 pub(crate) fn elem(what: &'static str, base: usize, index: usize, stride: usize) -> Result<usize> {
-    index
-        .checked_mul(stride)
-        .and_then(|o| base.checked_add(o))
-        .ok_or(Error::Offset {
-            what,
-            offset: base as u32,
-        })
+    checked_element(what, base, index, stride).map_err(|_| Error::Offset {
+        what,
+        offset: base as u32,
+    })
 }
 
 /// Round up to a multiple of 4.
@@ -168,12 +163,11 @@ pub(crate) fn align4(v: usize) -> usize {
 
 /// Padding `[from, to)` filled with `byte`, as a gap list.
 pub(crate) fn pad_gap(from: usize, to: usize, byte: u8) -> Vec<Gap> {
-    if to > from {
-        vec![Gap {
-            offset: from as u32,
-            bytes: vec![byte; to - from],
-        }]
-    } else {
-        Vec::new()
-    }
+    UnclaimedGap::fill(from, to, byte)
+        .map(|g| Gap {
+            offset: g.offset as u32,
+            bytes: g.bytes,
+        })
+        .into_iter()
+        .collect()
 }

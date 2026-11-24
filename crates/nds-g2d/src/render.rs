@@ -2,6 +2,7 @@
 //! images, plus PNG encoding.
 
 use formatkit_core::Image;
+use formatkit_pixel::tilemap::{blit_indexed_tile_8x8, IndexedTileBlit};
 use formatkit_pixel::{bgr555_to_rgba, Alpha555Policy};
 
 use crate::character::{Bpp, CharacterData};
@@ -154,6 +155,44 @@ fn palette_stride(bpp: Bpp) -> usize {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn blit_indexed_tile(
+    dst: &mut Image,
+    x: u32,
+    y: u32,
+    indices: &[u8; 64],
+    colors: &[u16],
+    rgba_palette: &[[u8; 4]],
+    palette_base: usize,
+    h_flip: bool,
+    v_flip: bool,
+    opts: PaletteOptions,
+) -> usize {
+    let blit_opts = IndexedTileBlit {
+        h_flip,
+        v_flip,
+        palette_base,
+        transparent_zero: opts.transparent_zero,
+    };
+    if blit_indexed_tile_8x8(
+        &mut dst.rgba,
+        dst.width,
+        dst.height,
+        i64::from(x),
+        i64::from(y),
+        indices,
+        rgba_palette,
+        &blit_opts,
+    )
+    .is_ok()
+    {
+        return 0;
+    }
+    let (px, missing) = render_char(indices, colors, palette_base, opts);
+    blit_char(dst, x, y, &px, h_flip, v_flip);
+    missing
+}
+
 /// Render character data as a sheet. 2D-mapped (and bitmap-layout) data keeps its
 /// declared width; 1D data is laid out `columns` characters per row.
 pub fn render_character_sheet(
@@ -170,21 +209,24 @@ pub fn render_character_sheet(
         }
     };
     let mut img = new_image(cols * 8, rows * 8)?;
+    let rgba_palette: Vec<[u8; 4]> = colors.iter().map(|&c| color_rgba(c)).collect();
     let base = opts.palette * palette_stride(chars.bpp());
     let mut missing_colors = 0;
     for i in 0..(cols * rows).min(count) {
         let Some(ix) = chars.char_indices(i, Some(cols)) else {
             continue;
         };
-        let (px, m) = render_char(&ix, colors, base, opts.colors);
-        missing_colors += m;
-        blit_char(
+        missing_colors += blit_indexed_tile(
             &mut img,
             (i % cols * 8) as u32,
             (i / cols * 8) as u32,
-            &px,
+            &ix,
+            colors,
+            &rgba_palette,
+            base,
             false,
             false,
+            opts.colors,
         );
     }
     Ok(Rendered {
@@ -246,6 +288,7 @@ pub fn render_screen_with_layout(
             let chars = chars.ok_or_else(|| {
                 G2dError::Render("a character-based screen needs character data".into())
             })?;
+            let rgba_palette: Vec<[u8; 4]> = colors.iter().map(|&c| color_rgba(c)).collect();
             let count = chars.char_count();
             let sheet_w = chars.size_in_chars().map(|(w, _)| w);
             let (wc, hc) = (screen.width_chars(), screen.height_chars());
@@ -269,15 +312,17 @@ pub fn render_screen_with_layout(
                         (_, ColorMode::Color256x1) => 0,
                         (_, ColorMode::Color256x16) => e.palette as usize * 256,
                     };
-                    let (px, m) = render_char(&ix, colors, base, opts);
-                    missing_colors += m;
-                    blit_char(
+                    missing_colors += blit_indexed_tile(
                         &mut img,
                         (x * 8) as u32,
                         (y * 8) as u32,
-                        &px,
+                        &ix,
+                        colors,
+                        &rgba_palette,
+                        base,
                         e.h_flip,
                         e.v_flip,
+                        opts,
                     );
                 }
             }

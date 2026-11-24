@@ -2,13 +2,17 @@
 //!
 //! G3D animation blocks are graphs of structures linked by offsets, with shared data
 //! pools and 4-byte alignment padding between them. The typed model keeps every
-//! structure's offset, so the writer places each one back where it was found. Parsing
+//! structure's offset, so the writer places each one back where it was found on a
+//! [`Canvas`] backed by [`formatkit_layout::offset_graph::PlacementCanvas`]. Parsing
 //! records which bytes the typed structures cover ([`Claims`]); any uncovered byte that
-//! is not zero is kept verbatim as [`Residue`] so the write stays byte-identical even
-//! where the layout has slack. On the corpus the residue is expected to be empty: it is
-//! reported by the corpus test as a measure of how much of each file the model explains.
+//! is not zero is extracted via [`formatkit_layout::offset_graph::ClaimedReader`] and
+//! kept verbatim as [`Residue`] so the write stays byte-identical even where the layout
+//! has slack.
 
 use formatkit_core::{Error, Result};
+use formatkit_layout::offset_graph::{
+    checked_offset, ClaimedReader, OverlapPolicy, PlacementCanvas,
+};
 
 /// Bounds-checked reads from a block image (opaque outside this crate).
 pub struct Bytes<'a> {
@@ -66,32 +70,30 @@ impl Claims {
     }
 
     /// The non-zero bytes of `data` outside every claimed range, as runs.
-    pub(crate) fn residue(mut self, data: &[u8]) -> Residue {
-        self.ranges.sort_unstable();
+    pub(crate) fn residue(self, data: &[u8]) -> Residue {
+        let mut reader = ClaimedReader::with_read_limit(data, u64::MAX);
+        for (s, e) in self.ranges {
+            let s = s.min(data.len());
+            let e = e.min(data.len());
+            if e > s {
+                let _ = reader.claim("record", s, e - s);
+            }
+        }
         let mut runs = Vec::new();
-        let mut pos = 0usize;
-        let push_gap = |from: usize, to: usize, runs: &mut Vec<(u32, Vec<u8>)>| {
-            let mut i = from;
-            while i < to {
-                if data[i] == 0 {
+        for gap in reader.gaps() {
+            let mut i = 0;
+            while i < gap.bytes.len() {
+                if gap.bytes[i] == 0 {
                     i += 1;
                     continue;
                 }
                 let s = i;
-                while i < to && data[i] != 0 {
+                while i < gap.bytes.len() && gap.bytes[i] != 0 {
                     i += 1;
                 }
-                runs.push((s as u32, data[s..i].to_vec()));
+                runs.push(((gap.offset + s) as u32, gap.bytes[s..i].to_vec()));
             }
-        };
-        for &(s, e) in &self.ranges {
-            let s = s.min(data.len());
-            if s > pos {
-                push_gap(pos, s, &mut runs);
-            }
-            pos = pos.max(e.min(data.len()));
         }
-        push_gap(pos, data.len(), &mut runs);
         Residue { runs }
     }
 }
@@ -117,28 +119,21 @@ impl Residue {
 
 /// A fixed-size output image that structures are written into at their offsets
 /// (opaque outside this crate).
-pub struct Canvas {
-    pub(crate) buf: Vec<u8>,
-}
+pub struct Canvas(PlacementCanvas);
 
 impl Canvas {
     pub(crate) fn new(len: usize) -> Self {
-        Self { buf: vec![0; len] }
+        Self(PlacementCanvas::new(len, 0, OverlapPolicy::Overwrite))
     }
 
     pub(crate) fn put(&mut self, offset: usize, bytes: &[u8]) -> Result<()> {
-        let end = offset
-            .checked_add(bytes.len())
-            .filter(|&e| e <= self.buf.len())
-            .ok_or_else(|| {
-                Error::Malformed(format!(
-                    "write of {} bytes at {offset:#x} exceeds block of {:#x}",
-                    bytes.len(),
-                    self.buf.len()
-                ))
-            })?;
-        self.buf[offset..end].copy_from_slice(bytes);
-        Ok(())
+        let len = self.0.len();
+        self.0.put("block write", offset, bytes).map_err(|_| {
+            Error::Malformed(format!(
+                "write of {} bytes at {offset:#x} exceeds block of {len:#x}",
+                bytes.len(),
+            ))
+        })
     }
 
     pub(crate) fn u8(&mut self, o: usize, v: u8) -> Result<()> {
@@ -159,13 +154,20 @@ impl Canvas {
         }
         Ok(())
     }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.0.into_bytes()
+    }
 }
 
 /// `offset + len`, both untrusted.
 pub(crate) fn end_of(offset: usize, len: usize) -> Result<usize> {
-    offset
-        .checked_add(len)
-        .ok_or_else(|| Error::Malformed(format!("offset {offset:#x} + {len:#x} overflows")))
+    checked_offset("offset", offset, len as u64)
+        .map_err(|_| Error::Malformed(format!("offset {offset:#x} + {len:#x} overflows")))
 }
 
 /// `count * size` with an explicit ceiling against the containing block.

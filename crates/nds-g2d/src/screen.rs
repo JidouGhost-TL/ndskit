@@ -9,6 +9,8 @@
 //! direct `GXRgb` colors. Text screens wider than 32 characters are stored in
 //! hardware screen-block order; see [`ScreenLayout`].
 
+use formatkit_pixel::tilemap::{ScreenBlockLayout, TextTilemapEntry};
+
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};
 
@@ -125,20 +127,24 @@ pub struct ScreenEntry {
 impl ScreenEntry {
     /// `GX_SCRFMT_TEXT` fields of a stored entry.
     pub fn from_u16(v: u16) -> Self {
+        let e = TextTilemapEntry::from_raw(v);
         Self {
-            char_name: v & 0x03FF,
-            h_flip: v & 0x0400 != 0,
-            v_flip: v & 0x0800 != 0,
-            palette: (v >> 12) as u8,
+            char_name: e.tile,
+            h_flip: e.h_flip,
+            v_flip: e.v_flip,
+            palette: e.palette,
         }
     }
 
     /// `GX_SCRFMT_TEXT(pltt, vf, hf, name)`.
     pub fn to_u16(self) -> u16 {
-        (self.char_name & 0x03FF)
-            | ((self.h_flip as u16) << 10)
-            | ((self.v_flip as u16) << 11)
-            | (((self.palette & 0x0F) as u16) << 12)
+        TextTilemapEntry {
+            tile: self.char_name,
+            h_flip: self.h_flip,
+            v_flip: self.v_flip,
+            palette: self.palette,
+        }
+        .to_raw()
     }
 }
 
@@ -233,11 +239,10 @@ impl ScreenData {
     pub fn entry_index(&self, x: usize, y: usize, layout: ScreenLayout) -> usize {
         let (wc, hc) = (self.width_chars(), self.height_chars());
         match layout {
-            ScreenLayout::Blocks if wc > 32 => {
-                let band = y / 32;
-                let rows = 32.min(hc.saturating_sub(band * 32)).max(1);
-                band * 32 * wc + (x / 32) * 32 * rows + (y % 32) * 32 + x % 32
-            }
+            ScreenLayout::Blocks if wc > 32 => ScreenBlockLayout::new(wc, hc)
+                .ok()
+                .and_then(|l| l.index(x, y))
+                .unwrap_or_else(|| y * wc + x),
             _ => y * wc + x,
         }
     }
