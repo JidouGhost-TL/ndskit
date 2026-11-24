@@ -72,7 +72,17 @@ impl PaletteData {
 
     /// True when `bExtendedPlt` is set (BG/OBJ extended palettes).
     pub fn is_extended(&self) -> bool {
-        self.extended != 0
+        self.extended & 0xFFFF != 0
+    }
+
+    /// The palette-slot mask some converters store in the upper half of `bExtendedPlt`
+    /// (corpus-derived): bit `k` set means the data holds palette number `k`, and the
+    /// stored palettes fill the set bits in order. Read only by
+    /// [`PaletteFile::parse_with`] with relaxed options, and only when the number of set
+    /// bits equals the number of stored palettes; `None` otherwise.
+    pub fn slot_mask(&self) -> Option<u16> {
+        let m = (self.extended >> 16) as u16;
+        (m != 0).then_some(m)
     }
 
     /// Colors per palette for this format: 16 for `PLTT16`, 256 for `PLTT256`, 4 for
@@ -101,7 +111,22 @@ impl PaletteData {
         &self.colors[start..end]
     }
 
-    fn parse(payload: &[u8]) -> Result<Self> {
+    fn parse(payload: &[u8], slot_mask: bool) -> Result<Self> {
+        let p = Self::parse_fields(payload, slot_mask)?;
+        if let Some(m) = p.slot_mask() {
+            let n = p.colors_per_palette().max(1);
+            let palettes = p.colors.len().div_ceil(n);
+            if m.count_ones() as usize != palettes {
+                return Err(G2dError::Field {
+                    what: "PLTT bExtendedPlt",
+                    value: p.extended as u64,
+                });
+            }
+        }
+        Ok(p)
+    }
+
+    fn parse_fields(payload: &[u8], slot_mask: bool) -> Result<Self> {
         need("PLTT", payload, PLTT_SHORT_HEADER)?;
         let format = TexFmt::from_u32(u32_at(payload, 0));
         if let TexFmt::Other(v) = format {
@@ -111,7 +136,7 @@ impl PaletteData {
             });
         }
         let extended = u32_at(payload, 4);
-        if extended > 1 {
+        if extended > 1 && !(slot_mask && extended & 0xFFFF <= 1) {
             return Err(G2dError::Field {
                 what: "PLTT bExtendedPlt",
                 value: extended as u64,
@@ -322,7 +347,10 @@ impl PaletteFile {
                         frame.absorb(&mut payload, sz - avail, b.size);
                     }
                 }
-                blocks.push(PaletteBlock::Palette(PaletteData::parse(&payload)?));
+                blocks.push(PaletteBlock::Palette(PaletteData::parse(
+                    &payload,
+                    !options.is_strict(),
+                )?));
             } else if b.kind.is(&BLOCK_PCMP) {
                 if have_pcmp {
                     return Err(G2dError::DuplicateBlock("PCMP"));
@@ -407,7 +435,18 @@ impl PaletteFile {
     pub fn expanded_colors(&self) -> Vec<u16> {
         let p = self.palette();
         let Some(c) = self.compress_info() else {
-            return p.colors.clone();
+            let Some(m) = p.slot_mask() else {
+                return p.colors.clone();
+            };
+            // Stored palette i goes to the i-th set bit of the slot mask.
+            let n = p.colors_per_palette();
+            let slots: Vec<usize> = (0..16).filter(|k| m >> k & 1 != 0).collect();
+            let mut out = vec![0u16; (slots.last().copied().unwrap_or(0) + 1) * n];
+            for (i, &dst) in slots.iter().enumerate() {
+                let src = p.palette(i);
+                out[dst * n..dst * n + src.len()].copy_from_slice(src);
+            }
+            return out;
         };
         let n = p.colors_per_palette();
         let slots = c.indices.iter().map(|&i| i as usize + 1).max().unwrap_or(0);

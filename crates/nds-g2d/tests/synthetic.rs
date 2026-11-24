@@ -478,3 +478,24 @@ fn direct_color_bitmap_texels() {
     c.character_format = 0;
     assert!(CharacterFile::parse(&CharacterFile::new(c, None).to_bytes()).is_err());
 }
+
+#[test]
+fn palette_slot_mask_is_lenient_and_exact() {
+    // Two 16-color palettes stored for slots 0 and 15 (mask in the upper half).
+    let mut p = PaletteData::new(TexFmt::Pltt16, false, grad_colors(32));
+    p.extended = 0x8001_0000;
+    let bytes = PaletteFile::new(p, None).to_bytes();
+    assert!(PaletteFile::parse(&bytes).is_err());
+    let f = PaletteFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.to_bytes(), bytes);
+    assert_eq!(f.palette().slot_mask(), Some(0x8001));
+    assert!(!f.palette().is_extended());
+    let e = f.expanded_colors();
+    assert_eq!(e.len(), 256);
+    assert_eq!(&e[240..256], f.palette().palette(1));
+    // A mask that does not count the stored palettes is rejected.
+    let mut p = PaletteData::new(TexFmt::Pltt16, false, grad_colors(32));
+    p.extended = 0x0001_0000;
+    let bytes = PaletteFile::new(p, None).to_bytes();
+    assert!(PaletteFile::parse_with(&bytes, &lenient_options()).is_err());
+}
