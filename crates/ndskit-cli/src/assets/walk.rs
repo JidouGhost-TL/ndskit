@@ -408,7 +408,70 @@ impl<'r> Walker<'r> {
             };
             w.add(Src::Rom(s, e - s), place, 0);
         }
+        w.join_split_textures();
         Ok((w, fs))
+    }
+
+    /// Texture files stored in three parts (corpus-derived, one engine): a `BTX0` header
+    /// `<stem>.txhdr` whose `fileSize` counts more than it holds, and in the same directory
+    /// `<stem>.texd…` (texel data, possibly compressed) and `<stem>.plttd` (palette data)
+    /// whose decoded lengths make up exactly the difference. The header object's content
+    /// becomes the three joined in that order (`compression` `join:texd+plttd`, the parts
+    /// named in `container_meta.joined`); the parts keep their own rows.
+    fn join_split_textures(&mut self) {
+        let mut by_name: std::collections::HashMap<(&str, &str), usize> =
+            std::collections::HashMap::new();
+        for (i, o) in self.objs.iter().enumerate() {
+            if o.parent.is_none() {
+                by_name.insert((o.group.as_str(), o.name.as_str()), i);
+            }
+        }
+        let mut joins = Vec::new();
+        for (i, o) in self.objs.iter().enumerate() {
+            if o.parent.is_some() || o.ext != "txhdr" || o.sig != "BTX0" {
+                continue;
+            }
+            let head = o.content.bytes(self.rom);
+            let Some(declared) = head
+                .get(8..12)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            else {
+                continue;
+            };
+            let stem = &o.name[..o.name.len() - ".txhdr".len()];
+            let find = |suffix: &str| {
+                by_name
+                    .get(&(o.group.as_str(), &*format!("{stem}{suffix}")))
+                    .copied()
+            };
+            let Some(texd) = find(".texd")
+                .or_else(|| find(".texd.LZ"))
+                .or_else(|| find(".texd.lz"))
+            else {
+                continue;
+            };
+            let Some(pltt) = find(".plttd") else {
+                continue;
+            };
+            let parts = [i, texd, pltt];
+            let total: usize = parts.iter().map(|&j| self.objs[j].content.len()).sum();
+            if declared as usize != total || head.len() >= total {
+                continue;
+            }
+            joins.push(parts);
+        }
+        for [i, texd, pltt] in joins {
+            let mut buf = Vec::new();
+            for j in [i, texd, pltt] {
+                buf.extend_from_slice(self.objs[j].content.bytes(self.rom));
+            }
+            let n = buf.len();
+            let meta = json!({"joined": [self.objs[texd].path, self.objs[pltt].path]});
+            let o = &mut self.objs[i];
+            o.compression = Some("join:texd+plttd");
+            o.content = Src::Buf(Arc::new(buf), 0, n);
+            o.meta = meta;
+        }
     }
 
     fn banner(&mut self) {
