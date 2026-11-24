@@ -1,10 +1,10 @@
-//! `survey <harvest root>`: parse every file of every group strictly, write it back and
+//! `framed_survey <harvest root>`: parse every file of every group strictly, write it back and
 //! print the tallies (`corpus::survey`).
 
 fn main() {
     let root = std::env::args()
         .nth(1)
-        .expect("usage: survey <harvest root>");
+        .expect("usage: framed_survey <harvest root>");
     for (g, t) in nds_g2d_legacy::corpus::survey(std::path::Path::new(&root)) {
         println!(
             "== {g}: files {} exact {} rejected {} mismatched {}",

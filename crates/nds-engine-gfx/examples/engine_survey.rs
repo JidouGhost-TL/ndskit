@@ -1,4 +1,4 @@
-//! `survey <root> [group…]`: parse every file under `<root>/<group>/<key>/`, write it
+//! `engine_survey <root> [group…]`: parse every file under `<root>/<group>/<key>/`, write it
 //! back, decode it, and print tallies per group (with the first failures).
 
 use std::collections::BTreeMap;
