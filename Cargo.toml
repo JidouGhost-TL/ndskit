@@ -16,6 +16,7 @@ members = [
     "crates/nds-narc",
     "crates/nds-banner",
     "crates/nds-media",
+    "crates/nds-text",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
