@@ -27,6 +27,13 @@
 //! * **Swapped byte-order mark** ([`BYTE_ORDER_MARK_SWAPPED`]): archives (`NARC`) store the
 //!   mark as the bytes `FE FF`, the opposite of other NITRO-System files, while their data
 //!   stays little-endian.
+//! * **Zero byte-order mark** ([`BYTE_ORDER_MARK_ZERO`]): some version 1.0 G2D files store
+//!   `byteOrder = 0x0000`; their data is little-endian like every other DS file
+//!   (corpus-derived; `DataFormatRule.pdf` §3 only defines `0xFEFF`).
+//! * **Missing trailing blocks** ([`ParseOptions::allow_missing_blocks`]): `dataBlocks`
+//!   counts more blocks than the file holds, and the blocks present end exactly at
+//!   `fileSize` (corpus-derived: a writer that declares an optional last block it did not
+//!   write). [`NitroFile::missing_blocks`] reports the shortfall.
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -38,6 +45,9 @@ pub const BYTE_ORDER_LITTLE: u16 = 0xFEFF;
 /// the SDK archiver are stored this way. Callers opt in with
 /// [`ParseOptions::allow_swapped_byte_order`] or [`NitroFile::parse_allowing`].
 pub const BYTE_ORDER_MARK_SWAPPED: u16 = 0xFFFE;
+/// `byteOrder` value `0x0000`, stored by some version 1.0 G2D files whose data is
+/// little-endian. Callers opt in with [`ParseOptions::allow_zero_byte_order`].
+pub const BYTE_ORDER_MARK_ZERO: u16 = 0x0000;
 /// Size of the common file header.
 pub const FILE_HEADER_SIZE: usize = 16;
 /// Size of a data block header.
@@ -232,6 +242,13 @@ pub struct ParseOptions {
     /// The retry must account for every byte up to `fileSize + 8 × dataBlocks` exactly,
     /// otherwise the documented reading (or its error) is returned.
     pub lenient_block_sizes: bool,
+    /// Accept [`BYTE_ORDER_MARK_ZERO`] as well (data read little-endian);
+    /// [`NitroFile::byte_order_zero`] reports it.
+    pub allow_zero_byte_order: bool,
+    /// Accept a `dataBlocks` larger than the number of blocks present when the blocks
+    /// present end exactly at `fileSize` (no byte is left for another block header).
+    /// [`NitroFile::missing_blocks`] reports how many were declared but absent.
+    pub allow_missing_blocks: bool,
 }
 
 impl ParseOptions {
@@ -260,11 +277,33 @@ impl ParseOptions {
         self
     }
 
+    /// Also accept the zero byte-order mark.
+    pub fn with_zero_byte_order(mut self) -> Self {
+        self.allow_zero_byte_order = true;
+        self
+    }
+
+    /// Also accept declared blocks missing at the end of the file.
+    pub fn with_missing_blocks(mut self) -> Self {
+        self.allow_missing_blocks = true;
+        self
+    }
+
+    /// True when no relaxation is enabled (the [`ParseOptions::strict`] reading).
+    pub fn is_strict(&self) -> bool {
+        *self == Self::default()
+    }
+
     fn byte_orders(&self) -> &'static [u16] {
-        if self.allow_swapped_byte_order {
-            &[BYTE_ORDER_LITTLE, BYTE_ORDER_MARK_SWAPPED]
-        } else {
-            &[BYTE_ORDER_LITTLE]
+        match (self.allow_swapped_byte_order, self.allow_zero_byte_order) {
+            (false, false) => &[BYTE_ORDER_LITTLE],
+            (true, false) => &[BYTE_ORDER_LITTLE, BYTE_ORDER_MARK_SWAPPED],
+            (false, true) => &[BYTE_ORDER_LITTLE, BYTE_ORDER_MARK_ZERO],
+            (true, true) => &[
+                BYTE_ORDER_LITTLE,
+                BYTE_ORDER_MARK_SWAPPED,
+                BYTE_ORDER_MARK_ZERO,
+            ],
         }
     }
 }
@@ -366,13 +405,21 @@ impl<'a> NitroFile<'a> {
             header,
             BlockLayout::Sequential,
             BlockSizes::IncludeHeader,
+            false,
         )
     }
 
     /// Parse with opt-in relaxations of the framing rules.
     pub fn parse_with(data: &'a [u8], options: &ParseOptions) -> Result<Self, NitroError> {
         let header = read_header_allowing(data, options.byte_orders())?;
-        let strict = Self::frame(data, header, options.layout, BlockSizes::IncludeHeader);
+        let missing = options.allow_missing_blocks;
+        let strict = Self::frame(
+            data,
+            header,
+            options.layout,
+            BlockSizes::IncludeHeader,
+            missing,
+        );
         if !options.lenient_block_sizes {
             return strict;
         }
@@ -384,7 +431,13 @@ impl<'a> NitroFile<'a> {
                 return strict;
             }
         }
-        match Self::frame(data, header, options.layout, BlockSizes::ExcludeHeader) {
+        match Self::frame(
+            data,
+            header,
+            options.layout,
+            BlockSizes::ExcludeHeader,
+            missing,
+        ) {
             Ok(f) if f.slack().is_empty() => Ok(f),
             _ => strict,
         }
@@ -395,6 +448,7 @@ impl<'a> NitroFile<'a> {
         header: FileHeader,
         layout: BlockLayout,
         sizes: BlockSizes,
+        allow_missing: bool,
     ) -> Result<Self, NitroError> {
         let hs = header.header_size as usize;
         if hs < FILE_HEADER_SIZE || hs > data.len() {
@@ -437,6 +491,9 @@ impl<'a> NitroFile<'a> {
                     });
                 }
                 off = at;
+            }
+            if allow_missing && index > 0 && off == fs && layout == BlockLayout::Sequential {
+                break;
             }
             if off.checked_add(BLOCK_HEADER_SIZE).is_none_or(|e| e > fs) {
                 return Err(NitroError::Truncated {
@@ -510,6 +567,17 @@ impl<'a> NitroFile<'a> {
             .map(Block::end)
             .unwrap_or(self.blocks_start());
         &self.bytes[end..]
+    }
+
+    /// True when the file stores [`BYTE_ORDER_MARK_ZERO`].
+    pub fn byte_order_zero(&self) -> bool {
+        self.header.byte_order == BYTE_ORDER_MARK_ZERO
+    }
+
+    /// Blocks counted by `dataBlocks` but absent (only with
+    /// [`ParseOptions::allow_missing_blocks`]; otherwise always 0).
+    pub fn missing_blocks(&self) -> usize {
+        (self.header.data_blocks as usize).saturating_sub(self.blocks.len())
     }
 
     /// True when the file stores the byte-order mark as [`BYTE_ORDER_MARK_SWAPPED`].
