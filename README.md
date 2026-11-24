@@ -24,7 +24,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-g3d-anim` | G3D animations: BCA0 joint, BTP0 texture pattern, BTA0 texture SRT, BMA0 material color, BVA0 visibility; byte-identical write; JSON per-frame export; glTF animation |
 | `nds-snd` | NITRO-Composer sound data: SDAT archives (symbols, info records, FAT/FILE; list, extract by name, byte-identical repack), SSEQ/SSAR sequence command streams with SMF export, SBNK instrument banks with JSON export |
 | `nds-snd-wave` | SWAV, SWAR and STRM over PCM8/PCM16/IMA-ADPCM; byte-identical write; WAV export with loop points |
-| `ndskit` | Facade re-exporting the format crates |
+| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, font, g3d, g3d_anim, snd, snd_wave}`) |
 | `ndskit-cli` | `ndskit` command-line tool |
 
 ## Usage
@@ -38,6 +38,7 @@ cargo run -p ndskit-cli -- extract game.nds out/ /data/sub   # one file or direc
 cargo run -p ndskit-cli -- dump-static game.nds out/   # header.json, files.jsonl, overlays.json, manifest.json
 cargo run -p ndskit-cli -- unpack-code game.nds out/   # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
 cargo run -p ndskit-cli -- decompress-overlay game.nds 3 ov3.bin [--arm7]
+cargo run -p ndskit-cli -- assets game.nds out/ --verify   # every asset: assets.jsonl, export/, raw/, summary.json
 ```
 
 `dump-static` writes the static research layer: header facts and CRC checks, every file with
@@ -47,6 +48,23 @@ overlay's static-initializer functions, read after expanding compressed overlays
 `unpack-code` writes each executable module as it sits in RAM after loading: the ARM9 static
 module expanded as crt0 does, every overlay expanded as `FS_StartOverlay` does, with load
 addresses and sizes in `code.json` (for import into a disassembler).
+
+`assets` walks the whole image: the banner, every filesystem file, tagged-compressed
+streams (and `.blz` backward-LZ files) expanded, and NARC and SDAT archives recursed into.
+Each object is identified by signature (by extension for the headerless `.nbfp/.nbfc/.nbfs`)
+and decoded by its crate, with neutral exports under `export/` named after the object path:
+PNG palettes, tilesheets, composed screens, cell and animation-frame atlases, textures and
+font sheets; glTF (`.glb`) models, with joint animations attached to a paired model (or a
+standalone `.gltf`); WAV waves and streams; MIDI sequences; JSON for structured data (SDAT
+info, cells, animations as stored keyframes, banks, font metrics) and BDF fonts.
+`assets.jsonl` has one row per object: path, container chain (`{"c":"lz10"}`,
+`{"narc":id}`, `{"sdat":fileId}`), signature, decoder, status, export files, pairing (how
+screens, cells, models and animations were matched to the files they render from, with a
+confidence) and errors; errors never stop the walk. Objects whose bytes are in the ROM
+record their offset; decompressed objects are kept under `raw/`, deduplicated by SHA-256.
+`--verify` re-encodes every decoded object and records whether it is byte-identical.
+`--jobs N` sets decode threads (default up to 4); `--anim-frames` adds per-frame sampled
+joint-animation JSON (large); `--png-level`, `--raw-all`, `--no-raw` tune the output.
 
 Repack (`nds_fs::Repacker`) writes files back into an image. Unmodified files are
 reproduced byte for byte; a modified file stays in place when it fits its slot

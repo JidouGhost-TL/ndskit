@@ -1,6 +1,16 @@
-//! Nintendo DS format toolkit facade.
+//! Nintendo DS format toolkit facade: one dependency that re-exports every format crate.
 #![forbid(unsafe_code)]
 
+pub use nds_banner as banner;
 pub use nds_compress as compress;
+pub use nds_font as font;
 pub use nds_fs as fs;
+pub use nds_g2d as g2d;
+pub use nds_g2d_cell as g2d_cell;
+pub use nds_g3d as g3d;
+pub use nds_g3d_anim as g3d_anim;
+pub use nds_narc as narc;
+pub use nds_nitro as nitro;
 pub use nds_rom as rom;
+pub use nds_snd as snd;
+pub use nds_snd_wave as snd_wave;

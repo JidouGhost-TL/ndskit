@@ -1,0 +1,609 @@
+//! Enumerate every object in a cartridge image: the filesystem files, then whatever they
+//! contain. Tagged-compressed streams are expanded (strict `nds_compress::probe`),
+//! `.blz` files are expanded with the backward codec, and NARC and SDAT archives are
+//! recursed into. Each object records the container chain that leads to it, so it can
+//! be re-derived from the ROM bytes alone.
+
+use std::sync::Arc;
+
+use ndskit::compress::{self, backward, Method, DEFAULT_MAX_OUTPUT};
+use ndskit::fs::{FileKind, FileSystem};
+use serde_json::{json, Value};
+
+/// Deepest container nesting followed.
+pub const MAX_DEPTH: usize = 6;
+
+/// Where an object's bytes live.
+#[derive(Clone)]
+pub enum Src {
+    /// `rom[start..start + len]`.
+    Rom(usize, usize),
+    /// `buf[start..start + len]` of a decoded buffer.
+    Buf(Arc<Vec<u8>>, usize, usize),
+}
+
+impl Src {
+    pub fn bytes<'a>(&'a self, rom: &'a [u8]) -> &'a [u8] {
+        match self {
+            Src::Rom(s, n) => &rom[*s..*s + *n],
+            Src::Buf(b, s, n) => &b[*s..*s + *n],
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Src::Rom(_, n) | Src::Buf(_, _, n) => *n,
+        }
+    }
+
+    /// The sub-range `off..off + len` of this source.
+    fn slice(&self, off: usize, len: usize) -> Src {
+        match self {
+            Src::Rom(s, _) => Src::Rom(s + off, len),
+            Src::Buf(b, s, _) => Src::Buf(b.clone(), s + off, len),
+        }
+    }
+
+    pub fn rom_offset(&self) -> Option<usize> {
+        match self {
+            Src::Rom(s, _) => Some(*s),
+            Src::Buf(..) => None,
+        }
+    }
+}
+
+/// One object: a filesystem file, an archive member, the banner, or the decoded content
+/// of any of those.
+pub struct Obj {
+    /// Display path: the FNT path, then `#<id>[:<name>]` per NARC member and
+    /// `#sdat:<SECTION>/<name>` per SDAT member.
+    pub path: String,
+    /// Relative export path stem (sanitized).
+    pub key: String,
+    /// Steps from the ROM file to this object's stored bytes.
+    pub chain: Vec<Value>,
+    /// Stored bytes (before `compression`).
+    pub stored: Src,
+    /// Compression undone to get `content`.
+    pub compression: Option<&'static str>,
+    pub content: Src,
+    /// Pairing group: the ROM directory for filesystem files, the parent archive for
+    /// members.
+    pub group: String,
+    /// Order within the group (file id or member id), for nearest-neighbour pairing.
+    pub order: usize,
+    /// Leaf name (may be empty for unnamed archive members).
+    pub name: String,
+    pub ext: String,
+    /// Signature in reading order (`NCGR`, `BMD0`, ...), or `hex:xxxxxxxx`, `(empty)`.
+    pub sig: String,
+    /// Index of the containing archive object.
+    pub parent: Option<usize>,
+    /// Extra facts from the container (SDAT record names, bank wave archives).
+    pub meta: Value,
+    /// Problems found while walking (bad archive, failed decompression).
+    pub walk_errors: Vec<String>,
+}
+
+/// Stored-order NITRO-System G2D signatures, by their reading-order names.
+const REVERSED: [(&[u8; 4], &str); 11] = [
+    (b"RLCN", "NCLR"),
+    (b"RPCN", "NCPR"),
+    (b"RGCN", "NCGR"),
+    (b"RBCN", "NCBR"),
+    (b"RCSN", "NSCR"),
+    (b"RECN", "NCER"),
+    (b"RNAN", "NANR"),
+    (b"RCMN", "NMCR"),
+    (b"RAMN", "NMAR"),
+    (b"RNEN", "NENR"),
+    (b"RTFN", "NFTR"),
+];
+
+/// Signature of `data` in reading order.
+pub fn sniff(data: &[u8]) -> String {
+    if data.is_empty() {
+        return "(empty)".into();
+    }
+    if data.len() < 4 {
+        return format!("hex:{}", hex(data));
+    }
+    let m: [u8; 4] = data[..4].try_into().unwrap();
+    for (stored, name) in REVERSED {
+        if &m == stored {
+            return name.to_string();
+        }
+    }
+    if data.starts_with(b"<?xml") || data.starts_with(b"\xef\xbb\xbf<?xml") {
+        return "XML".into();
+    }
+    if m.iter().all(|c| (0x20..0x7F).contains(c)) {
+        return String::from_utf8_lossy(&m).into_owned();
+    }
+    format!("hex:{}", hex(&m))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn ext_of(name: &str) -> String {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    match base.rsplit_once('.') {
+        Some((_, e)) => e.to_ascii_lowercase(),
+        None => String::new(),
+    }
+}
+
+/// One path component made safe for every filesystem.
+pub fn safe_component(s: &str) -> String {
+    let mut out: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() || out == "." || out == ".." {
+        out = format!("_{out}");
+    }
+    if out.len() > 96 {
+        out.truncate(96);
+    }
+    out
+}
+
+fn safe_path(p: &str) -> String {
+    p.split('/')
+        .filter(|c| !c.is_empty())
+        .map(safe_component)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn method_name(tag: u8) -> &'static str {
+    match tag {
+        0x10 => "lz10",
+        0x11 => "lz11",
+        0x24 => "huff4",
+        0x28 => "huff8",
+        0x30 => "rl",
+        0x81 => "diff8",
+        0x82 => "diff16",
+        _ => "tagged",
+    }
+}
+
+/// Cheap plausibility check of a tagged header before running the decoder (same bounds
+/// as the census).
+fn plausible_tagged(data: &[u8]) -> bool {
+    if data.len() < 5 || Method::from_tag(data[0]).is_none() {
+        return false;
+    }
+    let tag = data[0];
+    let mut dest = u32::from_le_bytes([data[1], data[2], data[3], 0]) as usize;
+    let mut hlen = 4;
+    if dest == 0 && matches!(tag, 0x10 | 0x11) && data.len() >= 8 {
+        dest = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
+        hlen = 8;
+    }
+    let n = data.len() - hlen;
+    if dest == 0 || dest > DEFAULT_MAX_OUTPUT || n == 0 {
+        return false;
+    }
+    match tag {
+        0x10 | 0x11 => {
+            let ratio = if tag == 0x10 { 9 } else { 4096 };
+            n <= dest * 9 / 8 + 64 && dest <= n * ratio + 64
+        }
+        0x24 | 0x28 => n >= 6 && dest <= n * 8 * if tag == 0x28 { 2 } else { 1 } + 64,
+        0x30 => n <= dest * 129 / 128 + 64 && dest <= n * 65 + 64,
+        _ => {
+            let unit = if tag == 0x81 { 1 } else { 2 };
+            dest <= n && n <= dest + 32 && dest.is_multiple_of(unit)
+        }
+    }
+}
+
+/// Undo the stored compression of `data`, if any.
+fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8>)> {
+    if ext == "blz" {
+        if let Some(out) = backward::probe(data, DEFAULT_MAX_OUTPUT) {
+            return Some(("blz", out));
+        }
+    }
+    if data.len() > 8 && &data[..4] == b"LZ77" && data[4] == 0x10 {
+        if let Some(out) = compress::probe(&data[4..], DEFAULT_MAX_OUTPUT) {
+            return Some(("LZ77+lz10", out.bytes));
+        }
+    }
+    if plausible_tagged(data) {
+        if let Some(out) = compress::probe(data, DEFAULT_MAX_OUTPUT) {
+            return Some((method_name(data[0]), out.bytes));
+        }
+    }
+    None
+}
+
+/// SDK extension for a signature, used to name unnamed members.
+pub fn sig_ext(sig: &str) -> &'static str {
+    match sig {
+        "NCLR" => "nclr",
+        "NCPR" => "ncpr",
+        "NCGR" => "ncgr",
+        "NCBR" => "ncbr",
+        "NSCR" => "nscr",
+        "NCER" => "ncer",
+        "NANR" => "nanr",
+        "NMCR" => "nmcr",
+        "NMAR" => "nmar",
+        "NENR" => "nenr",
+        "NFTR" => "nftr",
+        "BMD0" => "nsbmd",
+        "BTX0" => "nsbtx",
+        "BCA0" => "nsbca",
+        "BTP0" => "nsbtp",
+        "BTA0" => "nsbta",
+        "BMA0" => "nsbma",
+        "BVA0" => "nsbva",
+        "NARC" => "narc",
+        "SDAT" => "sdat",
+        "SSEQ" => "sseq",
+        "SSAR" => "ssar",
+        "SBNK" => "sbnk",
+        "SWAR" => "swar",
+        "SWAV" => "swav",
+        "STRM" => "strm",
+        _ => "bin",
+    }
+}
+
+pub struct Walker<'r> {
+    pub rom: &'r [u8],
+    pub objs: Vec<Obj>,
+}
+
+/// Everything `add` needs to place one stored blob.
+struct Place {
+    path: String,
+    key: String,
+    chain: Vec<Value>,
+    group: String,
+    order: usize,
+    name: String,
+    parent: Option<usize>,
+    meta: Value,
+}
+
+impl<'r> Walker<'r> {
+    /// Walk the whole image. Filesystem errors are returned; everything below the
+    /// filesystem is recorded on the objects instead.
+    pub fn walk(rom: &'r [u8]) -> Result<(Self, FileSystem), String> {
+        let fs = FileSystem::parse(rom).map_err(|e| e.to_string())?;
+        let mut w = Walker {
+            rom,
+            objs: Vec::new(),
+        };
+        w.banner();
+        for f in fs.files() {
+            let (path, name) = match (&f.kind, &f.path) {
+                (FileKind::Named, Some(p)) => {
+                    (p.clone(), p.rsplit('/').next().unwrap_or(p).to_string())
+                }
+                (FileKind::Unreferenced, _) => (
+                    format!("/<unreferenced>/file_{:04}", f.id),
+                    format!("file_{:04}", f.id),
+                ),
+                _ => continue, // overlays: code, see `ndskit unpack-code`
+            };
+            let (s, e) = (f.start as usize, f.end as usize);
+            if e < s || e > rom.len() {
+                continue;
+            }
+            let dir = path
+                .rsplit_once('/')
+                .map(|(d, _)| d)
+                .unwrap_or("")
+                .to_string();
+            let place = Place {
+                key: safe_path(&path),
+                path,
+                chain: Vec::new(),
+                group: format!("dir:{dir}"),
+                order: f.id as usize,
+                name,
+                parent: None,
+                meta: Value::Null,
+            };
+            w.add(Src::Rom(s, e - s), place, 0);
+        }
+        Ok((w, fs))
+    }
+
+    fn banner(&mut self) {
+        let rom = self.rom;
+        if rom.len() < 0x6C {
+            return;
+        }
+        let off = u32::from_le_bytes(rom[0x68..0x6C].try_into().unwrap()) as usize;
+        if off == 0 || off >= rom.len() {
+            return;
+        }
+        let Some(kind) = ndskit::banner::Kind::sniff(&rom[off..]) else {
+            return;
+        };
+        let len = kind.size().min(rom.len() - off);
+        self.objs.push(Obj {
+            path: "/<banner>".into(),
+            key: "_banner".into(),
+            chain: Vec::new(),
+            stored: Src::Rom(off, len),
+            compression: None,
+            content: Src::Rom(off, len),
+            group: "banner".into(),
+            order: 0,
+            name: "banner".into(),
+            ext: "bnr".into(),
+            sig: "BANNER".into(),
+            parent: None,
+            meta: Value::Null,
+            walk_errors: Vec::new(),
+        });
+    }
+
+    fn add(&mut self, stored: Src, p: Place, depth: usize) {
+        let ext = ext_of(&p.name);
+        let data = stored.bytes(self.rom);
+        let mut walk_errors = Vec::new();
+        let (compression, content) = if depth < MAX_DEPTH {
+            match decompress(data, &ext) {
+                Some((m, out)) => {
+                    let n = out.len();
+                    (Some(m), Src::Buf(Arc::new(out), 0, n))
+                }
+                None => (None, stored.clone()),
+            }
+        } else {
+            (None, stored.clone())
+        };
+        let sig = sniff(content.bytes(self.rom));
+        let key = if p.name.is_empty() {
+            format!("{}.{}", p.key, sig_ext(&sig))
+        } else {
+            p.key
+        };
+        let idx = self.objs.len();
+        self.objs.push(Obj {
+            path: p.path,
+            key,
+            chain: p.chain,
+            stored,
+            compression,
+            content,
+            group: p.group,
+            order: p.order,
+            name: p.name,
+            ext,
+            sig: sig.clone(),
+            parent: p.parent,
+            meta: p.meta,
+            walk_errors: Vec::new(),
+        });
+        if depth + 1 >= MAX_DEPTH {
+            return;
+        }
+        let r = match sig.as_str() {
+            "NARC" => self.narc(idx, depth),
+            "SDAT" => self.sdat(idx, depth),
+            _ => Ok(()),
+        };
+        if let Err(e) = r {
+            walk_errors.push(e);
+        }
+        self.objs[idx].walk_errors.extend(walk_errors);
+    }
+
+    /// The chain prefix for members of object `idx`.
+    fn member_chain(&self, idx: usize) -> Vec<Value> {
+        let o = &self.objs[idx];
+        let mut c = o.chain.clone();
+        if let Some(m) = o.compression {
+            c.push(json!({"c": m}));
+        }
+        c
+    }
+
+    fn narc(&mut self, idx: usize, depth: usize) -> Result<(), String> {
+        let content = self.objs[idx].content.clone();
+        let data = content.bytes(self.rom);
+        let narc = ndskit::narc::Narc::parse(data).map_err(|e| format!("NARC: {e}"))?;
+        let base = narc.image_offset().map_err(|e| format!("NARC: {e}"))?;
+        let members: Vec<(u16, Option<String>, usize, usize)> = narc
+            .members()
+            .map(|m| {
+                (
+                    m.id,
+                    m.path.map(str::to_owned),
+                    m.start as usize,
+                    m.data.len(),
+                )
+            })
+            .collect();
+        let chain = self.member_chain(idx);
+        let (ppath, pkey) = (self.objs[idx].path.clone(), self.objs[idx].key.clone());
+        for (id, name, start, len) in members {
+            let off = base + start;
+            if off + len > content.len() {
+                continue;
+            }
+            let leaf = name
+                .as_deref()
+                .map(|n| n.rsplit('/').next().unwrap_or(n).to_string())
+                .unwrap_or_default();
+            let mut step = json!({"narc": id});
+            if let Some(n) = &name {
+                step["name"] = json!(n);
+            }
+            let mut ch = chain.clone();
+            ch.push(step);
+            let key = match &name {
+                Some(n) => {
+                    let (dir, base) = n
+                        .trim_start_matches('/')
+                        .rsplit_once('/')
+                        .unwrap_or(("", n.trim_start_matches('/')));
+                    let d = safe_path(dir);
+                    let leafk = format!("{id:04}_{}", safe_component(base));
+                    if d.is_empty() {
+                        format!("{pkey}/{leafk}")
+                    } else {
+                        format!("{pkey}/{d}/{leafk}")
+                    }
+                }
+                None => format!("{pkey}/{id:04}"),
+            };
+            let place = Place {
+                path: match &name {
+                    Some(n) => format!("{ppath}#{id}:{n}"),
+                    None => format!("{ppath}#{id}"),
+                },
+                key,
+                chain: ch,
+                group: format!("obj:{idx}"),
+                order: id as usize,
+                name: leaf,
+                parent: Some(idx),
+                meta: Value::Null,
+            };
+            self.add(content.slice(off, len), place, depth + 1);
+        }
+        Ok(())
+    }
+
+    fn sdat(&mut self, idx: usize, depth: usize) -> Result<(), String> {
+        use ndskit::snd::{Sdat, Section};
+        let content = self.objs[idx].content.clone();
+        let data = content.bytes(self.rom);
+        let sdat = Sdat::parse(data).map_err(|e| format!("SDAT: {e}"))?;
+        let offsets = sdat_fat_offsets(data);
+        // Name each file image after the first record that uses it.
+        let entries = sdat.entries();
+        let mut named: Vec<Option<(Section, usize, String)>> = vec![None; sdat.files.len()];
+        for e in &entries {
+            if let Some(fid) = e.file_id {
+                if let Some(slot) = named.get_mut(fid as usize) {
+                    if slot.is_none() {
+                        *slot = Some((e.section, e.index, e.display_name()));
+                    }
+                }
+            }
+        }
+        let wave_arc_names: Vec<Option<String>> = sdat
+            .symbols
+            .as_ref()
+            .map(|s| s.section_names(Section::WaveArc))
+            .unwrap_or_default();
+        let chain = self.member_chain(idx);
+        let (ppath, pkey) = (self.objs[idx].path.clone(), self.objs[idx].key.clone());
+        let mut owned: Option<Arc<Vec<u8>>> = None;
+        for (fid, file) in sdat.files.iter().enumerate() {
+            let (section, rec, name) = match &named[fid] {
+                Some((s, i, n)) => (Some(*s), Some(*i), n.clone()),
+                None => (None, None, format!("FILE_{fid:04}")),
+            };
+            let sec = section.map(|s| s.name()).unwrap_or("FILE");
+            let mut meta =
+                json!({"sdat_file_id": fid, "section": sec, "record": rec, "name": name});
+            if let (Some(Section::Bank), Some(i)) = (section, rec) {
+                if let Some(Some(b)) = sdat.info.banks.get(i) {
+                    let arcs: Vec<Value> = b
+                        .wave_arc_no
+                        .iter()
+                        .map(|&n| {
+                            if n == 0xFFFF {
+                                Value::Null
+                            } else {
+                                json!({"index": n, "name": wave_arc_names.get(n as usize).cloned().flatten()})
+                            }
+                        })
+                        .collect();
+                    meta["wave_arcs"] = json!(arcs);
+                }
+            }
+            if let (Some(Section::SeqArc), Some(i)) = (section, rec) {
+                if let Some(names) = sdat.seq_arc_names(i) {
+                    meta["seq_names"] = json!(names);
+                }
+            }
+            let src = match offsets.as_ref().and_then(|o| o.get(fid).copied()) {
+                Some((off, len))
+                    if len == file.data.len()
+                        && off + len <= content.len()
+                        && &data[off..off + len] == file.data.as_slice() =>
+                {
+                    content.slice(off, len)
+                }
+                _ => {
+                    // Fall back to the parsed copy (concatenated into one buffer).
+                    let buf = owned.get_or_insert_with(|| {
+                        Arc::new(
+                            sdat.files
+                                .iter()
+                                .flat_map(|f| f.data.iter().copied())
+                                .collect(),
+                        )
+                    });
+                    let start: usize = sdat.files[..fid].iter().map(|f| f.data.len()).sum();
+                    Src::Buf(buf.clone(), start, file.data.len())
+                }
+            };
+            let ext = section.and_then(|s| s.file_extension()).unwrap_or("bin");
+            let leaf = format!("{name}.{ext}");
+            let mut ch = chain.clone();
+            ch.push(json!({"sdat": fid, "name": format!("{sec}/{name}")}));
+            let place = Place {
+                path: format!("{ppath}#sdat:{sec}/{name}"),
+                key: format!(
+                    "{pkey}/{}/{fid:04}_{}",
+                    safe_component(sec),
+                    safe_component(&leaf)
+                ),
+                chain: ch,
+                group: format!("obj:{idx}"),
+                order: fid,
+                name: leaf,
+                parent: Some(idx),
+                meta,
+            };
+            self.add(src, place, depth + 1);
+        }
+        Ok(())
+    }
+}
+
+/// `(offset, size)` of every FAT entry (`NNSSndArcFat`, `nnsys/snd/sndarc.h`): the
+/// header's `fatOffset` at 0x20, then `count` 16-byte `NNSSndArcFileInfo` records.
+/// Read here only to locate member bytes inside the archive.
+fn sdat_fat_offsets(d: &[u8]) -> Option<Vec<(usize, usize)>> {
+    let u32_at = |o: usize| -> Option<usize> {
+        d.get(o..o + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+    };
+    let fat = u32_at(0x20)?;
+    if d.get(fat..fat + 4)? != b"FAT " {
+        return None;
+    }
+    let count = u32_at(fat + 8)?;
+    if count > 0x10_0000 {
+        return None;
+    }
+    (0..count)
+        .map(|i| {
+            let e = fat + 12 + 16 * i;
+            Some((u32_at(e)?, u32_at(e + 4)?))
+        })
+        .collect()
+}

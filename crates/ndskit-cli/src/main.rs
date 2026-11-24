@@ -1,6 +1,7 @@
 //! `ndskit` command line.
 #![forbid(unsafe_code)]
 
+mod assets;
 mod dump;
 mod unpack;
 
@@ -16,7 +17,8 @@ const USAGE: &str = "usage:
   ndskit extract <rom.nds> <outdir> [path]
   ndskit dump-static <rom.nds> <outdir>
   ndskit unpack-code <rom.nds> <outdir>
-  ndskit decompress-overlay <rom.nds> <overlay-id> <out.bin> [--arm7]";
+  ndskit decompress-overlay <rom.nds> <overlay-id> <out.bin> [--arm7]
+  ndskit assets <rom.nds> <outdir> [--verify] [--jobs N] [--png-level 1-10] [--anim-frames] [--raw-all|--no-raw]";
 
 /// `writeln!` into a `String` (infallible).
 macro_rules! outln {
@@ -232,6 +234,7 @@ fn main() -> ExitCode {
         [cmd, path, id, out, flag] if cmd == "decompress-overlay" && flag == "--arm7" => {
             decompress_overlay(path, id, out, Processor::Arm7)
         }
+        [cmd, path, out, rest @ ..] if cmd == "assets" => assets::run(path, out, rest),
         _ => Err(USAGE.to_string()),
     };
     match result {
