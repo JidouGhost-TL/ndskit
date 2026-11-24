@@ -14,3 +14,6 @@ nds-nitro.workspace = true
 nds-g2d.workspace = true
 nds-g3d.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+formatkit-corpus-test.workspace = true

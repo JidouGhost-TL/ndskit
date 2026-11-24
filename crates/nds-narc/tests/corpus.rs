@@ -1,127 +1,193 @@
-//! Optional sweep over real archives (never committed):
-//! `NDSKIT_NARC_SAMPLES=<dir of .narc>` (decompressed archives, e.g. from the
-//! `harvest` example).
+//! Golden-corpus tests over real NARC archives (see `CONVENTIONS.md`, "Corpus tests").
 //!
-//! For every archive: strict parse; byte-identical re-serialization; every file
-//! readable with a safe extract path; the canonical layout detected and an unmodified
-//! [`Repacker`] build byte-identical whenever it is; and a repack that grows file 0
-//! keeps every other file and every name. Counts and failures are printed; any
-//! failure fails the test.
+//! - `nitro-narc`: one uncompressed archive per sample.
+//! - `nitro-narc-blz`: one archive stored with backward (BLZ) compression; the digest
+//!   decodes it first and then digests the archive inside.
+//!
+//! The archive digest records the header fields, member names and sizes, the
+//! name-table layout, framing slack, the detected canonical layout and whether an
+//! unmodified repack reproduces it, whether a repack that grows file 0 keeps every
+//! other file and name, and whether the archive writes back byte-identically. Skips
+//! unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use nds_narc::{NameTableLayout, Narc, Repacker};
+use formatkit_corpus_test::{archive_digest, hash_bytes, with_file_hash, Args, Digest};
+use nds_compress::{backward, DEFAULT_MAX_OUTPUT};
+use nds_narc::{NameTableLayout, Narc, Repacker, TailPolicy};
+use serde_json::{json, Value};
+
+fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
+    formatkit_core::Error::Malformed(format!("{what}: {e}"))
+}
+
+fn narc_json(data: &[u8], coverage: &mut BTreeSet<String>) -> formatkit_core::Result<Value> {
+    let narc = Narc::parse(data).map_err(|e| malformed("parse", e))?;
+    let out = narc.to_bytes().map_err(|e| malformed("write", e))?;
+    let roundtrip_ok = out == data;
+    if !roundtrip_ok {
+        coverage.insert("roundtrip:differs".into());
+    }
+    coverage.insert(format!("byte-order:{:#06x}", narc.byte_order));
+    coverage.insert(if narc.has_names() { "names:present" } else { "names:absent" }.into());
+    if narc.is_empty() {
+        coverage.insert("archive:empty".into());
+    }
+    if let NameTableLayout::Raw(_) = narc.fnt_layout {
+        coverage.insert("name-table:non-canonical".into());
+    }
+    if !narc.header_extension.is_empty() {
+        coverage.insert("header:extension".into());
+    }
+    if narc.fat_reserved != 0 {
+        coverage.insert("fat:reserved-nonzero".into());
+    }
+    if !narc.trailing.is_empty() {
+        coverage.insert("framing:trailing".into());
+    }
+    if !narc.slack.is_empty() {
+        coverage.insert("framing:slack".into());
+    }
+    if narc.dirs().len() > 1 {
+        coverage.insert("names:subdirectories".into());
+    }
+
+    let mut paths_ok = true;
+    for m in narc.members() {
+        if narc.extract_path(m.id).is_err() {
+            paths_ok = false;
+        }
+    }
+    if !paths_ok {
+        coverage.insert("extract-path:refused".into());
+    }
+
+    let (layout, repack_identical) = match narc.detect_layout() {
+        Some(l) => {
+            coverage.insert(format!("layout:align-{}", l.alignment));
+            coverage.insert(format!("layout:padding-{:#04x}", l.padding));
+            coverage.insert(format!(
+                "layout:tail-{}",
+                match l.tail {
+                    TailPolicy::Aligned => "aligned",
+                    TailPolicy::Unpadded => "unpadded",
+                }
+            ));
+            let rebuilt = Repacker::new(&narc)
+                .build()
+                .and_then(|n| n.to_bytes())
+                .map_err(|e| malformed("repack", e))?;
+            let identical = rebuilt == data;
+            if !identical {
+                coverage.insert("repack:differs".into());
+            }
+            (
+                json!({
+                    "alignment": l.alignment,
+                    "padding": l.padding,
+                    "tail": format!("{:?}", l.tail),
+                    "byte_order": l.byte_order,
+                }),
+                Some(identical),
+            )
+        }
+        None => {
+            coverage.insert("layout:not-canonical".into());
+            (Value::Null, None)
+        }
+    };
+
+    let grown_keeps_others = if narc.is_empty() {
+        None
+    } else {
+        let file0 = narc
+            .file(0)
+            .ok_or_else(|| malformed("member", "file 0 missing"))?;
+        let mut grown = file0.to_vec();
+        grown.extend_from_slice(&[0x5A; 5]);
+        let mut r = Repacker::new(&narc);
+        r.replace(0, grown.clone())
+            .map_err(|e| malformed("grow", e))?;
+        let m = r.build().map_err(|e| malformed("grown repack", e))?;
+        let n = narc.len() as u16;
+        Some(
+            m.file(0) == Some(&grown[..])
+                && (1..n).all(|id| m.file(id) == narc.file(id))
+                && (0..n).all(|id| m.path(id) == narc.path(id)),
+        )
+    };
+    if grown_keeps_others == Some(false) {
+        coverage.insert("grow:disturbs-others".into());
+    }
+
+    let names: Vec<String> = narc
+        .members()
+        .map(|m| m.path.map_or_else(|| format!("#{}", m.id), str::to_owned))
+        .collect();
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let sizes: Vec<u64> = narc.members().map(|m| m.data.len() as u64).collect();
+    let mut image = formatkit_corpus_test::HashStream::new();
+    for m in narc.members() {
+        image.update(m.data);
+    }
+    Ok(json!({
+        "roundtrip_ok": roundtrip_ok,
+        "byte_order": narc.byte_order,
+        "version": narc.version,
+        "files": narc.len(),
+        "dirs": narc.dirs().len(),
+        "members": archive_digest(&name_refs, &sizes),
+        "members_content_hash": image.finish(),
+        "slack": narc.slack.len(),
+        "trailing": narc.trailing.len(),
+        "extract_paths_ok": paths_ok,
+        "layout": layout,
+        "unmodified_repack_identical": repack_identical,
+        "grown_repack_keeps_others": grown_keeps_others,
+    }))
+}
+
+fn with_coverage(
+    mut v: Value,
+    coverage: BTreeSet<String>,
+    bytes: &[u8],
+) -> formatkit_core::Result<Value> {
+    v["coverage"] = json!(coverage);
+    with_file_hash(v, bytes)
+}
+
+struct NarcSubject;
+
+impl Digest for NarcSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        let mut coverage = BTreeSet::new();
+        let v = narc_json(bytes, &mut coverage)?;
+        with_coverage(v, coverage, bytes)
+    }
+}
+
+struct NarcBlzSubject;
+
+impl Digest for NarcBlzSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        let decoded =
+            backward::decode(bytes, DEFAULT_MAX_OUTPUT).map_err(|e| malformed("backward", e))?;
+        let footer = backward::Footer::parse(bytes).map_err(|e| malformed("footer", e))?;
+        let mut coverage = BTreeSet::from(["compression:backward".to_owned()]);
+        let mut v = narc_json(&decoded, &mut coverage)?;
+        v["decoded_len"] = json!(decoded.len());
+        v["decoded_hash"] = json!(hash_bytes(&decoded));
+        v["footer_hash"] = json!(hash_bytes(&footer.to_bytes()));
+        with_coverage(v, coverage, bytes)
+    }
+}
 
 #[test]
-fn narc_sweep() {
-    let Ok(dir) = std::env::var("NDSKIT_NARC_SAMPLES") else {
-        return;
-    };
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("narc"))
-        .collect();
-    paths.sort();
-    assert!(
-        !paths.is_empty(),
-        "NDSKIT_NARC_SAMPLES set but no .narc files"
-    );
+fn nitro_narc_matches_spec() {
+    formatkit_corpus_test::run_dir("nitro-narc", &NarcSubject);
+}
 
-    let mut stats: BTreeMap<String, usize> = BTreeMap::new();
-    let mut bump = |k: String| *stats.entry(k).or_default() += 1;
-    let mut failures = Vec::new();
-    let (mut files, mut parsed, mut identical, mut canonical, mut repacked) = (0, 0, 0, 0, 0);
-
-    for p in &paths {
-        let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        let data = std::fs::read(p).unwrap();
-        let narc = match Narc::parse(&data) {
-            Ok(n) => n,
-            Err(e) => {
-                failures.push(format!("{name}: parse: {e}"));
-                continue;
-            }
-        };
-        parsed += 1;
-        files += narc.len();
-        match narc.to_bytes() {
-            Ok(b) if b == data => identical += 1,
-            Ok(_) => {
-                failures.push(format!("{name}: re-serialization differs"));
-                continue;
-            }
-            Err(e) => {
-                failures.push(format!("{name}: write: {e}"));
-                continue;
-            }
-        }
-        for m in narc.members() {
-            if let Err(e) = narc.extract_path(m.id) {
-                failures.push(format!("{name}: file {}: {e}", m.id));
-            }
-        }
-        bump(format!("byte order {:#06x}", narc.byte_order));
-        bump(if narc.has_names() {
-            "named".into()
-        } else {
-            "unnamed".into()
-        });
-        if let NameTableLayout::Raw(_) = narc.fnt_layout {
-            bump("non-canonical name table".into());
-        }
-        if !narc.trailing.is_empty() {
-            bump("bytes after fileSize".into());
-        }
-        if !narc.slack.is_empty() {
-            bump("slack inside fileSize".into());
-        }
-        match narc.detect_layout() {
-            Some(layout) => {
-                canonical += 1;
-                bump(format!(
-                    "layout align {} pad {:#04x} tail {:?}",
-                    layout.alignment, layout.padding, layout.tail
-                ));
-                match Repacker::new(&narc).build().and_then(|n| n.to_bytes()) {
-                    Ok(b) if b == data => repacked += 1,
-                    Ok(_) => failures.push(format!("{name}: unmodified repack differs")),
-                    Err(e) => failures.push(format!("{name}: repack: {e}")),
-                }
-            }
-            None => bump("layout not canonical".into()),
-        }
-        if !narc.is_empty() {
-            let mut grown = narc.file(0).unwrap().to_vec();
-            grown.extend_from_slice(&[0x5A; 5]);
-            let mut r = Repacker::new(&narc);
-            r.replace(0, grown.clone()).unwrap();
-            match r.build() {
-                Ok(m) => {
-                    let ok = m.file(0) == Some(&grown[..])
-                        && (1..narc.len() as u16).all(|id| m.file(id) == narc.file(id))
-                        && (0..narc.len() as u16).all(|id| m.path(id) == narc.path(id));
-                    if !ok {
-                        failures.push(format!("{name}: grown repack changed other files"));
-                    }
-                }
-                Err(e) => failures.push(format!("{name}: grown repack: {e}")),
-            }
-        }
-    }
-
-    eprintln!(
-        "NARC sweep: {} archives ({files} files): {parsed} parsed, {identical} \
-         byte-identical, {canonical} in canonical layout, {repacked} identical after \
-         unmodified repack; {} failures",
-        paths.len(),
-        failures.len()
-    );
-    for (k, v) in &stats {
-        eprintln!("  {v:>6}  {k}");
-    }
-    for f in failures.iter().take(50) {
-        eprintln!("  FAIL {f}");
-    }
-    assert!(failures.is_empty(), "{} NARC failures", failures.len());
+#[test]
+fn nitro_narc_blz_matches_spec() {
+    formatkit_corpus_test::run_dir("nitro-narc-blz", &NarcBlzSubject);
 }

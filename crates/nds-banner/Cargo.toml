@@ -13,3 +13,6 @@ formatkit-codec.workspace = true
 formatkit-pixel.workspace = true
 nds-rom.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+formatkit-corpus-test.workspace = true

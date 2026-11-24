@@ -1,0 +1,98 @@
+# ndskit conventions
+
+## Corpus tests
+
+Real-data validation runs against a caller-managed corpus directory outside the
+repository. The repository holds the tests; the corpus holds the samples and
+their golden digests.
+
+- **Never invoke a real-corpus suite with `cargo test` directly.** Use
+  `tools/run-corpus-safe.sh` with `FORMATKIT_CORPUS_DIR` set. The wrapper holds
+  a per-user cross-worktree lock, forces one Cargo job and one Rust test
+  thread, lowers CPU/I/O priority, applies a hard timeout, and kills the entire
+  process group if its terminal or tool session is interrupted. The harness
+  refuses a configured corpus outside the wrapper.
+- The shared harness (`formatkit-corpus-test`) reads `FORMATKIT_CORPUS_DIR`,
+  `FORMATKIT_CORPUS_REQUIRED`, `FORMATKIT_CORPUS_WRITE` and
+  `FORMATKIT_CORPUS_MANIFEST_SHA256`. Tests use only these names; no crate
+  defines its own sample variable. Unset `FORMATKIT_CORPUS_DIR` → every corpus
+  test skips, so a fresh clone and CI never need a corpus.
+- One mechanism. Each corpus subdirectory is self-describing: a `spec.json` in
+  `$FORMATKIT_CORPUS_DIR/<key>/` lists its sample files and each file's
+  expected golden digest. A crate implements `formatkit_corpus_test::Digest`
+  for one view of its format and calls
+  `formatkit_corpus_test::run_dir("<key>", &Subject)`; the runner reads the
+  spec, digests each listed sample, and deep-compares to `expect`.
+- Keys name a format or a view of one, never a source: `nitro-nclr`,
+  `nitro-bg-render`, `snd-swar`, `tagged-lz10`, `rom-filesystem`. One handler
+  per subdirectory: a key maps to exactly one `Digest`. A test that needs a
+  different view of the same bytes uses its own key.
+- The digest is canonical, deterministic JSON: parsed fields, `roundtrip_ok`
+  where a format round-trips, and content hashes
+  (`formatkit_corpus_test::hash_bytes`) of decoded output — pixels, PCM, MIDI
+  bytes, decompressed payloads. Thresholds and cross-file references collapse
+  into exact golden equality; there are no ad-hoc asserts.
+- Every digest carries a sorted, non-empty `coverage` array of format-behaviour
+  atoms: variants, flags, bit depth, mapping mode, codec, framing quirks,
+  `roundtrip:differs`. Atoms describe the bytes, never where they came from.
+- Decode parameters a file cannot carry itself (dimensions, a partner file, a
+  documented reference value to check against) come from the spec entry's
+  `args`, read via `Args`. Multi-file subjects name their companions in
+  `args.curation_files` and read each companion by its role name in `args`.
+- A digest returns an error for input outside its view; it never panics. In
+  write mode an error moves a candidate into the spec's `excluded` map with the
+  error as its reason.
+- The Rust test names no sample files and no sources; filenames live only in
+  `spec.json`. Tracked code, tests, docs and commit messages name no game,
+  title, product code or local path, and quote no population counts.
+- `FORMATKIT_CORPUS_WRITE=1` **enrolls as well as regenerates**: it creates a
+  missing `spec.json` and adds any sample the spec does not list. A file
+  already listed is a **contract** — a digest failure there stays fatal even
+  under write. A file not yet listed is a **candidate**: if it does not digest,
+  it lands in `excluded` with the error. Review that map.
+- Read mode requires every file present to be in `samples` or `excluded`;
+  required mode fails on a file in neither.
+- `spec.json`, `manifest.json` and `versions.json` are harness bookkeeping, per
+  `formatkit_corpus::is_sample_name`.
+
+### Building a corpus
+
+1. **Survey.** Gather candidates for one key into a disposable staging
+   directory `<staging>/<survey>/<key>/` and run
+   `FORMATKIT_CORPUS_DIR=<staging>/<survey> FORMATKIT_CORPUS_WRITE=1 tools/run-corpus-safe.sh -p <crate> --test corpus`.
+   Multi-file candidates need their `args` written into a skeleton
+   `spec.json` first.
+2. **Curate.**
+   `python3 tools/curate-corpus.py <staging>/<survey>/<key> --output <candidates>/<key> --report <reports>/<key>.json`
+   exact-deduplicates the survey and selects a deterministic, byte-efficient
+   subset preserving the complete coverage-atom union plus the smallest and
+   largest sample. `--no-boundaries` drops the size boundaries for a key where
+   size does not select behaviour. The curator refuses a non-empty destination.
+3. **Promote.** Validate the candidate directory in required mode, then move it
+   under the promoted corpus root.
+4. **Verify.**
+   `FORMATKIT_CORPUS_REQUIRED=1 tools/run-corpus-safe.sh -p <crate> --test corpus`
+   re-digests every enrolled file.
+
+## Corpus tests must not pass vacuously
+
+- `FORMATKIT_CORPUS_REQUIRED=1` turns "no corpus" from a skip into a failure,
+  and a key that inspected no samples into a failure. Its guard lives inside
+  `run_dir`, so a test that walks the corpus itself must route through
+  `formatkit_corpus_test::corpus_root(what)`, never `formatkit_corpus::dir()`.
+  Sidecar reads in multi-file digests go through `corpus_root` too.
+- Sample floors are per key, not aggregate: each key has its own test, so one
+  format's samples vanishing fails that test even when the rest stay green.
+
+## What a round-trip test does and does not prove
+
+A byte-identical rewrite of a container that keeps its skeleton and splices
+member bodies back in also succeeds when the parser mislocated its members —
+it puts the wrong bytes in the wrong holes and lands on the original. Any error
+symmetric between parse and emit cancels.
+
+Read `roundtrip_ok` as "we can rewrite this file without damaging it", not as
+"we understood this format". The digests add teeth by hashing *decoded*
+output — rendered pixels, decoded PCM, exported MIDI, decompressed payloads —
+which a symmetric framing error does not reproduce, and repack checks that
+grow one member and demand every other member stays unchanged.

@@ -238,25 +238,4 @@ mod tests {
             Err(HeaderError::Truncated { len: 16 })
         ));
     }
-
-    /// Optional sweep over real dumps: `NDSKIT_SAMPLES=<dir of .nds>` (never committed).
-    #[test]
-    fn sample_roms_have_valid_headers() {
-        let Ok(dir) = std::env::var("NDSKIT_SAMPLES") else {
-            return;
-        };
-        let mut seen = 0;
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().and_then(|e| e.to_str()) != Some("nds") {
-                continue;
-            }
-            let image = std::fs::read(&path).unwrap();
-            let h = Header::parse(&image).unwrap();
-            assert!(h.header_crc16_ok, "{}: header CRC", path.display());
-            assert!(h.logo_crc16_ok, "{}: logo CRC", path.display());
-            seen += 1;
-        }
-        assert!(seen > 0, "NDSKIT_SAMPLES set but no .nds files found");
-    }
 }
