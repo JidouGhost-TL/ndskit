@@ -29,7 +29,14 @@ fn narc_json(data: &[u8], coverage: &mut BTreeSet<String>) -> formatkit_core::Re
         coverage.insert("roundtrip:differs".into());
     }
     coverage.insert(format!("byte-order:{:#06x}", narc.byte_order));
-    coverage.insert(if narc.has_names() { "names:present" } else { "names:absent" }.into());
+    coverage.insert(
+        if narc.has_names() {
+            "names:present"
+        } else {
+            "names:absent"
+        }
+        .into(),
+    );
     if narc.is_empty() {
         coverage.insert("archive:empty".into());
     }
