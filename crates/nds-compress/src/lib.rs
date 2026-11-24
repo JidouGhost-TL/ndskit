@@ -98,6 +98,7 @@ pub fn probe(input: &[u8], max_output: usize) -> Option<DecodeOutcome> {
 }
 
 pub mod backward;
+pub mod lz;
 pub mod wrapped;
 
 /// Re-encode `data` with the method (and parameter) named by `tag`, the first byte of

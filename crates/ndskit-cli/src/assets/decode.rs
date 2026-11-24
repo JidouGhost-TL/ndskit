@@ -34,6 +34,8 @@ pub struct Outcome {
     pub errors: Vec<String>,
     pub verified: Option<bool>,
     pub verify_note: Option<String>,
+    /// The re-encoded bytes, kept when [`Opts::keep_written`] is set.
+    pub written: Option<Vec<u8>>,
     pub info: Value,
     pub pairing: Value,
 }
@@ -116,6 +118,13 @@ pub(super) fn verify(
     if !ctx.opts.verify {
         return;
     }
+    let written = match written {
+        Ok(w) if ctx.opts.keep_written => {
+            out.written = Some(w.clone());
+            Ok(w)
+        }
+        other => other,
+    };
     match written {
         Ok(w) if w == original => out.verified = Some(true),
         Ok(w) => {

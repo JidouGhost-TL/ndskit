@@ -284,7 +284,7 @@ fn word(b: &[u8], at: usize) -> Option<u32> {
 
 /// Locate the ARM9 module parameters of a binary loaded at `ram_address`: via the ROM
 /// trailer that follows the ARM9 binary (`trailer` = the bytes right after it; word 0 is
-/// `0x2106C0DE`, word 1 the block's offset) when present, else by scanning the binary for
+/// `0xDEC00621` (the bytes `21 06 C0 DE`, as at block + 0x1C), word 1 the block's offset) when present, else by scanning the binary for
 /// the magic pair at block + 0x1C. A candidate must also look like a real block (ordered
 /// RAM addresses at or above `ram_address`, a packed end inside the binary), which rejects
 /// non-SDK binaries that merely contain the magic.
@@ -310,7 +310,7 @@ pub fn find_module_params(arm9: &[u8], trailer: &[u8], ram_address: u32) -> Opti
             compressed_end: f[5],
         })
     };
-    if word(trailer, 0) == Some(MODULE_PARAMS_MAGIC[1]) {
+    if word(trailer, 0) == Some(MODULE_PARAMS_MAGIC[0]) {
         if let Some(p) = word(trailer, 4).and_then(|o| at_offset(o as usize)) {
             return Some(p);
         }
@@ -356,14 +356,56 @@ pub fn decode_arm9(
     Ok(Some(out))
 }
 
+/// Match-selection rules of a backward encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncodeRules {
+    /// Allow a copy longer than its distance (reading bytes the same copy writes).
+    pub overlap: bool,
+    /// Candidates examined per position (`None`: every one in the window).
+    pub chain: Option<usize>,
+    /// Where the packed part starts when several token boundaries give the same
+    /// smallest stored size: `true` packs the whole image when that is one of them, and
+    /// otherwise keeps the boundary with the fewest tokens (the longest raw prefix);
+    /// `false` always keeps the one with the most tokens.
+    pub earliest_cut: bool,
+}
+
+impl EncodeRules {
+    /// [`encode`]'s rules: overlapping copies, a 128-candidate search.
+    pub const DEFAULT: Self = Self {
+        overlap: true,
+        chain: Some(128),
+        earliest_cut: false,
+    };
+    /// The rules of the shipped compressed overlays and static modules we compared
+    /// (corpus-derived, see [`encode_with`]): greedy longest match over the whole
+    /// window, nearest distance on ties, no copy longer than its distance, and the
+    /// earliest cut.
+    pub const SHIPPED: Self = Self {
+        overlap: false,
+        chain: None,
+        earliest_cut: true,
+    };
+}
+
 /// Pack `data` so that [`decode`] restores it, choosing the longest packed suffix that
 /// can be expanded in place. Returns `None` when packing would not shrink the data. The
 /// output is valid but not byte-identical to Nintendo's tool.
 pub fn encode(data: &[u8]) -> Option<Vec<u8>> {
+    encode_with(data, EncodeRules::DEFAULT)
+}
+
+/// [`encode`] under explicit match-selection rules. With [`EncodeRules::SHIPPED`] the
+/// token choice follows our reading of shipped streams (no official description): at
+/// each position the longest match whose length does not exceed its distance, the
+/// nearest such distance on ties, a literal below 3 bytes; the packed part is the whole
+/// image when that expands in place with the most saving, else it starts at the first
+/// token boundary that achieves the most saving.
+pub fn encode_with(data: &[u8], rules: EncodeRules) -> Option<Vec<u8>> {
     const MIN: usize = 3;
     const MAX_LEN: usize = 18;
     const MAX_DIST: usize = 4098;
-    const CHAIN: usize = 128;
+    let chain_limit = rules.chain.unwrap_or(usize::MAX);
     let n = data.len();
     // Work on the reversed data so that the decoder's output order is forward.
     let r: Vec<u8> = data.iter().rev().copied().collect();
@@ -395,20 +437,21 @@ pub fn encode(data: &[u8]) -> Option<Vec<u8>> {
         if k + MIN <= n {
             let mut cand = head[hash(k)];
             let mut steps = 0;
-            while cand != usize::MAX && steps < CHAIN {
+            while cand != usize::MAX && steps < chain_limit {
                 let dist = k - cand;
                 if dist > MAX_DIST {
                     break;
                 }
                 if dist >= MIN {
-                    let max = MAX_LEN.min(n - k);
+                    let full = MAX_LEN.min(n - k);
+                    let max = if rules.overlap { full } else { full.min(dist) };
                     let mut l = 0;
                     while l < max && r[cand + l] == r[k + l] {
                         l += 1;
                     }
                     if l > best_len {
                         (best_len, best_dist) = (l, dist);
-                        if l == max {
+                        if l == full {
                             break;
                         }
                     }
@@ -440,9 +483,14 @@ pub fn encode(data: &[u8]) -> Option<Vec<u8>> {
     let mut max_gain = 0isize;
     for (j, &(s, k)) in marks.iter().enumerate() {
         let gain = k as isize - s as isize;
-        if gain >= max_gain {
+        if gain > max_gain || (gain == max_gain && !rules.earliest_cut) {
             best = j;
             max_gain = gain;
+        }
+    }
+    if let Some(&(s, k)) = marks.last() {
+        if k as isize - s as isize == max_gain {
+            best = marks.len() - 1;
         }
     }
     let (s, k) = marks[best];
@@ -646,7 +694,7 @@ mod tests {
         put(&mut arm9, off + 0x1C, MODULE_PARAMS_MAGIC[0]);
         put(&mut arm9, off + 0x20, MODULE_PARAMS_MAGIC[1]);
         let mut trailer = vec![0u8; 12];
-        put(&mut trailer, 0, MODULE_PARAMS_MAGIC[1]);
+        put(&mut trailer, 0, MODULE_PARAMS_MAGIC[0]);
         put(&mut trailer, 4, off as u32);
         let p = find_module_params(&arm9, &trailer, 0x0200_0000).unwrap();
         assert_eq!(p.offset, off);

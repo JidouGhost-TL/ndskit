@@ -13,7 +13,7 @@ Nintendo DS cartridge images and their contents. Built on
 |---|---|
 | `nds-rom` | Checked cartridge header: fields, header/logo CRC-16, release identity |
 | `nds-fs` | Cartridge filesystem: FAT, FNT name tree, ARM9/ARM7 overlay tables, extract, byte-identical repack |
-| `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; the backward codec of compressed overlays and the ARM9 static module (decode, probe, encode); `nds-fs` decompressor |
+| `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; rule-selectable LZ77/extended LZ77 encoders that reproduce shipped streams; the backward codec of compressed overlays and the ARM9 static module (decode, probe, encode, shipped-stream rules); `nds-fs` decompressor |
 | `nds-nitro` | NITRO-System binary framing: common file header and data blocks |
 | `nds-font` | NFTR fonts: glyphs (1–8 bpp), widths, code maps; byte-identical write; PNG sheet, JSON, BDF; text rendering |
 | `nds-narc` | NARC archives: strict parse, list/extract, byte-identical write, repacker and builder (named and `-n` forms) |
@@ -43,6 +43,9 @@ cargo run -p ndskit-cli -- dump-static game.nds out/   # header.json, files.json
 cargo run -p ndskit-cli -- unpack-code game.nds out/   # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
 cargo run -p ndskit-cli -- decompress-overlay game.nds 3 ov3.bin [--arm7]
 cargo run -p ndskit-cli -- assets game.nds out/ --verify   # every asset: assets.jsonl, export/, raw/, summary.json
+cargo run -p ndskit-cli -- unpack-all game.nds dir/       # manifest.json + parts/ (every layer down to objects)
+cargo run -p ndskit-cli -- pack-all dir/ out.nds --level 2 # rebuild from the parts alone (1: stored, 2: re-encoded)
+cargo run -p ndskit-cli -- rebuild game.nds dir/ --log log.json   # both levels, compared with the input
 ```
 
 `dump-static` writes the static research layer: header facts and CRC checks, every file with
@@ -72,6 +75,21 @@ record their offset; decompressed objects are kept under `raw/`, deduplicated by
 `--verify` re-encodes every decoded object and records whether it is byte-identical.
 `--jobs N` sets decode threads (default up to 4); `--anim-frames` adds per-frame sampled
 joint-animation JSON (large); `--png-level`, `--raw-all`, `--no-raw` tune the output.
+
+`unpack-all` takes an image apart into a manifest and content-addressed parts: an ordered
+list of regions covering every byte (header with its layout-derived fields and checksums
+zeroed, static modules, name/allocation/overlay tables as structure, banner, files, TWL
+regions, and each gap as a fill byte or a raw part), and for every file a node tree of
+compression layers, NARC and SDAT archives, runs of NITRO files and nested cartridge images
+down to leaf objects. `pack-all` rebuilds the image from that directory alone. Level 1 uses
+every stored stream and leaf as stored and rebuilds containers and tables with the format
+writers; level 2 re-encodes every leaf through its format crate and every compression
+layer with our encoders (`nds_compress::lz` and `backward::EncodeRules` carry the
+match-selection rules observed in shipped streams) and places regions again, deriving the
+allocation and overlay tables and header fields from the new layout. TWL digests and
+signatures are carried, not recomputed. `rebuild` runs both levels and logs, per level,
+the SHA-256, the first differing offset and the region that owns it, and the re-encoding
+statistics.
 
 ```sh
 cargo run -p ndskit-cli -- save info game.sav --map maps/          # device class; which map matches
