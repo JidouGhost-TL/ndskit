@@ -30,7 +30,11 @@ pub struct ResName(pub [u8; 16]);
 impl ResName {
     /// Build from a string; fails when longer than 16 bytes.
     pub fn new(s: &str) -> Option<Self> {
-        let b = s.as_bytes();
+        Self::from_bytes(s.as_bytes())
+    }
+
+    /// Build from raw name bytes (any encoding); fails when longer than 16 bytes.
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
         if b.len() > 16 {
             return None;
         }
