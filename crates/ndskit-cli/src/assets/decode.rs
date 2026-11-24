@@ -1,0 +1,1260 @@
+//! Per-format decode, export and round-trip verification.
+//!
+//! Every decoder gets the object's content bytes and returns an [`Outcome`]: the export
+//! files it wrote, structured facts for the row, the pairing it chose (for formats that
+//! need other files to render), and, with `--verify`, whether the format crate writes
+//! the parsed model back byte-identically.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use formatkit_core::Image;
+use serde_json::{json, Value};
+
+use super::pair::{self, Pick};
+use super::walk::Obj;
+use super::{Opts, Sink};
+use ndskit::g2d::{
+    self, Bpp, CharacterData, CharacterFile, Mapping, PaletteFile, PaletteOptions, ScreenData,
+    ScreenFile, SheetOptions,
+};
+use ndskit::g2d_cell::{self, render as cell_render};
+use ndskit::g3d::{self, G3dFile, TexSet};
+use ndskit::g3d_anim::{self, AnyAnim};
+use ndskit::snd;
+use ndskit::snd_wave;
+
+/// What decoding one object produced.
+#[derive(Default)]
+pub struct Outcome {
+    pub decoder: Option<&'static str>,
+    /// `decoded`, `container`, `unsupported`, `error`.
+    pub status: &'static str,
+    pub exports: Vec<String>,
+    pub errors: Vec<String>,
+    pub verified: Option<bool>,
+    pub verify_note: Option<String>,
+    pub info: Value,
+    pub pairing: Value,
+}
+
+impl Outcome {
+    pub(super) fn new(decoder: &'static str) -> Self {
+        Self {
+            decoder: Some(decoder),
+            status: "decoded",
+            info: Value::Null,
+            pairing: Value::Null,
+            ..Default::default()
+        }
+    }
+}
+
+/// A model export cached for the animations that pair with it.
+pub struct ModelGlb {
+    glb: Vec<u8>,
+    opts: g3d_anim::gltf::GltfOptions,
+    nodes: usize,
+    name: String,
+}
+
+/// Shared decoding context for one title.
+pub struct Ctx<'a> {
+    pub rom: &'a [u8],
+    pub objs: &'a [Obj],
+    pub groups: HashMap<&'a str, Vec<usize>>,
+    /// Objects by signature, title-wide.
+    pub by_sig: HashMap<&'a str, Vec<usize>>,
+    pub opts: &'a Opts,
+    pub sink: &'a Sink,
+    models: Mutex<HashMap<usize, Arc<Option<ModelGlb>>>>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(rom: &'a [u8], objs: &'a [Obj], opts: &'a Opts, sink: &'a Sink) -> Self {
+        let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut by_sig: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, o) in objs.iter().enumerate() {
+            groups.entry(o.group.as_str()).or_default().push(i);
+            by_sig.entry(o.sig.as_str()).or_default().push(i);
+        }
+        Self {
+            rom,
+            objs,
+            groups,
+            by_sig,
+            opts,
+            sink,
+            models: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn bytes(&self, i: usize) -> &[u8] {
+        self.objs[i].content.bytes(self.rom)
+    }
+
+    pub fn group_of(&self, i: usize) -> &[usize] {
+        self.groups
+            .get(self.objs[i].group.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+}
+
+pub(super) fn verify(
+    out: &mut Outcome,
+    ctx: &Ctx,
+    original: &[u8],
+    written: Result<Vec<u8>, String>,
+) {
+    if !ctx.opts.verify {
+        return;
+    }
+    match written {
+        Ok(w) if w == original => out.verified = Some(true),
+        Ok(w) => {
+            let first = w
+                .iter()
+                .zip(original)
+                .position(|(a, b)| a != b)
+                .unwrap_or(w.len().min(original.len()));
+            out.verified = Some(false);
+            out.verify_note = Some(format!(
+                "re-encoded {} bytes vs {} stored; first difference at 0x{first:x}",
+                w.len(),
+                original.len()
+            ));
+        }
+        Err(e) => {
+            out.verified = Some(false);
+            out.verify_note = Some(format!("re-encode failed: {e}"));
+        }
+    }
+}
+
+fn err<E: std::fmt::Display>(out: &mut Outcome, what: &str, e: E) {
+    out.errors.push(format!("{what}: {e}"));
+}
+
+/// Decode object `i`.
+pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
+    let o = &ctx.objs[i];
+    let data = ctx.bytes(i);
+    let sig = o.sig.as_str();
+    let mut out = match sig {
+        "BANNER" => banner(ctx, i, data),
+        "NARC" => narc(ctx, data),
+        "SDAT" => sdat(ctx, i, data),
+        "NCLR" | "NCPR" => nclr(ctx, i, data),
+        "NCGR" | "NCBR" => ncgr(ctx, i, data),
+        "NSCR" => nscr(ctx, i, data),
+        "NCER" => ncer(ctx, i, data),
+        "NANR" => nanr(ctx, i, data),
+        "NMCR" | "NMAR" | "NENR" => g2d_cell_json(ctx, i, data, sig),
+        "NFTR" => nftr(ctx, i, data),
+        "BMD0" => bmd0(ctx, i, data),
+        "BTX0" => btx0(ctx, i, data),
+        "BCA0" | "BTP0" | "BTA0" | "BMA0" | "BVA0" => g3d_anim(ctx, i, data),
+        "SSEQ" => sseq(ctx, i, data),
+        "SSAR" => ssar(ctx, i, data),
+        "SBNK" => sbnk(ctx, i, data),
+        "SWAR" => swar(ctx, i, data),
+        "SWAV" => swav(ctx, i, data),
+        "STRM" => strm(ctx, i, data),
+        s if super::legacy::NC_SIGS.contains(&s) => super::legacy::nc(ctx, i, data),
+        _ => match o.ext.as_str() {
+            "nbfp" | "nbfc" | "nbfs" => super::legacy::nbf(ctx, i, data),
+            "ntft" | "ntfp" | "ntfi" => super::legacy::ntf(ctx, i, data),
+            _ => super::legacy::media(ctx, i, data)
+                .or_else(|| {
+                    ndskit::nitro::looks_like_nitro(data)
+                        .then(|| super::legacy::framed(ctx, i, data))
+                        .flatten()
+                })
+                .unwrap_or(Outcome {
+                    status: "unsupported",
+                    info: Value::Null,
+                    pairing: Value::Null,
+                    ..Default::default()
+                }),
+        },
+    };
+    if !out.errors.is_empty() && out.status == "decoded" && out.exports.is_empty() {
+        out.status = "error";
+    }
+    out
+}
+
+// ------------------------------------------------------------------ helpers
+
+pub(super) fn png(ctx: &Ctx, out: &mut Outcome, rel: String, img: &Image) {
+    match ctx.sink.png(&rel, img) {
+        Ok(()) => out.exports.push(rel),
+        Err(e) => out.errors.push(format!("write {rel}: {e}")),
+    }
+}
+
+pub(super) fn file(ctx: &Ctx, out: &mut Outcome, rel: String, data: &[u8]) {
+    let packed;
+    let data = if rel.ends_with(".glb") {
+        packed = super::png::recompress_glb(data, ctx.opts.png_level);
+        packed.as_deref().unwrap_or(data)
+    } else {
+        data
+    };
+    match ctx.sink.write(&rel, data) {
+        Ok(()) => out.exports.push(rel),
+        Err(e) => out.errors.push(format!("write {rel}: {e}")),
+    }
+}
+
+pub(super) fn json_file(ctx: &Ctx, out: &mut Outcome, rel: String, v: &Value) {
+    match serde_json::to_vec(v) {
+        Ok(b) => file(ctx, out, rel, &b),
+        Err(e) => out.errors.push(format!("json {rel}: {e}")),
+    }
+}
+
+pub(super) fn ex(o: &Obj, suffix: &str) -> String {
+    format!("export/{}{suffix}", o.key)
+}
+
+/// A grey ramp standing in for a missing palette.
+fn grey(n: usize) -> Vec<u16> {
+    (0..n)
+        .map(|i| {
+            let v = (i * 31 / (n - 1).max(1)) as u16;
+            v | v << 5 | v << 10
+        })
+        .collect()
+}
+
+fn blit(dst: &mut Image, src: &Image, x: u32, y: u32) {
+    for row in 0..src.height {
+        let dy = y + row;
+        if dy >= dst.height {
+            break;
+        }
+        let w = src.width.min(dst.width.saturating_sub(x)) as usize;
+        let s = (row * src.width) as usize * 4;
+        let d = ((dy * dst.width + x) as usize) * 4;
+        dst.rgba[d..d + w * 4].copy_from_slice(&src.rgba[s..s + w * 4]);
+    }
+}
+
+/// Lay out images left to right, wrapping at `max_w`; returns the atlas and each
+/// image's `(x, y)`.
+pub(super) fn atlas(images: &[&Image], max_w: u32, pad: u32) -> Option<(Image, Vec<(u32, u32)>)> {
+    let (mut x, mut y, mut row_h, mut w) = (0u32, 0u32, 0u32, 0u32);
+    let mut pos = Vec::with_capacity(images.len());
+    for im in images {
+        if x > 0 && x + im.width > max_w {
+            x = 0;
+            y += row_h + pad;
+            row_h = 0;
+        }
+        pos.push((x, y));
+        x += im.width + pad;
+        w = w.max(x);
+        row_h = row_h.max(im.height);
+    }
+    let h = y + row_h;
+    if w == 0 || h == 0 || (w as u64) * (h as u64) > 64 << 20 {
+        return None;
+    }
+    let mut a = Image {
+        width: w,
+        height: h,
+        rgba: vec![0; (w * h * 4) as usize],
+    };
+    for (im, &(x, y)) in images.iter().zip(&pos) {
+        blit(&mut a, im, x, y);
+    }
+    Some((a, pos))
+}
+
+// ------------------------------------------------------------------ containers
+
+fn banner(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-banner");
+    match ndskit::banner::Banner::parse(data) {
+        Ok(b) => {
+            let dir = ex(&ctx.objs[i], "");
+            match ctx.sink.dir(&dir) {
+                Ok(abs) => match b.export(&abs) {
+                    Ok(files) => {
+                        for f in files {
+                            if let Some(n) = f.file_name() {
+                                out.exports.push(format!("{dir}/{}", n.to_string_lossy()));
+                            }
+                            ctx.sink.count_file(&f);
+                        }
+                    }
+                    Err(e) => err(&mut out, "banner export", e),
+                },
+                Err(e) => err(&mut out, "banner dir", e),
+            }
+            out.info = json!({"crc_ok": b.verify().is_ok()});
+            verify(&mut out, ctx, data, b.to_bytes().map_err(|e| e.to_string()));
+        }
+        Err(e) => err(&mut out, "banner", e),
+    }
+    out
+}
+
+fn narc(ctx: &Ctx, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-narc");
+    out.status = "container";
+    match ndskit::narc::Narc::parse(data) {
+        Ok(n) => {
+            out.info = json!({"members": n.len(), "named": n.has_names()});
+            verify(&mut out, ctx, data, n.to_bytes().map_err(|e| e.to_string()));
+        }
+        Err(e) => {
+            err(&mut out, "NARC", e);
+            out.status = "error";
+        }
+    }
+    out
+}
+
+fn sdat(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-snd");
+    out.status = "container";
+    match snd::Sdat::parse(data) {
+        Ok(s) => {
+            out.info = json!({"files": s.files.len()});
+            json_file(ctx, &mut out, ex(&ctx.objs[i], ".sdat.json"), &s.to_json());
+            verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+        }
+        Err(e) => {
+            err(&mut out, "SDAT", e);
+            out.status = "error";
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ 2D
+
+fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d");
+    match PaletteFile::parse(data) {
+        Ok(p) => {
+            let colors = p.expanded_colors();
+            let pd = p.palette();
+            out.info = json!({
+                "colors": colors.len(), "format": format!("{:?}", pd.format),
+                "extended": pd.is_extended(), "compressed": p.compress_info().is_some(),
+            });
+            match g2d::palette_swatch(&colors, 8) {
+                Ok(img) => png(ctx, &mut out, ex(&ctx.objs[i], ".palette.png"), &img),
+                Err(e) => err(&mut out, "swatch", e),
+            }
+            verify(&mut out, ctx, data, Ok(p.to_bytes()));
+        }
+        Err(e) => err(&mut out, "NCLR", e),
+    }
+    out
+}
+
+/// The palette for `i`: a paired NCLR (or `nbfp` for headerless data).
+fn palette_for(ctx: &Ctx, i: usize, sigs: &[&str]) -> Option<(Vec<u16>, PaletteFileOrRaw, Pick)> {
+    for pick in pair::rank(ctx, i, sigs) {
+        let d = ctx.bytes(pick.idx);
+        if ctx.objs[pick.idx].sig == "NCLR" || ctx.objs[pick.idx].sig == "NCPR" {
+            if let Ok(p) = PaletteFile::parse(d) {
+                return Some((
+                    p.expanded_colors(),
+                    PaletteFileOrRaw::File(Box::new(p)),
+                    pick,
+                ));
+            }
+        } else {
+            let c: Vec<u16> = d
+                .chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .collect();
+            return Some((c, PaletteFileOrRaw::Raw, pick));
+        }
+    }
+    None
+}
+
+enum PaletteFileOrRaw {
+    File(Box<PaletteFile>),
+    Raw,
+}
+
+fn ncgr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d");
+    let cf = match CharacterFile::parse(data) {
+        Ok(c) => c,
+        Err(e) => {
+            err(&mut out, "NCGR", e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(cf.to_bytes()));
+    let chars = cf.characters();
+    out.info = json!({
+        "bpp": match chars.bpp() { Bpp::Four => 4, Bpp::Eight => 8 },
+        "chars": chars.char_count(), "size_in_chars": chars.size_in_chars(),
+        "mapping_1d": chars.mapping.is_1d(), "vram_transfer": chars.is_vram_transfer(),
+    });
+    sheet(ctx, &mut out, i, chars, &["NCLR", "NCPR"]);
+    out
+}
+
+fn sheet(ctx: &Ctx, out: &mut Outcome, i: usize, chars: &CharacterData, pal_sigs: &[&str]) {
+    let pal = palette_for(ctx, i, pal_sigs);
+    let n = match chars.bpp() {
+        Bpp::Four => 16,
+        Bpp::Eight => 256,
+    };
+    let colors = pal.as_ref().map(|p| p.0.clone()).unwrap_or_else(|| grey(n));
+    out.pairing = json!({
+        "palette": pal.as_ref().map(|p| p.2.json(ctx)),
+        "confidence": pal.as_ref().map(|p| p.2.confidence()).unwrap_or("none"),
+    });
+    match g2d::render_character_sheet(chars, &colors, SheetOptions::default()) {
+        Ok(r) => png(ctx, out, ex(&ctx.objs[i], ".sheet.png"), &r.image),
+        Err(e) => err(out, "sheet", e),
+    }
+}
+
+/// Character data paired with `i`, choosing among the nearest candidates the one that
+/// leaves the fewest characters missing (`missing` scores a candidate).
+fn chars_for(
+    ctx: &Ctx,
+    i: usize,
+    sigs: &[&str],
+    mut missing: impl FnMut(&CharacterData) -> usize,
+) -> Option<(CharacterData, Pick)> {
+    let ranked = pair::rank(ctx, i, sigs);
+    let basename: Vec<Pick> = ranked
+        .iter()
+        .filter(|p| p.how == "basename")
+        .copied()
+        .collect();
+    let pool: Vec<Pick> = if basename.is_empty() {
+        ranked.into_iter().take(6).collect()
+    } else {
+        basename
+    };
+    let many = pool.len() > 1;
+    let mut best: Option<(usize, CharacterData, Pick)> = None;
+    for pick in pool {
+        let d = ctx.bytes(pick.idx);
+        let chars = if ctx.objs[pick.idx].sig.starts_with("NC") {
+            match CharacterFile::parse(d) {
+                Ok(c) => c.characters().clone(),
+                Err(_) => continue,
+            }
+        } else {
+            CharacterData::new_1d(Bpp::Four, Mapping::Char1d32k, d.to_vec())
+        };
+        let m = missing(&chars);
+        if best.as_ref().is_none_or(|b| m < b.0) {
+            best = Some((m, chars, pick));
+        }
+        if m == 0 {
+            break;
+        }
+    }
+    best.map(|(_, c, mut p)| {
+        if many && p.how == "nearest" {
+            p.how = "best-fit";
+        }
+        (c, p)
+    })
+}
+
+fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d");
+    let sf = match ScreenFile::parse(data) {
+        Ok(s) => s,
+        Err(e) => {
+            err(&mut out, "NSCR", e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(sf.to_bytes()));
+    let s = sf.screen();
+    out.info = json!({
+        "width": s.width, "height": s.height, "format": format!("{:?}", s.format),
+        "color_mode": format!("{:?}", s.color_mode),
+    });
+    compose(ctx, &mut out, i, s, &["NCGR", "NCBR"], &["NCLR", "NCPR"]);
+    out
+}
+
+fn compose(
+    ctx: &Ctx,
+    out: &mut Outcome,
+    i: usize,
+    s: &ScreenData,
+    char_sigs: &[&str],
+    pal_sigs: &[&str],
+) {
+    let pal = palette_for(ctx, i, pal_sigs);
+    let colors = pal
+        .as_ref()
+        .map(|p| p.0.clone())
+        .unwrap_or_else(|| grey(256));
+    let chars = if s.format.is_character_based() {
+        chars_for(ctx, i, char_sigs, |c| {
+            g2d::render_screen(s, Some(c), &colors, PaletteOptions::default())
+                .map(|r| r.missing_chars)
+                .unwrap_or(usize::MAX)
+        })
+    } else {
+        None
+    };
+    let conf = pair::combine(&[
+        chars.as_ref().map(|c| c.1.confidence()),
+        pal.as_ref().map(|p| p.2.confidence()),
+    ]);
+    let mut pairing = json!({
+        "characters": chars.as_ref().map(|c| c.1.json(ctx)),
+        "palette": pal.as_ref().map(|p| p.2.json(ctx)),
+        "confidence": if s.format.is_character_based() || pal.is_some() { conf } else { "none" },
+    });
+    if s.format.is_character_based() && chars.is_none() {
+        pairing["confidence"] = json!("none");
+        out.pairing = pairing;
+        out.errors
+            .push("no character data to compose the screen".into());
+        return;
+    }
+    match g2d::render_screen(
+        s,
+        chars.as_ref().map(|c| &c.0),
+        &colors,
+        PaletteOptions::default(),
+    ) {
+        Ok(r) => {
+            pairing["missing_chars"] = json!(r.missing_chars);
+            pairing["missing_colors"] = json!(r.missing_colors);
+            png(ctx, out, ex(&ctx.objs[i], ".screen.png"), &r.image);
+        }
+        Err(e) => err(out, "screen", e),
+    }
+    out.pairing = pairing;
+}
+
+/// Character and palette data for a cell bank.
+fn cell_gfx(
+    ctx: &Ctx,
+    i: usize,
+    bank: &g2d_cell::CellBank,
+) -> Option<(CharacterData, PaletteFile, Value)> {
+    let pal = palette_for(ctx, i, &["NCLR"])?;
+    let PaletteFileOrRaw::File(pf) = pal.1 else {
+        return None;
+    };
+    let pf = *pf;
+    let (chars, cpick) = chars_for(ctx, i, &["NCGR", "NCBR"], |c| {
+        let gfx = cell_render::Graphics {
+            chars: c,
+            palette: pf.palette(),
+        };
+        (0..bank.cells.len().min(64))
+            .filter_map(|k| cell_render::render_cell(bank, k, &gfx))
+            .map(|r| r.missing_chars)
+            .sum()
+    })?;
+    let pairing = json!({
+        "characters": cpick.json(ctx), "palette": pal.2.json(ctx),
+        "confidence": pair::combine(&[Some(cpick.confidence()), Some(pal.2.confidence())]),
+    });
+    Some((chars, pf, pairing))
+}
+
+fn ncer(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d-cell");
+    let f = match g2d_cell::parse_ncer(data) {
+        Ok(f) => f,
+        Err(e) => {
+            err(&mut out, "NCER", e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, f.to_bytes().map_err(|e| e.to_string()));
+    let o = &ctx.objs[i];
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".ncer.json"),
+        &g2d_cell::json::ncer_json(&f),
+    );
+    out.info = json!({"cells": f.bank.cells.len()});
+    let Some((chars, pf, pairing)) = cell_gfx(ctx, i, &f.bank) else {
+        out.pairing = json!({"confidence": "none"});
+        return out;
+    };
+    out.pairing = pairing;
+    let gfx = cell_render::Graphics {
+        chars: &chars,
+        palette: pf.palette(),
+    };
+    let rendered: Vec<(usize, cell_render::Rendered)> = (0..f.bank.cells.len())
+        .filter_map(|k| cell_render::render_cell(&f.bank, k, &gfx).map(|r| (k, r)))
+        .collect();
+    let imgs: Vec<&Image> = rendered.iter().map(|(_, r)| &r.image).collect();
+    if let Some((a, pos)) = atlas(&imgs, 1024, 2) {
+        png(ctx, &mut out, ex(o, ".cells.png"), &a);
+        let index: Vec<Value> = rendered
+            .iter()
+            .zip(&pos)
+            .map(|((k, r), (x, y))| {
+                json!({"cell": k, "x": x, "y": y, "w": r.image.width, "h": r.image.height,
+                       "origin": [r.origin.0, r.origin.1], "missing_chars": r.missing_chars})
+            })
+            .collect();
+        json_file(
+            ctx,
+            &mut out,
+            ex(o, ".cells.json"),
+            &json!({"atlas": ex(o, ".cells.png"), "cells": index}),
+        );
+    } else if !rendered.is_empty() {
+        out.errors.push("cell atlas too large".into());
+    }
+    out
+}
+
+fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d-cell");
+    let f = match g2d_cell::parse_nanr(data) {
+        Ok(f) => f,
+        Err(e) => {
+            err(&mut out, "NANR", e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, f.to_bytes().map_err(|e| e.to_string()));
+    let o = &ctx.objs[i];
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".nanr.json"),
+        &g2d_cell::json::nanr_json(&f),
+    );
+    out.info = json!({"sequences": f.bank.sequences.len()});
+    // The cell bank this animation plays.
+    let mut ncer = None;
+    for pick in pair::rank(ctx, i, &["NCER"]) {
+        if let Ok(c) = g2d_cell::parse_ncer(ctx.bytes(pick.idx)) {
+            ncer = Some((c, pick, pick.idx));
+            break;
+        }
+    }
+    let Some((cells, cpick, ci)) = ncer else {
+        out.pairing = json!({"cells": null, "confidence": "none"});
+        return out;
+    };
+    let Some((chars, pf, gp)) = cell_gfx(ctx, ci, &cells.bank) else {
+        out.pairing = json!({"cells": cpick.json(ctx), "confidence": "none"});
+        return out;
+    };
+    out.pairing = json!({
+        "cells": cpick.json(ctx), "graphics": gp,
+        "confidence": pair::combine(&[Some(cpick.confidence()), gp["confidence"].as_str()]),
+    });
+    let gfx = cell_render::Graphics {
+        chars: &chars,
+        palette: pf.palette(),
+    };
+    let mut frames: Vec<(usize, usize, u16, Image)> = Vec::new();
+    for (si, seq) in f.bank.sequences.iter().enumerate() {
+        let Some(ext) = cell_render::sequence_extent(&cells.bank, seq) else {
+            continue;
+        };
+        for (fi, fr) in seq.frames.iter().enumerate() {
+            if let Some(r) = cell_render::render_anim_frame(&cells.bank, seq, fi, ext, &gfx) {
+                frames.push((si, fi, fr.frames, r.image));
+            }
+        }
+    }
+    // One atlas row per sequence (wrapping when long).
+    let mut rows: Vec<Image> = Vec::new();
+    let mut index = Vec::new();
+    let mut y = 0u32;
+    let mut k = 0;
+    while k < frames.len() {
+        let si = frames[k].0;
+        let end = frames[k..]
+            .iter()
+            .position(|f| f.0 != si)
+            .map_or(frames.len(), |p| k + p);
+        let imgs: Vec<&Image> = frames[k..end].iter().map(|f| &f.3).collect();
+        if let Some((row, pos)) = atlas(&imgs, 4096, 1) {
+            let fr: Vec<Value> = frames[k..end]
+                .iter()
+                .zip(&pos)
+                .map(|(f, (x, yy))| {
+                    json!({"frame": f.1, "duration": f.2, "x": x, "y": y + yy,
+                                           "w": f.3.width, "h": f.3.height})
+                })
+                .collect();
+            index.push(json!({"sequence": si, "frames": fr}));
+            y += row.height + 2;
+            rows.push(row);
+        }
+        k = end;
+    }
+    let refs: Vec<&Image> = rows.iter().collect();
+    let total_h: u64 = rows.iter().map(|r| r.height as u64 + 2).sum();
+    let w = rows.iter().map(|r| r.width).max().unwrap_or(0);
+    if !rows.is_empty() && (w as u64) * total_h <= 64 << 20 {
+        let mut a = Image {
+            width: w,
+            height: total_h as u32,
+            rgba: vec![0; (w as u64 * total_h * 4) as usize],
+        };
+        let mut yy = 0;
+        for r in refs {
+            blit(&mut a, r, 0, yy);
+            yy += r.height + 2;
+        }
+        png(ctx, &mut out, ex(o, ".frames.png"), &a);
+        json_file(
+            ctx,
+            &mut out,
+            ex(o, ".frames.json"),
+            &json!({"atlas": ex(o, ".frames.png"), "sequences": index}),
+        );
+    } else if !rows.is_empty() {
+        out.errors.push("frame atlas too large".into());
+    }
+    out
+}
+
+fn g2d_cell_json(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
+    let mut out = Outcome::new("nds-g2d-cell");
+    let o = &ctx.objs[i];
+    let r: Result<(Value, Result<Vec<u8>, String>), String> = match sig {
+        "NMCR" => g2d_cell::parse_nmcr(data)
+            .map(|f| {
+                (
+                    g2d_cell::json::nmcr_json(&f),
+                    f.to_bytes().map_err(|e| e.to_string()),
+                )
+            })
+            .map_err(|e| e.to_string()),
+        "NMAR" => g2d_cell::parse_nmar(data)
+            .map(|f| {
+                (
+                    g2d_cell::json::nanr_json(&f),
+                    f.to_bytes().map_err(|e| e.to_string()),
+                )
+            })
+            .map_err(|e| e.to_string()),
+        _ => g2d_cell::parse_nenr(data)
+            .map(|f| {
+                (
+                    g2d_cell::json::nenr_json(&f),
+                    f.to_bytes().map_err(|e| e.to_string()),
+                )
+            })
+            .map_err(|e| e.to_string()),
+    };
+    match r {
+        Ok((v, w)) => {
+            json_file(
+                ctx,
+                &mut out,
+                ex(o, &format!(".{}.json", sig.to_ascii_lowercase())),
+                &v,
+            );
+            verify(&mut out, ctx, data, w);
+        }
+        Err(e) => err(&mut out, sig, e),
+    }
+    out
+}
+
+// ------------------------------------------------------------------ fonts
+
+fn nftr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-font");
+    let o = &ctx.objs[i];
+    match ndskit::font::Font::parse(data) {
+        Ok(f) => {
+            verify(&mut out, ctx, data, f.to_bytes().map_err(|e| e.to_string()));
+            out.info = json!({"glyphs": f.glyphs().glyph_count(), "encoding": f.encoding().name()});
+            match ndskit::font::glyph_sheet(&f, &ndskit::font::SheetOptions::default()) {
+                Ok(img) => png(ctx, &mut out, ex(o, ".sheet.png"), &img),
+                Err(e) => err(&mut out, "glyph sheet", e),
+            }
+            json_file(
+                ctx,
+                &mut out,
+                ex(o, ".metrics.json"),
+                &ndskit::font::metrics_json(&f),
+            );
+            let name = o.name.split('.').next().unwrap_or("font");
+            file(
+                ctx,
+                &mut out,
+                ex(o, ".bdf"),
+                ndskit::font::bdf(&f, name).as_bytes(),
+            );
+        }
+        Err(e) => err(&mut out, "NFTR", e),
+    }
+    out
+}
+
+// ------------------------------------------------------------------ 3D
+
+fn bindings(f: &G3dFile) -> Vec<(Option<g3d::ResName>, Option<g3d::ResName>)> {
+    f.models()
+        .map(|ms| {
+            ms.models
+                .iter()
+                .flat_map(|m| m.materials.bindings())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn textures(
+    ctx: &Ctx,
+    out: &mut Outcome,
+    o: &Obj,
+    t: &TexSet,
+    binds: &[(Option<g3d::ResName>, Option<g3d::ResName>)],
+) {
+    let (mut bound, mut guessed, mut missing) = (0, 0, 0);
+    for (ti, pi, is_bound) in t.pairs(binds) {
+        let tn = t.dict_tex.entries[ti].name.as_str_lossy();
+        let pn = pi
+            .map(|p| t.dict_pltt.entries[p].name.as_str_lossy())
+            .unwrap_or_else(|| "direct".into());
+        match t.decode(ti, pi) {
+            Ok(d) => {
+                missing += d.missing_colors;
+                if is_bound {
+                    bound += 1;
+                } else {
+                    guessed += 1;
+                }
+                let rel = format!(
+                    "export/{}.tex/{}__{}.png",
+                    o.key,
+                    super::walk::safe_component(&tn),
+                    super::walk::safe_component(&pn)
+                );
+                png(ctx, out, rel, &d.image);
+            }
+            Err(e) => out.errors.push(format!("texture {tn}: {e}")),
+        }
+    }
+    out.info["textures"] = json!({"count": t.num_textures(), "palette_bound": bound,
+                                  "palette_guessed": guessed, "missing_colors": missing});
+}
+
+fn bmd0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g3d");
+    let o = &ctx.objs[i];
+    let f = match G3dFile::parse(data) {
+        Ok(f) => f,
+        Err(e) => {
+            err(&mut out, "BMD0", e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(f.write()));
+    let Some(ms) = f.models() else {
+        out.errors.push("no MDL0 block".into());
+        return out;
+    };
+    let names: Vec<String> = ms
+        .dict
+        .entries
+        .iter()
+        .map(|e| e.name.as_str_lossy())
+        .collect();
+    out.info = json!({"models": names});
+    let binds = bindings(&f);
+    if let Some(t) = f.textures() {
+        textures(ctx, &mut out, o, t, &binds);
+    }
+    // External textures: a BTX0 in the same group.
+    let mut ext_file = None;
+    if f.textures().is_none() && !binds.is_empty() {
+        for pick in pair::rank_wide(ctx, i, &["BTX0"]) {
+            if let Ok(t) = G3dFile::parse(ctx.bytes(pick.idx)) {
+                if t.textures().is_some() {
+                    ext_file = Some((t, pick));
+                    break;
+                }
+            }
+        }
+    }
+    out.pairing = match &ext_file {
+        Some((_, p)) => json!({"textures": p.json(ctx), "confidence": p.confidence()}),
+        None if f.textures().is_some() => json!({"textures": "embedded", "confidence": "high"}),
+        None => json!({"textures": null, "confidence": "none"}),
+    };
+    let mut sets: Vec<&TexSet> = f.textures().into_iter().collect();
+    if let Some((t, _)) = &ext_file {
+        sets.extend(t.textures());
+    }
+    let mut warnings = Vec::new();
+    for (mi, m) in ms.models.iter().enumerate() {
+        let name = names.get(mi).cloned().unwrap_or_default();
+        match g3d::gltf::export_model(m, &name, &sets) {
+            Ok(e) => {
+                let rel = if ms.models.len() == 1 {
+                    ex(o, ".glb")
+                } else {
+                    ex(
+                        o,
+                        &format!(".{mi:02}_{}.glb", super::walk::safe_component(&name)),
+                    )
+                };
+                file(ctx, &mut out, rel, &e.glb);
+                warnings.extend(e.warnings.into_iter().take(8));
+            }
+            Err(e) => out.errors.push(format!("glTF {name}: {e}")),
+        }
+    }
+    if !warnings.is_empty() {
+        out.info["gltf_warnings"] = json!(warnings);
+    }
+    out
+}
+
+fn btx0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g3d");
+    let o = &ctx.objs[i];
+    let f = match G3dFile::parse(data) {
+        Ok(f) => f,
+        Err(e) => {
+            err(&mut out, "BTX0", e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(f.write()));
+    out.info = json!({});
+    let Some(t) = f.textures() else {
+        out.errors.push("no TEX0 block".into());
+        return out;
+    };
+    // Palette bindings from the models that use these textures.
+    let mut binds = Vec::new();
+    let mut used = Vec::new();
+    for pick in pair::rank(ctx, i, &["BMD0"]) {
+        if pick.how == "nearest" {
+            continue;
+        }
+        if let Ok(m) = G3dFile::parse(ctx.bytes(pick.idx)) {
+            if m.textures().is_none() {
+                binds.extend(bindings(&m));
+                used.push(pick.json(ctx));
+            }
+        }
+    }
+    out.pairing =
+        json!({"models": used, "confidence": if used.is_empty() { "none" } else { "medium" }});
+    textures(ctx, &mut out, o, t, &binds);
+    out
+}
+
+impl<'a> Ctx<'a> {
+    fn model_glb(&self, idx: usize) -> Arc<Option<ModelGlb>> {
+        if let Some(m) = self.models.lock().unwrap().get(&idx) {
+            return m.clone();
+        }
+        let built = (|| {
+            let f = G3dFile::parse(self.bytes(idx)).ok()?;
+            let ms = f.models()?;
+            let model = ms.models.first()?;
+            let glb = g3d::gltf::export_file(&f, None, 0).ok()?.glb;
+            let opts = g3d_anim::gltf::GltfOptions::from_model(model);
+            let nodes = opts.node_names.as_ref().map_or(0, Vec::len);
+            let name = ms
+                .dict
+                .entries
+                .first()
+                .map(|e| e.name.as_str_lossy())
+                .unwrap_or_default();
+            Some(ModelGlb {
+                glb,
+                opts,
+                nodes,
+                name,
+            })
+        })();
+        let arc = Arc::new(built);
+        self.models.lock().unwrap().insert(idx, arc.clone());
+        arc
+    }
+}
+
+/// Stored keyframes of a joint animation (no per-frame sampling): each track's source,
+/// frame step and values as stored, with the rotation tables decoded to matrices.
+fn bca_compact(f: &g3d_anim::Nsbca) -> Value {
+    use g3d_anim::bca::{FxArray, RotTrack, ScaleTrack, TrackInfo, TransTrack};
+    let info = |t: &TrackInfo| {
+        let step = match t.step {
+            g3d_anim::frame::FrameStep::One => 1,
+            g3d_anim::frame::FrameStep::Two => 2,
+            g3d_anim::frame::FrameStep::Four => 4,
+        };
+        json!({"step": step, "last_interp": t.last_interp})
+    };
+    let fxa = |a: &FxArray| -> Vec<i32> {
+        match a {
+            FxArray::Fx16(v) => v.iter().map(|&x| x as i32).collect(),
+            FxArray::Fx32(v) => v.clone(),
+        }
+    };
+    let anims: Vec<Value> = f
+        .dict
+        .entries
+        .iter()
+        .zip(&f.anims)
+        .map(|((name, _), a)| {
+            let nodes: Vec<Value> = a
+                .tags
+                .iter()
+                .enumerate()
+                .map(|(n, t)| {
+                    let trans = t.trans.as_ref().map(|c| {
+                        c.iter()
+                            .map(|tr| match tr {
+                                TransTrack::Const(v) => json!(v),
+                                TransTrack::Anim { info: ti, data, .. } => {
+                                    json!({"keys": info(ti), "values": fxa(data)})
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let rot = t.rot.as_ref().map(|r| match r {
+                        RotTrack::Const(ix) => json!({"const": ix}),
+                        RotTrack::Anim { info: ti, idx, .. } => {
+                            json!({"keys": info(ti), "rot_idx": idx})
+                        }
+                    });
+                    let scale = t.scale.as_ref().map(|c| {
+                        c.iter()
+                            .map(|s| match s {
+                                ScaleTrack::Const { scale, .. } => json!(scale),
+                                ScaleTrack::Anim { info: ti, data, .. } => json!({
+                                    "keys": info(ti),
+                                    "values": data.iter().map(|p| p[0]).collect::<Vec<_>>(),
+                                }),
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    json!({"index": n, "node": t.node_id(), "flag": t.flag,
+                           "trans": trans, "rot": rot, "scale": scale})
+                })
+                .collect();
+            json!({
+                "name": name.as_str_lossy(), "num_frame": a.num_frame, "flag": a.flag,
+                "nodes": nodes,
+                "rot3": a.rot3.iter().map(|r| r.matrix()).collect::<Vec<_>>(),
+                "rot5": a.rot5.iter().map(|r| r.matrix()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({
+        "format": "BCA0",
+        "fixed_point_one": 4096,
+        "note": "stored keyframes as fixed-point integers (divide by fixed_point_one); rot_idx indexes rot3 (bit 15 set) or rot5 (bit 15 clear) by the low 15 bits; matrices row-major in the G3D row-vector convention",
+        "animations": anims,
+    })
+}
+
+fn g3d_anim(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g3d-anim");
+    let o = &ctx.objs[i];
+    let a = match AnyAnim::parse(data) {
+        Ok(a) => a,
+        Err(e) => {
+            err(&mut out, &o.sig, e);
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, a.to_bytes().map_err(|e| e.to_string()));
+    out.info = json!({"animations": a.len(), "residue": !a.residue().is_empty()});
+    let AnyAnim::Joint(bca) = &a else {
+        json_file(ctx, &mut out, ex(o, ".json"), &a.to_json());
+        return out;
+    };
+    if ctx.opts.anim_frames {
+        json_file(ctx, &mut out, ex(o, ".frames.json"), &a.to_json());
+    }
+    json_file(ctx, &mut out, ex(o, ".json"), &bca_compact(bca));
+    // Pair with a model: glb with the animation attached; else a standalone glTF.
+    let max_node = bca
+        .anims
+        .iter()
+        .flat_map(|j| j.tags.iter().map(|t| t.node_id() as usize + 1))
+        .max()
+        .unwrap_or(0);
+    let mut paired = None;
+    for pick in pair::rank_wide(ctx, i, &["BMD0"]) {
+        let m = ctx.model_glb(pick.idx);
+        if let Some(mg) = m.as_ref() {
+            if mg.nodes >= max_node {
+                paired = Some((pick, m));
+                break;
+            }
+        }
+    }
+    match paired {
+        Some((pick, m)) => {
+            let mg = m.as_ref().as_ref().unwrap();
+            match g3d_anim::gltf::animate_model_glb(&mg.glb, bca, &mg.opts) {
+                Ok((glb, _)) => {
+                    file(ctx, &mut out, ex(o, ".glb"), &glb);
+                    let mut pj = pick.json(ctx);
+                    pj["model"] = json!(mg.name);
+                    out.pairing = json!({"model": pj, "confidence": pick.confidence(),
+                                         "nodes_fit": true});
+                }
+                Err(e) => out.errors.push(format!("animate model: {e}")),
+            }
+        }
+        None => {
+            let (doc, _) = g3d_anim::gltf::nsbca_to_gltf(bca, &Default::default());
+            json_file(ctx, &mut out, ex(o, ".gltf"), &doc);
+            out.pairing = json!({"model": null, "confidence": "none"});
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ sound
+
+fn sseq(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-snd");
+    match snd::Sseq::parse(data) {
+        Ok(s) => {
+            verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+            match snd::midi::sseq_to_smf(&s) {
+                Ok(m) => file(ctx, &mut out, ex(&ctx.objs[i], ".mid"), &m),
+                Err(e) => err(&mut out, "MIDI", e),
+            }
+        }
+        Err(e) => err(&mut out, "SSEQ", e),
+    }
+    out
+}
+
+fn ssar(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-snd");
+    let o = &ctx.objs[i];
+    match snd::Ssar::parse(data) {
+        Ok(s) => {
+            verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+            let names: Option<Vec<Option<String>>> =
+                serde_json::from_value(o.meta["seq_names"].clone()).ok();
+            json_file(ctx, &mut out, ex(o, ".json"), &s.to_json(names.as_deref()));
+            for (k, e) in s.entries.iter().enumerate() {
+                if e.offset.is_none() {
+                    continue;
+                }
+                let nm = names
+                    .as_ref()
+                    .and_then(|n| n.get(k).cloned().flatten())
+                    .map(|n| format!("_{}", super::walk::safe_component(&n)))
+                    .unwrap_or_default();
+                match snd::midi::ssar_to_smf(&s, k) {
+                    Ok(m) => file(ctx, &mut out, ex(o, &format!("/{k:03}{nm}.mid")), &m),
+                    Err(e) => out.errors.push(format!("MIDI {k}: {e}")),
+                }
+            }
+            out.info = json!({"sequences": s.entries.len()});
+        }
+        Err(e) => err(&mut out, "SSAR", e),
+    }
+    out
+}
+
+fn sbnk(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-snd");
+    let o = &ctx.objs[i];
+    match snd::Sbnk::parse(data) {
+        Ok(b) => {
+            verify(&mut out, ctx, data, b.to_bytes().map_err(|e| e.to_string()));
+            let arcs = o.meta["wave_arcs"].as_array().map(|a| {
+                let mut v: [Option<String>; 4] = Default::default();
+                for (k, x) in a.iter().take(4).enumerate() {
+                    v[k] = x["name"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| x["index"].as_u64().map(|n| format!("WAVEARC_{n:04}")));
+                }
+                v
+            });
+            json_file(ctx, &mut out, ex(o, ".json"), &b.to_json(arcs));
+        }
+        Err(e) => err(&mut out, "SBNK", e),
+    }
+    out
+}
+
+fn wave_info(w: &snd_wave::WaveData) -> Value {
+    let p = &w.param;
+    json!({"format": p.format.label(), "rate": p.rate, "loop": p.loop_flag,
+           "samples": p.sample_count()})
+}
+
+fn swar(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-snd-wave");
+    let o = &ctx.objs[i];
+    match snd_wave::Swar::parse(data) {
+        Ok(s) => {
+            verify(&mut out, ctx, data, Ok(s.to_bytes()));
+            for (k, w) in s.waves.iter().enumerate() {
+                match w.to_wav() {
+                    Ok(b) => file(ctx, &mut out, ex(o, &format!("/{k:03}.wav")), &b),
+                    Err(e) => out.errors.push(format!("wave {k}: {e}")),
+                }
+            }
+            out.info = json!({"waves": s.waves.iter().map(wave_info).collect::<Vec<_>>()});
+        }
+        Err(e) => err(&mut out, "SWAR", e),
+    }
+    out
+}
+
+fn swav(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-snd-wave");
+    match snd_wave::Swav::parse(data) {
+        Ok(s) => {
+            verify(&mut out, ctx, data, Ok(s.to_bytes()));
+            out.info = wave_info(&s.wave);
+            match s.wave.to_wav() {
+                Ok(b) => file(ctx, &mut out, ex(&ctx.objs[i], ".wav"), &b),
+                Err(e) => err(&mut out, "WAV", e),
+            }
+        }
+        Err(e) => err(&mut out, "SWAV", e),
+    }
+    out
+}
+
+fn strm(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-snd-wave");
+    match snd_wave::Strm::parse(data) {
+        Ok(s) => {
+            verify(&mut out, ctx, data, Ok(s.to_bytes()));
+            out.info = json!({"format": s.head.format.label(), "channels": s.head.channels,
+                              "rate": s.head.rate, "samples": s.head.sample_count, "loop": s.head.loop_flag});
+            match s.to_wav() {
+                Ok(b) => file(ctx, &mut out, ex(&ctx.objs[i], ".wav"), &b),
+                Err(e) => err(&mut out, "WAV", e),
+            }
+        }
+        Err(e) => err(&mut out, "STRM", e),
+    }
+    out
+}

@@ -49,5 +49,8 @@ nds-narc = { path = "crates/nds-narc", version = "=0.1.0" }
 nds-banner = { path = "crates/nds-banner", version = "=0.1.0" }
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }
 nds-snd-wave = { path = "crates/nds-snd-wave", version = "=0.1.0" }
+nds-font = { path = "crates/nds-font", version = "=0.1.0" }
+nds-g2d-cell = { path = "crates/nds-g2d-cell", version = "=0.1.0" }
+nds-g2d-legacy = { path = "crates/nds-g2d-legacy", version = "=0.1.0" }
 nds-media = { path = "crates/nds-media", version = "=0.1.0" }
 
