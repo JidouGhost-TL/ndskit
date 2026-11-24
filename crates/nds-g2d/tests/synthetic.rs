@@ -417,7 +417,7 @@ fn swapped_byte_order_mark_is_lenient_only() {
 }
 
 #[test]
-fn sizes_counting_a_few_missing_tail_bytes_are_kept() {
+fn files_cut_after_their_content_are_lenient_only() {
     let entries = vec![ScreenEntry::from_u16(1); 32 * 2];
     let s = ScreenData::from_entries(256, 16, ColorMode::Color16x16, ScreenFormat::Text, &entries);
     let full = ScreenFile::new(s).to_bytes();
@@ -427,19 +427,31 @@ fn sizes_counting_a_few_missing_tail_bytes_are_kept() {
     let bs = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) + 4;
     bytes[8..12].copy_from_slice(&fs.to_le_bytes());
     bytes[20..24].copy_from_slice(&bs.to_le_bytes());
-    let f = ScreenFile::parse(&bytes).unwrap();
+    assert!(ScreenFile::parse(&bytes).is_err());
+    let f = ScreenFile::parse_with(&bytes, &lenient_options()).unwrap();
     assert_eq!(f.frame.declared_file_size, Some(fs));
     assert_eq!(f.screen().entries().len(), entries.len());
     assert_eq!(f.to_bytes(), bytes);
-    // The screen data itself must be whole: 4 bytes short where one of them is entry
-    // data is an error.
+    // The screen data itself must be whole: a cut inside the entries is an error.
     let mut cut = full[..full.len() - 1].to_vec();
     cut[8..12].copy_from_slice(&(fs - 1).to_le_bytes());
     cut[20..24].copy_from_slice(&(bs - 1).to_le_bytes());
-    assert!(ScreenFile::parse(&cut).is_err());
-    // More than 4 bytes short is not this variant.
-    let mut far = full.clone();
-    far[8..12].copy_from_slice(&(fs + 4).to_le_bytes());
-    far[20..24].copy_from_slice(&(bs + 4).to_le_bytes());
-    assert!(ScreenFile::parse(&far).is_err());
+    assert!(ScreenFile::parse_with(&cut, &lenient_options()).is_err());
+
+    // A character file whose CHAR padding and declared CPOS block were not stored.
+    let c = CharacterData::new_2d(1, 1, Bpp::Four, CharacterLayout::Character, vec![7; 32]);
+    let mut bytes = CharacterFile::new(c, None).to_bytes();
+    let n = bytes.len() as u32;
+    bytes[8..12].copy_from_slice(&(n + 0x20 + 0x10).to_le_bytes());
+    bytes[14..16].copy_from_slice(&2u16.to_le_bytes());
+    let cs = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) + 0x20;
+    bytes[20..24].copy_from_slice(&cs.to_le_bytes());
+    assert!(CharacterFile::parse(&bytes).is_err());
+    let f = CharacterFile::parse_with(&bytes, &lenient_options()).unwrap();
+    assert_eq!(f.frame.missing_blocks, 1);
+    assert_eq!(f.to_bytes(), bytes);
+    // A declared cut block that would end past fileSize is not this variant.
+    let mut bad = bytes.clone();
+    bad[8..12].copy_from_slice(&(n + 0x10).to_le_bytes());
+    assert!(CharacterFile::parse_with(&bad, &lenient_options()).is_err());
 }

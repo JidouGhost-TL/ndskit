@@ -7,10 +7,6 @@ use nds_nitro::{
 
 use crate::error::{G2dError, Result};
 
-/// Most bytes a stored file may lack at its end while `fileSize` and the last block's
-/// `size` still count them.
-const MAX_SHORT_TAIL: usize = 4;
-
 /// `NNS_G2D_BLKSIG_NAMELABEL`.
 pub const BLOCK_LABL: [u8; 4] = *b"LABL";
 /// `NNS_G2D_BLKSIG_USEREXT`.
@@ -165,40 +161,14 @@ pub(crate) fn parse_frame(
             );
         }
     }
-    // `fileSize` and the last block's `size` both end the same few bytes past the buffer
-    // (the stored file lacks the last up to 4 bytes the writer counted, corpus-derived):
-    // frame the block up to the buffer end and keep both stored values. The block's own
-    // content must still fit; the format parsers check that.
+    // A stored file cut short inside a block (lenient only): `fileSize` and that block's
+    // `size` count bytes the buffer does not have, and any later declared blocks are
+    // absent. Frame the cut block up to the buffer end and keep the declared values; the
+    // block's own content must still be whole, which the format parsers check.
     if let NitroError::FileSize { declared, have } = first {
-        let short = (declared as usize).saturating_sub(have);
-        if (1..=MAX_SHORT_TAIL).contains(&short) && header.data_blocks > 0 {
-            let mut patched = data.to_vec();
-            patched[8..12].copy_from_slice(&(have as u32).to_le_bytes());
-            if let Err(NitroError::BlockSize {
-                index,
-                offset,
-                size,
-            }) = NitroFile::parse_with(&patched, options)
-            {
-                if index + 1 == header.data_blocks as usize
-                    && offset + size as usize == declared as usize
-                    && size as usize >= BLOCK_HEADER_SIZE + short
-                {
-                    patched[offset + 4..offset + 8]
-                        .copy_from_slice(&(size - short as u32).to_le_bytes());
-                    if let Ok(f) = NitroFile::parse_with(&patched, options) {
-                        let over = Overrun {
-                            block_size: size,
-                            from_trailing: 0,
-                        };
-                        return finish(
-                            OwnedFile::from_file(&f),
-                            Some(declared),
-                            Some(over),
-                            signatures,
-                        );
-                    }
-                }
+        if options.allow_missing_blocks && declared as usize > have {
+            if let Some(r) = cut_short(data, &header, options, signatures) {
+                return r;
             }
         }
     }
@@ -224,6 +194,59 @@ pub(crate) fn parse_frame(
         }
     }
     Err(first.into())
+}
+
+/// [`parse_frame`]'s reading of a file cut short inside block `k`: blocks before `k` whole,
+/// block `k` running past the buffer end (but declared to end within `fileSize`), and
+/// every block after `k` absent.
+fn cut_short(
+    data: &[u8],
+    header: &nds_nitro::FileHeader,
+    options: &ParseOptions,
+    signatures: &[&[u8; 4]],
+) -> Option<Result<(Frame, OwnedFile)>> {
+    let (hs, n, declared) = (
+        header.header_size as usize,
+        header.data_blocks as usize,
+        header.file_size as usize,
+    );
+    let mut off = hs;
+    let mut cut = None;
+    for k in 0..n {
+        if off + BLOCK_HEADER_SIZE > data.len() {
+            return None;
+        }
+        let size = u32::from_le_bytes(data[off + 4..off + 8].try_into().ok()?) as usize;
+        if size < BLOCK_HEADER_SIZE {
+            return None;
+        }
+        if off + size > data.len() {
+            cut = Some((k, off, size));
+            break;
+        }
+        off += size;
+    }
+    let (k, at, size) = cut?;
+    // The cut block must end within `fileSize`, exactly at it when it is the last block.
+    if at + size > declared || (k + 1 == n && at + size != declared) {
+        return None;
+    }
+    let mut patched = data.to_vec();
+    patched[8..12].copy_from_slice(&(data.len() as u32).to_le_bytes());
+    patched[14..16].copy_from_slice(&((k + 1) as u16).to_le_bytes());
+    patched[at + 4..at + 8].copy_from_slice(&((data.len() - at) as u32).to_le_bytes());
+    let strict_walk = ParseOptions {
+        allow_missing_blocks: false,
+        ..*options
+    };
+    let f = NitroFile::parse_with(&patched, &strict_walk).ok()?;
+    let mut file = OwnedFile::from_file(&f);
+    file.missing_blocks = (n - k - 1) as u16;
+    let over = Overrun {
+        block_size: size as u32,
+        from_trailing: 0,
+    };
+    Some(finish(file, Some(header.file_size), Some(over), signatures))
 }
 
 fn finish(
