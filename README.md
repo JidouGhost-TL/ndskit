@@ -27,7 +27,8 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-snd-wave` | SWAV, SWAR and STRM over PCM8/PCM16/IMA-ADPCM; byte-identical write; WAV export with loop points |
 | `nds-media` | Middleware media containers: Mobiclip MODS, VX, ADX/AHX, Bink, Ogg, RIFF, NITRO-Composer label files; byte-identical write; metadata catalog; Vorbis/RIFF PCM decode |
 | `nds-text` | Text: MessageEditor message data (byte-identical write, escaped/JSON/PO export and import), offset-table and other text containers, lossless encodings, encoding detector, string-table finder |
-| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, font, g3d, g3d_anim, snd, snd_wave, g2d_legacy, media}`) |
+| `nds-save` | Backup-memory saves: container families (block journal, slot records, copy-pair records, CRC-chained blocks, flash directory file system), explicit checksum sites, typed fields from data-file field maps; verify, get/set, fix, byte-identical rewrite |
+| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, font, g3d, g3d_anim, snd, snd_wave, g2d_legacy, media, text, save}`) |
 | `ndskit-cli` | `ndskit` command-line tool |
 
 ## Usage
@@ -89,6 +90,20 @@ allocation and overlay tables and header fields from the new layout. TWL digests
 signatures are carried, not recomputed. `rebuild` runs both levels and logs, per level,
 the SHA-256, the first differing offset and the region that owns it, and the re-encoding
 statistics.
+
+```sh
+cargo run -p ndskit-cli -- save info game.sav --map maps/          # device class; which map matches
+cargo run -p ndskit-cli -- save verify game.sav --map maps/        # every check, unit by unit
+cargo run -p ndskit-cli -- save get game.sav --map map.json        # fields, covering checksums, value rules
+cargo run -p ndskit-cli -- save set game.sav --map map.json -o out.sav 'opts.volume=3' 'name[0]=ABC'
+cargo run -p ndskit-cli -- save fix game.sav --map map.json -o out.sav
+```
+
+`save` works on raw backup-device images. `nds-save` carries only the container families;
+which family a program uses, its layout parameters and its fields come from a field map
+(`ndskit.save-map/1` JSON, see the `nds_save::map` docs), supplied by the user. A field is
+reported `unchecked` when the reader accepts any value once the covering checksums are fixed;
+`set` recomputes them unless `--no-fix` is given.
 
 Repack (`nds_fs::Repacker`) writes files back into an image. Unmodified files are
 reproduced byte for byte; a modified file stays in place when it fits its slot

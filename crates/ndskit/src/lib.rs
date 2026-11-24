@@ -14,6 +14,7 @@ pub use nds_media as media;
 pub use nds_narc as narc;
 pub use nds_nitro as nitro;
 pub use nds_rom as rom;
+pub use nds_save as save;
 pub use nds_snd as snd;
 pub use nds_snd_wave as snd_wave;
 pub use nds_text as text;

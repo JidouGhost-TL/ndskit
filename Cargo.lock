@@ -390,6 +390,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-save"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-snd"
 version = "0.1.0"
 dependencies = [
@@ -449,6 +458,7 @@ dependencies = [
  "nds-narc",
  "nds-nitro",
  "nds-rom",
+ "nds-save",
  "nds-snd",
  "nds-snd-wave",
  "nds-text",
