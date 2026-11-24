@@ -38,7 +38,8 @@ fn wave_digest(
     let p = &w.param;
     coverage.insert(format!("format:{}", p.format.label()));
     coverage.insert(format!("loop:{}", p.loop_flag));
-    if u32::from(p.rate) != p.timer_rate() {
+    // The stored rate is the timer rate rounded by the converter; flag only real disagreement.
+    if u32::from(p.rate).abs_diff(p.timer_rate()) > u32::from(p.rate) / 100 {
         coverage.insert("rate:differs-from-timer".into());
     }
     let pcm = w.decode().map_err(|e| malformed("decode", e))?;
@@ -282,7 +283,6 @@ impl Digest for PreviewSubject {
             match preview::render(&bank, prg, &refs, &Note { key, ..note }) {
                 Ok(p) => {
                     let wav = p.to_wav().map_err(|e| malformed("preview wav", e))?;
-                    coverage.insert(format!("preview:rate-{}", p.rate));
                     rendered.push(json!({
                         "program": prg,
                         "key": key,
