@@ -1,0 +1,297 @@
+//! Neutral exports: palette swatches, character sheets and composed screens as RGBA
+//! images, plus PNG encoding.
+
+use formatkit_core::Image;
+use formatkit_pixel::{bgr555_to_rgba, Alpha555Policy};
+
+use crate::character::{Bpp, CharacterData};
+use crate::error::{G2dError, Result};
+use crate::palette::PaletteData;
+use crate::screen::{ColorMode, ScreenData, ScreenFormat, ScreenLayout};
+
+/// Largest image this crate renders (RGBA bytes), to bound allocations.
+pub const MAX_RENDER_BYTES: usize = 64 << 20;
+
+/// BGR555 to opaque RGBA (bit 15 ignored, as for BG/OBJ palettes).
+pub fn color_rgba(c: u16) -> [u8; 4] {
+    bgr555_to_rgba(c, Alpha555Policy::Opaque)
+}
+
+/// How palette lookups are rendered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaletteOptions {
+    /// Color number 0 of every palette renders fully transparent (the hardware rule for
+    /// BG and OBJ characters).
+    pub transparent_zero: bool,
+}
+
+impl Default for PaletteOptions {
+    fn default() -> Self {
+        Self {
+            transparent_zero: true,
+        }
+    }
+}
+
+/// An 8×8 character rendered to RGBA (64 pixels × 4 bytes).
+pub type CharRgba = [u8; 256];
+
+/// Render one character's palette indices with colors starting at `palette_base`.
+/// Returns the RGBA pixels and how many lookups fell outside `colors` (rendered
+/// transparent).
+pub fn render_char(
+    indices: &[u8; 64],
+    colors: &[u16],
+    palette_base: usize,
+    opts: PaletteOptions,
+) -> (CharRgba, usize) {
+    let mut out = [0u8; 256];
+    let mut missing = 0;
+    for (i, &ix) in indices.iter().enumerate() {
+        if ix == 0 && opts.transparent_zero {
+            continue;
+        }
+        match colors.get(palette_base + ix as usize) {
+            Some(&c) => out[i * 4..i * 4 + 4].copy_from_slice(&color_rgba(c)),
+            None => missing += 1,
+        }
+    }
+    (out, missing)
+}
+
+/// Copy a rendered character into `dst` at pixel (`x`, `y`) with optional flips,
+/// skipping fully transparent pixels.
+pub fn blit_char(dst: &mut Image, x: u32, y: u32, src: &CharRgba, h_flip: bool, v_flip: bool) {
+    let _ = formatkit_pixel::blit_rgba(
+        &mut dst.rgba,
+        dst.width,
+        dst.height,
+        x,
+        y,
+        src,
+        8,
+        8,
+        h_flip,
+        v_flip,
+        1,
+        true,
+    );
+}
+
+fn new_image(width: usize, height: usize) -> Result<Image> {
+    let bytes = width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(4))
+        .filter(|&b| b <= MAX_RENDER_BYTES && b > 0)
+        .ok_or_else(|| G2dError::Render(format!("image {width}x{height} is empty or too large")))?;
+    Ok(Image {
+        width: width as u32,
+        height: height as u32,
+        rgba: vec![0; bytes],
+    })
+}
+
+/// A palette swatch: one `cell`×`cell` square per color, 16 colors per row (one row per
+/// 16-color palette; a 256-color palette spans 16 rows).
+pub fn palette_swatch(colors: &[u16], cell: u32) -> Result<Image> {
+    let cell = cell.max(1) as usize;
+    let rows = colors.len().div_ceil(16).max(1);
+    let mut img = new_image(16 * cell, rows * cell)?;
+    let w = img.width as usize;
+    for (i, &c) in colors.iter().enumerate() {
+        let (cx, cy) = (i % 16 * cell, i / 16 * cell);
+        let px = color_rgba(c);
+        for y in cy..cy + cell {
+            for x in cx..cx + cell {
+                let o = (y * w + x) * 4;
+                img.rgba[o..o + 4].copy_from_slice(&px);
+            }
+        }
+    }
+    Ok(img)
+}
+
+/// Palette swatch of a `PLTT` block's colors.
+pub fn render_palette(palette: &PaletteData, cell: u32) -> Result<Image> {
+    palette_swatch(&palette.colors, cell)
+}
+
+/// Layout of a character sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SheetOptions {
+    /// Characters per row for 1D-mapped data (2D data uses its own width).
+    pub columns: usize,
+    /// Palette number: offset into the colors of `palette * 16` (4bpp) or
+    /// `palette * 256` (8bpp, extended palettes).
+    pub palette: usize,
+    pub colors: PaletteOptions,
+}
+
+impl Default for SheetOptions {
+    fn default() -> Self {
+        Self {
+            columns: 16,
+            palette: 0,
+            colors: PaletteOptions::default(),
+        }
+    }
+}
+
+/// A rendered image and the lookups that could not be satisfied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    pub image: Image,
+    /// Screen entries naming a character past the end of the character data.
+    pub missing_chars: usize,
+    /// Pixels whose color number fell outside the palette.
+    pub missing_colors: usize,
+}
+
+fn palette_stride(bpp: Bpp) -> usize {
+    match bpp {
+        Bpp::Four => 16,
+        Bpp::Eight => 256,
+    }
+}
+
+/// Render character data as a sheet. 2D-mapped (and bitmap-layout) data keeps its
+/// declared width; 1D data is laid out `columns` characters per row.
+pub fn render_character_sheet(
+    chars: &CharacterData,
+    colors: &[u16],
+    opts: SheetOptions,
+) -> Result<Rendered> {
+    let count = chars.char_count();
+    let (cols, rows) = match chars.size_in_chars() {
+        Some((w, h)) if w > 0 && h > 0 => (w, h),
+        _ => {
+            let c = opts.columns.max(1).min(count.max(1));
+            (c, count.div_ceil(c).max(1))
+        }
+    };
+    let mut img = new_image(cols * 8, rows * 8)?;
+    let base = opts.palette * palette_stride(chars.bpp());
+    let mut missing_colors = 0;
+    for i in 0..(cols * rows).min(count) {
+        let Some(ix) = chars.char_indices(i, Some(cols)) else {
+            continue;
+        };
+        let (px, m) = render_char(&ix, colors, base, opts.colors);
+        missing_colors += m;
+        blit_char(
+            &mut img,
+            (i % cols * 8) as u32,
+            (i / cols * 8) as u32,
+            &px,
+            false,
+            false,
+        );
+    }
+    Ok(Rendered {
+        image: img,
+        missing_chars: 0,
+        missing_colors,
+    })
+}
+
+/// Compose a screen from its entries, the character data and the (expanded) colors.
+///
+/// Text and affine-extended entries apply flips and the palette number: 16×16 mode uses
+/// `palette * 16` into 4bpp characters, 256×16 mode uses `palette * 256` (extended
+/// palettes), 256×1 ignores it. Affine entries are 8bpp names with no attributes.
+/// Bitmap screens are drawn from their own pixels (`colors` for the palette form).
+///
+/// Entries are read in the screen's stored order ([`ScreenData::layout`]); use
+/// [`render_screen_with_layout`] to override it.
+pub fn render_screen(
+    screen: &ScreenData,
+    chars: Option<&CharacterData>,
+    colors: &[u16],
+    opts: PaletteOptions,
+) -> Result<Rendered> {
+    render_screen_with_layout(screen, chars, colors, opts, screen.layout())
+}
+
+/// [`render_screen`] with an explicit entry order.
+pub fn render_screen_with_layout(
+    screen: &ScreenData,
+    chars: Option<&CharacterData>,
+    colors: &[u16],
+    opts: PaletteOptions,
+    layout: ScreenLayout,
+) -> Result<Rendered> {
+    let (w, h) = (screen.width as usize, screen.height as usize);
+    let mut img = new_image(w, h)?;
+    let (mut missing_chars, mut missing_colors) = (0, 0);
+    match screen.format {
+        ScreenFormat::PaletteBitmap => {
+            for (i, &ix) in screen.data.iter().enumerate().take(w * h) {
+                if ix == 0 && opts.transparent_zero {
+                    continue;
+                }
+                match colors.get(ix as usize) {
+                    Some(&c) => img.rgba[i * 4..i * 4 + 4].copy_from_slice(&color_rgba(c)),
+                    None => missing_colors += 1,
+                }
+            }
+        }
+        ScreenFormat::DirectBitmap => {
+            for (i, c) in screen.data.chunks_exact(2).enumerate().take(w * h) {
+                let c = u16::from_le_bytes([c[0], c[1]]);
+                let px = bgr555_to_rgba(c, Alpha555Policy::TopBitAlpha);
+                img.rgba[i * 4..i * 4 + 4].copy_from_slice(&px);
+            }
+        }
+        _ => {
+            let chars = chars.ok_or_else(|| {
+                G2dError::Render("a character-based screen needs character data".into())
+            })?;
+            let count = chars.char_count();
+            let sheet_w = chars.size_in_chars().map(|(w, _)| w);
+            let (wc, hc) = (screen.width_chars(), screen.height_chars());
+            for y in 0..hc {
+                for x in 0..wc {
+                    let Some(e) = screen.entry_at(x, y, layout) else {
+                        continue;
+                    };
+                    let name = e.char_name as usize;
+                    if name >= count {
+                        missing_chars += 1;
+                        continue;
+                    }
+                    let Some(ix) = chars.char_indices(name, sheet_w) else {
+                        missing_chars += 1;
+                        continue;
+                    };
+                    let base = match (screen.format, screen.color_mode) {
+                        (ScreenFormat::Affine, _) => 0,
+                        (_, ColorMode::Color16x16) => e.palette as usize * 16,
+                        (_, ColorMode::Color256x1) => 0,
+                        (_, ColorMode::Color256x16) => e.palette as usize * 256,
+                    };
+                    let (px, m) = render_char(&ix, colors, base, opts);
+                    missing_colors += m;
+                    blit_char(
+                        &mut img,
+                        (x * 8) as u32,
+                        (y * 8) as u32,
+                        &px,
+                        e.h_flip,
+                        e.v_flip,
+                    );
+                }
+            }
+        }
+    }
+    Ok(Rendered {
+        image: img,
+        missing_chars,
+        missing_colors,
+    })
+}
+
+/// Encode an image as PNG.
+pub fn to_png(image: &Image) -> Result<Vec<u8>> {
+    formatkit_codec::encode_rgba_png(image, MAX_RENDER_BYTES * 2)
+        .map_err(|e| G2dError::Render(e.to_string()))
+}
