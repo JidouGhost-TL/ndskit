@@ -8,8 +8,14 @@ use nds_font::{
     SheetOptions,
 };
 
+/// Deflate-compressed PNG: the stored encoder made 8-11 MB sheets for 7,000-glyph fonts.
 fn png(image: &formatkit_core::Image) -> Vec<u8> {
-    formatkit_codec::encode_rgba_png(image, 512 << 20).expect("encode png")
+    formatkit_codec::encode_rgba_png_with(
+        image,
+        512 << 20,
+        &formatkit_codec::PngEncodeOptions::COMPRESSED,
+    )
+    .expect("encode png")
 }
 
 fn main() {

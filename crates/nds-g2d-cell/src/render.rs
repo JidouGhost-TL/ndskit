@@ -1,7 +1,7 @@
 //! Rendering cells and animation frames to RGBA, using character and palette data from
 //! `nds-g2d` (NCGR/NCBR, NCLR).
 //!
-//! Character addressing follows the OBJ rules of the NITRO Programming Manual: in 1D
+//! Character addressing ([`crate::objchar`]) follows the OBJ rules of the NITRO Programming Manual: in 1D
 //! mapping an OBJ's characters are consecutive from `charName × boundary` bytes; in 2D
 //! mapping the character area is a sheet 32 characters (of 32 bytes) wide and an 8 bpp
 //! character spans two names. A VRAM-transfer cell bank adds the cell's
@@ -12,8 +12,9 @@
 //! OBJs are skipped. Colour 0 is transparent.
 
 use crate::anim::{AnimSequence, FrameContent};
-use crate::cell::{Cell, CellBank, MappingMode};
+use crate::cell::{Cell, CellBank};
 use crate::oam::ObjEffect;
+use crate::objchar;
 use formatkit_core::Image;
 use nds_g2d::{CharacterData, PaletteData};
 
@@ -75,19 +76,6 @@ fn color(c: u16) -> [u8; 4] {
     formatkit_pixel::bgr555_to_rgba(c, formatkit_pixel::Alpha555Policy::Opaque)
 }
 
-fn effective_mapping(bank: &CellBank, chars: &CharacterData) -> MappingMode {
-    match bank.mapping {
-        MappingMode::Undefined(_) => match chars.mapping.boundary_bytes() {
-            Some(32) => MappingMode::OneD32,
-            Some(64) => MappingMode::OneD64,
-            Some(128) => MappingMode::OneD128,
-            Some(256) => MappingMode::OneD256,
-            _ => MappingMode::TwoD,
-        },
-        m => m,
-    }
-}
-
 /// Draw cell `cell_index` onto `img` with the cell origin at image pixel `origin`.
 /// Returns `(missing characters, OBJs drawn)`.
 pub fn draw_cell(
@@ -101,17 +89,14 @@ pub fn draw_cell(
         return (0, 0);
     };
     let chars = gfx.chars;
-    let ncgr_bytes = chars.bpp().char_bytes();
-    let bitmap_w = chars.size_in_chars().map(|(w, _)| w);
-    let mapping = effective_mapping(bank, chars);
+    let mapping = objchar::effective_mapping(bank.mapping, chars);
     let base = bank
         .vram_transfer
         .as_ref()
         .and_then(|v| v.cells.get(cell_index))
         .map_or(0, |t| t.src_offset as usize);
     let colors = &gfx.palette.colors;
-    let bitmap_1d =
-        chars.layout() == nds_g2d::CharacterLayout::Bitmap && chars.size_in_chars().is_none();
+    let bitmap_1d = objchar::is_bitmap_1d(chars);
     let (mut missing, mut objs) = (0, 0);
     for o in cell.oams.iter().rev() {
         let Some((w, h)) = o.dimensions() else {
@@ -131,7 +116,6 @@ pub fn draw_cell(
         };
         objs += 1;
         let eight = o.is_8bpp();
-        let obj_bytes = if eight { 64 } else { 32 };
         let pal_base = if eight {
             if gfx.palette.is_extended() {
                 o.palette() as usize * 256
@@ -145,29 +129,15 @@ pub fn draw_cell(
         if bitmap_1d {
             // 1D bitmap-layout data (NCBR, `-bmp`): each OBJ's pixels are one
             // `w`×`h` bitmap of lines starting at its character address.
-            let start = match mapping.boundary() {
-                Some(b) => base + o.char_name() as usize * b,
-                None => base + o.char_name() as usize * 32,
-            };
-            let bits = if chars.bpp() == nds_g2d::Bpp::Eight {
-                8
-            } else {
-                4
-            };
+            let start = objchar::obj_start(mapping, o.char_name(), base);
+            let pixels = objchar::read_bitmap_1d(chars, start, w as usize, h as usize);
             for py in 0..h as usize {
                 for px in 0..w as usize {
-                    let n = py * w as usize + px;
-                    let Some(&b) = chars.data.get(start + n * bits / 8) else {
+                    let Some(v) = pixels[py * w as usize + px] else {
                         missing += 1;
                         continue;
                     };
-                    let v = if bits == 8 {
-                        b
-                    } else if n.is_multiple_of(2) {
-                        b & 0xF
-                    } else {
-                        b >> 4
-                    } as usize;
+                    let v = v as usize;
                     if v == 0 {
                         continue;
                     }
@@ -188,14 +158,8 @@ pub fn draw_cell(
         }
         for ty in 0..ht {
             for tx in 0..wt {
-                let byte = match mapping.boundary() {
-                    Some(b) => base + o.char_name() as usize * b + (ty * wt + tx) * obj_bytes,
-                    None => {
-                        let step = if eight { 2 } else { 1 };
-                        base + (o.char_name() as usize + ty * 32 + tx * step) * 32
-                    }
-                };
-                let Some(ix) = chars.char_indices(byte / ncgr_bytes, bitmap_w) else {
+                let byte = objchar::tile_address(mapping, o.char_name(), base, eight, wt, tx, ty);
+                let Some(ix) = objchar::tile_indices(chars, byte) else {
                     missing += 1;
                     continue;
                 };

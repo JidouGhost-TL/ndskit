@@ -54,10 +54,11 @@ fn main() {
                 .or_default()
                 .push((path.clone(), data.to_vec()));
         } else if data.get(0..4) == Some(b"SDAT") {
-            let Ok(list) = nds_snd_wave::sdat_walk::files(data) else {
+            let Ok(sdat) = nds_snd::Sdat::parse(data) else {
                 continue;
             };
-            for (id, bytes) in list {
+            for (id, f) in sdat.files.iter().enumerate() {
+                let bytes = &f.data[..];
                 if let Some(k @ ("swar" | "strm")) = kind(bytes) {
                     found
                         .entry(k)

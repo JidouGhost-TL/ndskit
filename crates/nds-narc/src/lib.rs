@@ -35,7 +35,6 @@ use std::path::{Path, PathBuf};
 
 use nds_fs::fnt::{NamedDir, DIR_RECORD_LEN, MAX_DIRS, MAX_NAME_LEN};
 use nds_fs::{Fat, FatEntry, Fnt, FntDir, FntEntry, FntEntryKind, FsError, ROOT_DIR_ID};
-use std::borrow::Cow;
 
 use nds_nitro::{
     NitroError, NitroFile, Signature, BLOCK_HEADER_SIZE, BYTE_ORDER_LITTLE, FILE_HEADER_SIZE,
@@ -61,24 +60,10 @@ pub const PADDING_BYTE: u8 = 0xFF;
 /// `byteOrder` as shipped archives store it: the bytes `FE FF`, which read 0xFFFE
 /// little-endian, while the data is little-endian. The manual (§3.1.2) documents the
 /// mark stored as `FF FE` (0xFEFF), the convention of other NITRO-System files.
-pub const BYTE_ORDER_MARK_SWAPPED: u16 = 0xFFFE;
+pub use nds_nitro::BYTE_ORDER_MARK_SWAPPED;
 /// `byteOrder` values accepted; the stored one is kept.
 pub const BYTE_ORDERS: [u16; 2] = [BYTE_ORDER_MARK_SWAPPED, BYTE_ORDER_LITTLE];
 
-/// The input with a swapped byte-order mark normalized to 0xFEFF, so the shared
-/// NITRO-System framing parser (which accepts only 0xFEFF) can read it; returns the
-/// stored mark too. Only the swapped case copies.
-fn normalize_byte_order(data: &[u8]) -> (Cow<'_, [u8]>, Option<u16>) {
-    match data.get(4..6) {
-        Some([0xFE, 0xFF]) => {
-            let mut owned = data.to_vec();
-            owned[4..6].copy_from_slice(&BYTE_ORDER_LITTLE.to_le_bytes());
-            (Cow::Owned(owned), Some(BYTE_ORDER_MARK_SWAPPED))
-        }
-        Some(b) => (Cow::Borrowed(data), Some(u16::from_le_bytes([b[0], b[1]]))),
-        None => (Cow::Borrowed(data), None),
-    }
-}
 /// Largest number of files (file ids 0x0000..=0xEFFF, `ArchiveFormat.pdf` §4.1).
 pub const MAX_FILES: usize = nds_fs::fat::MAX_FILES;
 /// Bytes of `numFiles` + `reserved` before the allocation records.
@@ -263,8 +248,7 @@ pub struct Narc {
 impl Narc {
     /// Parse and validate an archive.
     pub fn parse(data: &[u8]) -> Result<Self, NarcError> {
-        let (normalized, stored_mark) = normalize_byte_order(data);
-        let file = NitroFile::parse(&normalized)?;
+        let file = NitroFile::parse_allowing(data, &BYTE_ORDERS)?;
         if file.header.signature.as_stored() != SIGNATURE {
             return Err(NitroError::UnexpectedSignature {
                 expected: SIGNATURE,
@@ -345,7 +329,7 @@ impl Narc {
         }
 
         Ok(Self {
-            byte_order: stored_mark.unwrap_or(file.header.byte_order),
+            byte_order: file.header.byte_order,
             version: file.header.version,
             header_extension: file.header_extension().to_vec(),
             fat_reserved,
