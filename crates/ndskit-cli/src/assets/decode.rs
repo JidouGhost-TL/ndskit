@@ -193,6 +193,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "SWAV" => swav(ctx, i, data),
         "STRM" => strm(ctx, i, data),
         s if super::legacy::NC_SIGS.contains(&s) => super::legacy::nc(ctx, i, data),
+        "BDL0" if super::nspace::is_model(data) => super::nspace::bdl0(ctx, i, data),
         s if super::onyx::OBJECT_SIGS.contains(&s) && super::onyx::is_object(data) => {
             super::onyx::object(ctx, i, data)
         }
