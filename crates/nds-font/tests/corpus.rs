@@ -10,8 +10,7 @@ use std::collections::BTreeSet;
 
 use formatkit_corpus_test::{hash_bytes, with_file_hash, Args, Digest};
 use nds_font::{
-    bdf, glyph_sheet, metrics_json, render_codes, Font, FontBlock, RenderOptions,
-    SheetOptions,
+    bdf, glyph_sheet, metrics_json, render_codes, Font, FontBlock, RenderOptions, SheetOptions,
 };
 use serde_json::json;
 
