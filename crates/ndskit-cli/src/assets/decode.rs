@@ -193,6 +193,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "SWAV" => swav(ctx, i, data),
         "STRM" => strm(ctx, i, data),
         s if super::legacy::NC_SIGS.contains(&s) => super::legacy::nc(ctx, i, data),
+        s if super::engine::claims(s, data) => super::engine::decode(ctx, i, data, s),
         _ => match o.ext.as_str() {
             "nbfp" | "nbfc" | "nbfs" => super::legacy::nbf(ctx, i, data),
             "ntft" | "ntfp" | "ntfi" => super::legacy::ntf(ctx, i, data),
