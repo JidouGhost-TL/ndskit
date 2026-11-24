@@ -15,8 +15,8 @@ use super::pair::{self, Pick};
 use super::walk::Obj;
 use super::{Opts, Sink};
 use ndskit::g2d::{
-    self, Bpp, CharacterData, CharacterFile, ColorMode, Mapping, PaletteFile, PaletteOptions,
-    ScreenData, ScreenEntry, ScreenFile, ScreenFormat, SheetOptions,
+    self, Bpp, CharacterData, CharacterFile, Mapping, PaletteFile, PaletteOptions, ScreenData,
+    ScreenFile, SheetOptions,
 };
 use ndskit::g2d_cell::{self, render as cell_render};
 use ndskit::g3d::{self, G3dFile, TexSet};
@@ -39,7 +39,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn new(decoder: &'static str) -> Self {
+    pub(super) fn new(decoder: &'static str) -> Self {
         Self {
             decoder: Some(decoder),
             status: "decoded",
@@ -96,7 +96,12 @@ impl<'a> Ctx<'a> {
     }
 }
 
-fn verify(out: &mut Outcome, ctx: &Ctx, original: &[u8], written: Result<Vec<u8>, String>) {
+pub(super) fn verify(
+    out: &mut Outcome,
+    ctx: &Ctx,
+    original: &[u8],
+    written: Result<Vec<u8>, String>,
+) {
     if !ctx.opts.verify {
         return;
     }
@@ -151,16 +156,22 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "SWAR" => swar(ctx, i, data),
         "SWAV" => swav(ctx, i, data),
         "STRM" => strm(ctx, i, data),
+        s if super::legacy::NC_SIGS.contains(&s) => super::legacy::nc(ctx, i, data),
         _ => match o.ext.as_str() {
-            "nbfp" => nbfp(ctx, i, data),
-            "nbfc" => nbfc(ctx, i, data),
-            "nbfs" => nbfs(ctx, i, data),
-            _ => Outcome {
-                status: "unsupported",
-                info: Value::Null,
-                pairing: Value::Null,
-                ..Default::default()
-            },
+            "nbfp" | "nbfc" | "nbfs" => super::legacy::nbf(ctx, i, data),
+            "ntft" | "ntfp" | "ntfi" => super::legacy::ntf(ctx, i, data),
+            _ => super::legacy::media(ctx, i, data)
+                .or_else(|| {
+                    ndskit::nitro::looks_like_nitro(data)
+                        .then(|| super::legacy::framed(ctx, i, data))
+                        .flatten()
+                })
+                .unwrap_or(Outcome {
+                    status: "unsupported",
+                    info: Value::Null,
+                    pairing: Value::Null,
+                    ..Default::default()
+                }),
         },
     };
     if !out.errors.is_empty() && out.status == "decoded" && out.exports.is_empty() {
@@ -171,14 +182,14 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
 
 // ------------------------------------------------------------------ helpers
 
-fn png(ctx: &Ctx, out: &mut Outcome, rel: String, img: &Image) {
+pub(super) fn png(ctx: &Ctx, out: &mut Outcome, rel: String, img: &Image) {
     match ctx.sink.png(&rel, img) {
         Ok(()) => out.exports.push(rel),
         Err(e) => out.errors.push(format!("write {rel}: {e}")),
     }
 }
 
-fn file(ctx: &Ctx, out: &mut Outcome, rel: String, data: &[u8]) {
+pub(super) fn file(ctx: &Ctx, out: &mut Outcome, rel: String, data: &[u8]) {
     let packed;
     let data = if rel.ends_with(".glb") {
         packed = super::png::recompress_glb(data, ctx.opts.png_level);
@@ -192,14 +203,14 @@ fn file(ctx: &Ctx, out: &mut Outcome, rel: String, data: &[u8]) {
     }
 }
 
-fn json_file(ctx: &Ctx, out: &mut Outcome, rel: String, v: &Value) {
+pub(super) fn json_file(ctx: &Ctx, out: &mut Outcome, rel: String, v: &Value) {
     match serde_json::to_vec(v) {
         Ok(b) => file(ctx, out, rel, &b),
         Err(e) => out.errors.push(format!("json {rel}: {e}")),
     }
 }
 
-fn ex(o: &Obj, suffix: &str) -> String {
+pub(super) fn ex(o: &Obj, suffix: &str) -> String {
     format!("export/{}{suffix}", o.key)
 }
 
@@ -228,7 +239,7 @@ fn blit(dst: &mut Image, src: &Image, x: u32, y: u32) {
 
 /// Lay out images left to right, wrapping at `max_w`; returns the atlas and each
 /// image's `(x, y)`.
-fn atlas(images: &[&Image], max_w: u32, pad: u32) -> Option<(Image, Vec<(u32, u32)>)> {
+pub(super) fn atlas(images: &[&Image], max_w: u32, pad: u32) -> Option<(Image, Vec<(u32, u32)>)> {
     let (mut x, mut y, mut row_h, mut w) = (0u32, 0u32, 0u32, 0u32);
     let mut pos = Vec::with_capacity(images.len());
     for im in images {
@@ -756,68 +767,6 @@ fn g2d_cell_json(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
         }
         Err(e) => err(&mut out, sig, e),
     }
-    out
-}
-
-// ------------------------------------------------------------------ headerless G2D
-
-fn nbfp(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
-    let mut out = Outcome::new("headerless");
-    let colors: Vec<u16> = data
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .collect();
-    out.info = json!({"colors": colors.len(), "headerless": true});
-    match g2d::palette_swatch(&colors, 8) {
-        Ok(img) => png(ctx, &mut out, ex(&ctx.objs[i], ".palette.png"), &img),
-        Err(e) => err(&mut out, "swatch", e),
-    }
-    out
-}
-
-fn nbfc(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
-    let mut out = Outcome::new("headerless");
-    let pal = palette_for(ctx, i, &["nbfp"]);
-    let bpp = if pal.as_ref().is_some_and(|p| p.0.len() > 16) {
-        Bpp::Eight
-    } else {
-        Bpp::Four
-    };
-    let chars = CharacterData::new_1d(bpp, Mapping::Char1d32k, data.to_vec());
-    out.info = json!({"bpp": if bpp == Bpp::Eight { 8 } else { 4 }, "bpp_from": if pal.is_some() { "palette size" } else { "default" }, "headerless": true});
-    sheet(ctx, &mut out, i, &chars, &["nbfp"]);
-    out
-}
-
-fn nbfs(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
-    let mut out = Outcome::new("headerless");
-    let n = data.len() / 2;
-    let (wc, hc) = match n {
-        1024 => (32, 32),
-        2048 => (64, 32),
-        4096 => (64, 64),
-        _ if n >= 32 && n.is_multiple_of(32) => (32, n / 32),
-        _ => {
-            out.errors.push(format!("{n} entries do not make a screen"));
-            out.status = "error";
-            return out;
-        }
-    };
-    let entries: Vec<ScreenEntry> = data
-        .chunks_exact(2)
-        .map(|b| ScreenEntry::from_u16(u16::from_le_bytes([b[0], b[1]])))
-        .collect();
-    let mut s = ScreenData::from_entries(
-        (wc * 8) as u16,
-        (hc * 8) as u16,
-        ColorMode::Color16x16,
-        ScreenFormat::Text,
-        &entries,
-    );
-    // `from_entries` packs row-major; a stored wide screen is in screen-block order.
-    s.data = data.to_vec();
-    out.info = json!({"width": wc * 8, "height": hc * 8, "headerless": true});
-    compose(ctx, &mut out, i, &s, &["nbfc"], &["nbfp"]);
     out
 }
 

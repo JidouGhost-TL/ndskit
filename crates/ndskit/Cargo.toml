@@ -21,3 +21,5 @@ nds-g3d.workspace = true
 nds-g3d-anim.workspace = true
 nds-snd.workspace = true
 nds-snd-wave.workspace = true
+nds-g2d-legacy.workspace = true
+nds-media.workspace = true

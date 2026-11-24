@@ -1,0 +1,166 @@
+//! Hand-built files for every container: parse, check the reported parameters, write back.
+
+use nds_media::{ogg::ogg_crc, Adx, Bink, LabelFile, Media, Mods, Ogg, Riff, Vx};
+
+fn p32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+#[test]
+fn mods_n3_with_codebook() {
+    let mut f = b"MODSN3\n\0".to_vec();
+    // 2 frames, 256x192, 25 fps, codec 1, 1 track, 16000 Hz, largest 12, codebook, index
+    let frames = [(3u16, vec![1u8; 8]), (2u16, vec![2u8; 4])];
+    let data_start = 0x34;
+    let cb = data_start + 12 + 8;
+    let idx = cb + 3124;
+    for x in [2u32, 256, 192, 25 << 24] {
+        p32(&mut f, x);
+    }
+    f.extend_from_slice(&1u16.to_le_bytes());
+    f.extend_from_slice(&1u16.to_le_bytes());
+    for x in [16000u32, 12, cb as u32, idx as u32, 1, 0x4548] {
+        p32(&mut f, x);
+    }
+    for (p, pay) in &frames {
+        f.extend_from_slice(&p.to_le_bytes());
+        f.extend_from_slice(&((pay.len() / 4) as u16).to_le_bytes());
+        f.extend_from_slice(pay);
+    }
+    f.extend(std::iter::repeat_n(0xAB, 3124));
+    p32(&mut f, 0);
+    p32(&mut f, data_start as u32);
+    let m = Mods::parse(&f).unwrap();
+    assert_eq!(m.frames.len(), 2);
+    assert_eq!(m.audio_packets(), 5);
+    assert_eq!(m.fps(), 25.0);
+    assert_eq!(m.to_bytes(), f);
+    // A wrong largest-frame field is rejected.
+    let mut g = f.clone();
+    g[0x20] = 13;
+    assert!(Mods::parse(&g).is_err());
+}
+
+#[test]
+fn vx_without_audio() {
+    let mut f = b"VXDS".to_vec();
+    let idx = 0x30 + 6;
+    for x in [1u32, 256, 192, 15 << 16, 24, 0, 0, 6, 0, idx, 1] {
+        p32(&mut f, x);
+    }
+    f.extend_from_slice(&4u16.to_le_bytes());
+    f.extend_from_slice(&[0, 0, 9, 9]);
+    p32(&mut f, 0);
+    p32(&mut f, 0x30);
+    let v = Vx::parse(&f).unwrap();
+    assert_eq!(v.fps(), 15.0);
+    assert_eq!(v.to_bytes(), f);
+}
+
+#[test]
+fn label_file_round_trip() {
+    let t = b"#define SEQ_BGM\t0\r\n#define SEQ_SE\t1\r\n#define\tBANK_A\t0\r\n\x1a";
+    let l = LabelFile::parse(t).unwrap();
+    assert_eq!(l.defines().count(), 3);
+    assert_eq!(l.sections().len(), 2);
+    assert_eq!(l.to_bytes(), t);
+    assert!(LabelFile::parse(b"#define X (0)\r\n").is_err());
+}
+
+#[test]
+fn adx_looped() {
+    let c = 0x3Cu16; // header up to 0x3A, "(c)CRI" at 0x3A..0x40
+    let ch = 2u32;
+    let samples = 64u32;
+    let ds = c as u32 + 4;
+    let mut f = vec![0x80, 0, 0, 0, 3, 18, 4, ch as u8];
+    f[2..4].copy_from_slice(&c.to_be_bytes());
+    f.extend_from_slice(&21819u32.to_be_bytes());
+    f.extend_from_slice(&samples.to_be_bytes());
+    f.extend_from_slice(&500u16.to_be_bytes());
+    f.extend_from_slice(&[4, 0]);
+    f.extend_from_slice(&[0; 4]);
+    f.extend_from_slice(&[0, 0x20, 0, 0x20, 0, 0x20, 0, 0x20]);
+    f.extend_from_slice(&[0, 0, 0, 1]);
+    for x in [1u32, 32, ds + 36, 64, ds + 72] {
+        f.extend_from_slice(&x.to_be_bytes());
+    }
+    f.resize(c as usize - 2, 0);
+    f.extend_from_slice(b"(c)CRI");
+    f.extend(std::iter::repeat_n(0x11, 2 * 18 * 2));
+    f.extend_from_slice(&[0x80, 1, 0, 14]);
+    f.extend_from_slice(&[0; 14]);
+    let a = Adx::parse(&f).unwrap();
+    let l = a.loop_info().unwrap();
+    assert_eq!((l.start_sample, l.end_sample), (32, 64));
+    assert_eq!(a.to_bytes(), f);
+    let mut g = f.clone();
+    g[0x2F] ^= 1; // loop start byte off by one
+    assert!(Adx::parse(&g).is_err());
+}
+
+#[test]
+fn bink_header_identities() {
+    let mut f = b"BIKi".to_vec();
+    p32(&mut f, 0);
+    let hlen = 44 + 12 + 3 * 4;
+    for x in [2u32, 6, 2, 256, 192, 15, 1, 0, 1, 1000] {
+        p32(&mut f, x);
+    }
+    f.extend_from_slice(&22050u16.to_le_bytes());
+    f.extend_from_slice(&0x5000u16.to_le_bytes());
+    p32(&mut f, 0);
+    for x in [hlen as u32 | 1, hlen as u32 + 6, hlen as u32 + 8] {
+        p32(&mut f, x);
+    }
+    f.extend_from_slice(&[7; 8]);
+    let n = (f.len() - 8) as u32;
+    f[4..8].copy_from_slice(&n.to_le_bytes());
+    let b = Bink::parse(&f).map_err(|e| e.to_string()).unwrap();
+    assert_eq!(b.keyframes(), 1);
+    assert_eq!(b.to_bytes(), f);
+}
+
+#[test]
+fn ogg_crc_and_pages() {
+    // A one-page stream with an empty packet; the CRC is computed with the field zeroed.
+    let mut p = b"OggS\0\x06".to_vec();
+    p.extend_from_slice(&0u64.to_le_bytes());
+    p32(&mut p, 7);
+    p32(&mut p, 0);
+    p32(&mut p, 0);
+    p.extend_from_slice(&[1, 3, b'a', b'b', b'c']);
+    let crc = ogg_crc(&p);
+    p[22..26].copy_from_slice(&crc.to_le_bytes());
+    let o = Ogg::parse(&p).unwrap();
+    assert_eq!(o.pages.len(), 1);
+    assert_eq!(o.packets(7, 10), vec![b"abc".to_vec()]);
+    assert_eq!(o.to_bytes(), p);
+    p[30] ^= 1;
+    assert!(Ogg::parse(&p).is_err());
+}
+
+#[test]
+fn riff_wave_pcm_with_trailing_padding() {
+    let mut f = b"RIFF".to_vec();
+    p32(&mut f, 4 + 8 + 16 + 8 + 3 + 1);
+    f.extend_from_slice(b"WAVEfmt ");
+    p32(&mut f, 16);
+    f.extend_from_slice(&1u16.to_le_bytes());
+    f.extend_from_slice(&1u16.to_le_bytes());
+    p32(&mut f, 8000);
+    p32(&mut f, 8000);
+    f.extend_from_slice(&1u16.to_le_bytes());
+    f.extend_from_slice(&8u16.to_le_bytes());
+    f.extend_from_slice(b"data");
+    p32(&mut f, 3);
+    f.extend_from_slice(&[0x80, 0xFF, 0x00, 0x00]); // 3 samples + pad
+    f.extend_from_slice(&[0xFF; 5]); // ROM padding after the RIFF size
+    let r = Riff::parse(&f).unwrap();
+    assert_eq!(r.sample_frames(), Some(3));
+    assert_eq!(r.trailing.len(), 5);
+    assert_eq!(r.to_bytes(), f);
+    let (_, _, s) = r.decode().unwrap();
+    assert_eq!(s, vec![0, 127 << 8, -128 << 8]);
+    assert!(Media::parse(&f).unwrap().unwrap().to_wav().unwrap().is_ok());
+}

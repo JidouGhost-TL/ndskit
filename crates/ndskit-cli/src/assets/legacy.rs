@@ -1,0 +1,297 @@
+//! Decoders for `nds-g2d-legacy` (NITRO-CHARACTER files, ntexconv NBF/NTF sets, other
+//! NITRO-framed files) and `nds-media` (middleware audio/video containers).
+
+use serde_json::{json, Value};
+
+use super::decode::{ex, file, json_file, png, verify, Ctx, Outcome};
+use super::pair::{self, stem, Pick};
+use ndskit::g2d::{self, PaletteOptions};
+use ndskit::g2d_legacy::{
+    self as legacy, json::nc_to_json, render as lrender, NbfSet, NcFile, NcKind, NtfSet,
+    RawCharacters, RawPalette, RawPaletteIndex, RawScreen, RawTexels,
+};
+use ndskit::media::Media;
+
+/// NITRO-CHARACTER signatures.
+pub const NC_SIGS: [&str; 5] = ["NCCG", "NCCL", "NCSC", "NCOB", "NCMC"];
+
+/// The base name a `LINK` block points at.
+fn link_stem(f: &NcFile) -> Option<String> {
+    let t = f.link()?.as_lossy_str();
+    let b = t.rsplit(['/', '\\']).next()?.to_string();
+    Some(stem(&b))
+}
+
+/// The NITRO-CHARACTER file `f` links to (`LINK` name first, then the usual ranking).
+fn linked(ctx: &Ctx, i: usize, f: &NcFile, sig: &str) -> Option<(NcFile, Pick)> {
+    if let Some(want) = link_stem(f) {
+        for &j in ctx.group_of(i) {
+            let o = &ctx.objs[j];
+            if o.sig == sig && stem(&o.name) == want {
+                if let Ok(g) = NcFile::parse(ctx.bytes(j)) {
+                    return Some((
+                        g,
+                        Pick {
+                            idx: j,
+                            how: "basename",
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    pair::rank(ctx, i, &[sig])
+        .into_iter()
+        .find_map(|p| NcFile::parse(ctx.bytes(p.idx)).ok().map(|g| (g, p)))
+}
+
+fn colors_of(ctx: &Ctx, i: usize, ncg: &NcFile) -> (Vec<u16>, Option<Pick>) {
+    match linked(ctx, i, ncg, "NCCL") {
+        Some((l, p)) => match l.palette() {
+            Some(pal) => (pal.colors.clone(), Some(p)),
+            None => (lrender::gray_ramp(g2d::Bpp::Eight), None),
+        },
+        None => (lrender::gray_ramp(g2d::Bpp::Eight), None),
+    }
+}
+
+pub fn nc(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d-legacy");
+    let o = &ctx.objs[i];
+    let f = match NcFile::parse(data) {
+        Ok(f) => f,
+        Err(e) => {
+            out.errors.push(format!("{}: {e}", o.sig));
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(f.to_bytes()));
+    json_file(ctx, &mut out, ex(o, ".json"), &nc_to_json(&f));
+    let opts = PaletteOptions::default();
+    match f.kind {
+        NcKind::Palette => {
+            if let Some(p) = f.palette() {
+                match g2d::palette_swatch(&p.colors, 8) {
+                    Ok(img) => png(ctx, &mut out, ex(o, ".palette.png"), &img),
+                    Err(e) => out.errors.push(format!("swatch: {e}")),
+                }
+            }
+        }
+        NcKind::Character => {
+            let (colors, pp) = colors_of(ctx, i, &f);
+            out.pairing = json!({"palette": pp.map(|p| p.json(ctx)),
+                                 "confidence": pp.map_or("none", |p| p.confidence())});
+            match lrender::render_ncg(&f, &colors, opts) {
+                Ok(r) => png(ctx, &mut out, ex(o, ".sheet.png"), &r.image),
+                Err(e) => out.errors.push(format!("sheet: {e}")),
+            }
+        }
+        NcKind::Screen => {
+            let Some((g, gp)) = linked(ctx, i, &f, "NCCG") else {
+                out.pairing = json!({"characters": null, "confidence": "none"});
+                return out;
+            };
+            let (colors, pp) = colors_of(ctx, gp.idx, &g);
+            out.pairing = json!({
+                "characters": gp.json(ctx), "palette": pp.map(|p| p.json(ctx)),
+                "confidence": pair::combine(&[Some(gp.confidence()), pp.map(|p| p.confidence())]),
+            });
+            match lrender::render_nsc(&f, &g, &colors, opts) {
+                Ok(r) => png(ctx, &mut out, ex(o, ".screen.png"), &r.image),
+                Err(e) => out.errors.push(format!("screen: {e}")),
+            }
+        }
+        NcKind::Cell => {
+            let g = linked(ctx, i, &f, "NCCG");
+            let one_d = f.mode().is_some_and(|m| m.mapping.is_1d());
+            let (colors, pp) = match &g {
+                Some((g, gp)) => colors_of(ctx, gp.idx, g),
+                None => (lrender::gray_ramp(g2d::Bpp::Eight), None),
+            };
+            out.pairing = json!({
+                "characters": g.as_ref().map(|(_, p)| p.json(ctx)),
+                "palette": pp.map(|p| p.json(ctx)),
+                "confidence": pair::combine(&[g.as_ref().map(|(_, p)| p.confidence()).or(one_d.then_some("high")),
+                                              pp.map(|p| p.confidence())]),
+            });
+            if !one_d && g.is_none() {
+                return out;
+            }
+            let n = f.cells().map_or(0, |c| c.cells.len());
+            let rendered: Vec<(usize, g2d::Rendered)> = (0..n)
+                .filter_map(|k| {
+                    lrender::render_cell(&f, k, g.as_ref().map(|x| &x.0), &colors, opts)
+                        .ok()
+                        .map(|r| (k, r))
+                })
+                .collect();
+            let imgs: Vec<&formatkit_core::Image> =
+                rendered.iter().map(|(_, r)| &r.image).collect();
+            if let Some((a, pos)) = super::decode::atlas(&imgs, 1024, 2) {
+                png(ctx, &mut out, ex(o, ".cells.png"), &a);
+                let index: Vec<Value> = rendered
+                    .iter()
+                    .zip(&pos)
+                    .map(|((k, r), (x, y))| json!({"cell": k, "x": x, "y": y, "w": r.image.width, "h": r.image.height}))
+                    .collect();
+                json_file(
+                    ctx,
+                    &mut out,
+                    ex(o, ".cells.json"),
+                    &json!({"atlas": ex(o, ".cells.png"), "cells": index}),
+                );
+            }
+        }
+        NcKind::MultiCell => {}
+    }
+    out
+}
+
+/// Members of `i`'s group with the same base name and one of `exts`.
+fn set_member(ctx: &Ctx, i: usize, ext: &str) -> Option<usize> {
+    let me = stem(&ctx.objs[i].name);
+    if ctx.objs[i].ext == ext {
+        return Some(i);
+    }
+    ctx.group_of(i)
+        .iter()
+        .copied()
+        .find(|&j| ctx.objs[j].ext == ext && stem(&ctx.objs[j].name) == me)
+}
+
+/// `.nbfp`/`.nbfc`/`.nbfs`: each file verifies itself; the screen (or, without one, the
+/// characters) renders its set with the crate's inferred shape.
+pub fn nbf(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d-legacy");
+    let o = &ctx.objs[i];
+    let own = match o.ext.as_str() {
+        "nbfp" => RawPalette::parse(data).map(|p| p.to_bytes()),
+        "nbfc" => RawCharacters::parse(data).map(|p| p.to_bytes()),
+        _ => RawScreen::parse(data).map(|p| p.to_bytes()),
+    };
+    match own {
+        Ok(b) => verify(&mut out, ctx, data, Ok(b)),
+        Err(e) => {
+            out.errors.push(format!("{}: {e}", o.ext));
+            return out;
+        }
+    }
+    let p = set_member(ctx, i, "nbfp");
+    let c = set_member(ctx, i, "nbfc");
+    let s = set_member(ctx, i, "nbfs");
+    if o.ext == "nbfp" {
+        if let Ok(pal) = RawPalette::parse(data) {
+            if let Ok(img) = g2d::palette_swatch(&pal.colors, 8) {
+                png(ctx, &mut out, ex(o, ".palette.png"), &img);
+            }
+        }
+        // The set renders from its screen or characters.
+        if s.is_some() || c.is_some() {
+            return out;
+        }
+    }
+    if o.ext == "nbfc" && s.is_some() {
+        return out;
+    }
+    let set = NbfSet {
+        palette: p.and_then(|j| RawPalette::parse(ctx.bytes(j)).ok()),
+        characters: c.and_then(|j| RawCharacters::parse(ctx.bytes(j)).ok()),
+        screen: s.and_then(|j| RawScreen::parse(ctx.bytes(j)).ok()),
+    };
+    let part = |j: Option<usize>| j.map(|j| ctx.objs[j].path.clone());
+    match set.infer() {
+        Ok(shape) => {
+            out.info = json!({"kind": shape.kind.name(), "bpp": if shape.bpp == g2d::Bpp::Four { 4 } else { 8 },
+                              "width": shape.width, "height": shape.height, "inference": shape.notes});
+            out.pairing = json!({"set": {"nbfp": part(p), "nbfc": part(c), "nbfs": part(s)},
+                                 "how": "basename", "confidence": "medium",
+                                 "note": "shape inferred: NBF files record neither format nor size"});
+            match set.render(&shape) {
+                Ok(r) => png(ctx, &mut out, ex(o, ".png"), &r.image),
+                Err(e) => out.errors.push(format!("render: {e}")),
+            }
+        }
+        Err(e) if o.ext == "nbfp" => out.info = json!({"set": e.to_string()}),
+        Err(e) => out.errors.push(format!("infer: {e}")),
+    }
+    out
+}
+
+/// `.ntft` (with `.ntfp`/`.ntfi` of the same base name) renders the texture; the
+/// palette and index files only verify.
+pub fn ntf(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-g2d-legacy");
+    let o = &ctx.objs[i];
+    let own = match o.ext.as_str() {
+        "ntft" => RawTexels::parse(data).map(|p| p.to_bytes()),
+        "ntfi" => RawPaletteIndex::parse(data).map(|p| p.to_bytes()),
+        _ => Ok(data.to_vec()),
+    };
+    match own {
+        Ok(b) => verify(&mut out, ctx, data, Ok(b)),
+        Err(e) => {
+            out.errors.push(format!("{}: {e}", o.ext));
+            return out;
+        }
+    }
+    if o.ext != "ntft" {
+        return out;
+    }
+    let p = set_member(ctx, i, "ntfp");
+    let x = set_member(ctx, i, "ntfi");
+    let set = NtfSet {
+        texels: RawTexels::parse(data).ok(),
+        palette: p.map(|j| ctx.bytes(j).to_vec()),
+        index: x.and_then(|j| RawPaletteIndex::parse(ctx.bytes(j)).ok()),
+    };
+    match set.infer() {
+        Ok(shape) => {
+            out.info = json!({"format": shape.format.name(), "width": shape.width,
+                              "height": shape.height, "inference": shape.notes});
+            out.pairing = json!({"set": {"ntfp": p.map(|j| ctx.objs[j].path.clone()),
+                                         "ntfi": x.map(|j| ctx.objs[j].path.clone())},
+                                 "how": "basename", "confidence": "medium",
+                                 "note": "shape inferred: NTF files record neither format nor size"});
+            match set.render(&shape) {
+                Ok(img) => png(ctx, &mut out, ex(o, ".png"), &img),
+                Err(e) => out.errors.push(format!("render: {e}")),
+            }
+        }
+        Err(e) => out.errors.push(format!("infer: {e}")),
+    }
+    out
+}
+
+/// A NITRO-framed file with no typed layout: exact block model, JSON and verify.
+pub fn framed(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    let f = legacy::FramedFile::parse(data).ok()?;
+    let mut out = Outcome::new("nds-g2d-legacy");
+    out.status = "framed";
+    verify(&mut out, ctx, data, Ok(f.to_bytes()));
+    json_file(ctx, &mut out, ex(&ctx.objs[i], ".json"), &f.to_json());
+    Some(out)
+}
+
+/// Middleware media: metadata JSON, WAV for the standard codecs.
+pub fn media(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    let m = match Media::parse(data) {
+        Ok(Some(m)) => m,
+        Ok(None) => return None,
+        Err(e) => {
+            let mut out = Outcome::new("nds-media");
+            out.errors.push(format!("media: {e}"));
+            return Some(out);
+        }
+    };
+    let mut out = Outcome::new("nds-media");
+    let o = &ctx.objs[i];
+    verify(&mut out, ctx, data, Ok(m.to_bytes()));
+    out.info = json!({"kind": m.kind().name()});
+    json_file(ctx, &mut out, ex(o, ".json"), &m.info());
+    match m.to_wav() {
+        Some(Ok(w)) => file(ctx, &mut out, ex(o, ".wav"), &w),
+        Some(Err(e)) => out.errors.push(format!("WAV: {e}")),
+        None => {}
+    }
+    Some(out)
+}

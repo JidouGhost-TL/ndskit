@@ -16,6 +16,7 @@
 //! Errors are recorded per object and never stop the walk.
 
 mod decode;
+mod legacy;
 mod pair;
 mod png;
 mod walk;
@@ -178,6 +179,7 @@ struct SigStats {
     decoded: u64,
     failed: u64,
     unsupported: u64,
+    framed: u64,
     verified: u64,
     verify_failed: u64,
     exports: u64,
@@ -309,6 +311,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         st.exports += row["exports"].as_array().map_or(0, |a| a.len() as u64);
         match status {
             "decoded" | "container" => st.decoded += 1,
+            "framed" => st.framed += 1,
             "unsupported" => st.unsupported += 1,
             _ => st.failed += 1,
         }
@@ -331,7 +334,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
             (
                 k,
                 json!({"objects": s.objects, "decoded": s.decoded, "failed": s.failed,
-                       "unsupported": s.unsupported, "verified": s.verified,
+                       "unsupported": s.unsupported, "framed": s.framed, "verified": s.verified,
                        "verify_failed": s.verify_failed, "exports": s.exports, "bytes": s.bytes}),
             )
         })
@@ -350,6 +353,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         "decoded": sum(|s| s.decoded),
         "failed": sum(|s| s.failed),
         "unsupported": sum(|s| s.unsupported),
+        "framed": sum(|s| s.framed),
         "verified": sum(|s| s.verified),
         "verify_failed": sum(|s| s.verify_failed),
         "export_files": sink.files.load(Ordering::Relaxed),

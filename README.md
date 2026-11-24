@@ -20,11 +20,13 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-banner` | ROM banner/icon: V1/V2/V3 and DSi animated banners, CRC verify/update, titles, PNG icon and frames |
 | `nds-g2d` | G2D images: NCLR/NCPR palettes (incl. compressed), NCGR/NCBR characters (4/8 bpp, 1D/2D, bitmap), NSCR screens (text, affine, bitmap); byte-identical write; PNG export |
 | `nds-g2d-cell` | G2D cells and animation: NCER, NANR, NMCR, NMAR, NENR; byte-identical write; JSON and PNG frame export |
+| `nds-g2d-legacy` | NITRO-CHARACTER files (NCCG, NCCL, NCSC, NCOB, NCMC), ntexconv raw outputs (.nbfp/.nbfc/.nbfs, .ntft/.ntfp/.ntfi) with shape inference, other NITRO-framed legacy files; byte-identical write; PNG export |
 | `nds-g3d` | G3D models and textures: BMD0/BTX0 (MDL0 nodes, SBC, materials, shapes and display lists; TEX0, all texture formats incl. 4×4); byte-identical write; bind-pose evaluation; glTF and PNG export |
 | `nds-g3d-anim` | G3D animations: BCA0 joint, BTP0 texture pattern, BTA0 texture SRT, BMA0 material color, BVA0 visibility; byte-identical write; JSON per-frame export; glTF animation |
 | `nds-snd` | NITRO-Composer sound data: SDAT archives (symbols, info records, FAT/FILE; list, extract by name, byte-identical repack), SSEQ/SSAR sequence command streams with SMF export, SBNK instrument banks with JSON export |
 | `nds-snd-wave` | SWAV, SWAR and STRM over PCM8/PCM16/IMA-ADPCM; byte-identical write; WAV export with loop points |
-| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, font, g3d, g3d_anim, snd, snd_wave}`) |
+| `nds-media` | Middleware media containers: Mobiclip MODS, VX, ADX/AHX, Bink, Ogg, RIFF, NITRO-Composer label files; byte-identical write; metadata catalog; Vorbis/RIFF PCM decode |
+| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, font, g3d, g3d_anim, snd, snd_wave, g2d_legacy, media}`) |
 | `ndskit-cli` | `ndskit` command-line tool |
 
 ## Usage
@@ -51,8 +53,11 @@ addresses and sizes in `code.json` (for import into a disassembler).
 
 `assets` walks the whole image: the banner, every filesystem file, tagged-compressed
 streams (and `.blz` backward-LZ files) expanded, and NARC and SDAT archives recursed into.
-Each object is identified by signature (by extension for the headerless `.nbfp/.nbfc/.nbfs`)
-and decoded by its crate, with neutral exports under `export/` named after the object path:
+Each object is identified by signature (by extension for the headerless ntexconv
+`.nbf*`/`.ntf*` sets, decoded with `nds-g2d-legacy`'s shape inference) and decoded by its
+crate (NITRO-CHARACTER files through their `LINK` names; middleware media through
+`nds-media`, with WAV for standard codecs; other NITRO-framed files as an exact block
+model in JSON), with neutral exports under `export/` named after the object path:
 PNG palettes, tilesheets, composed screens, cell and animation-frame atlases, textures and
 font sheets; glTF (`.glb`) models, with joint animations attached to a paired model (or a
 standalone `.gltf`); WAV waves and streams; MIDI sequences; JSON for structured data (SDAT
