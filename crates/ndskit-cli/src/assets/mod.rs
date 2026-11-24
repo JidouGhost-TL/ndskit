@@ -20,7 +20,7 @@ mod legacy;
 mod pair;
 mod png;
 mod text;
-mod walk;
+pub(crate) mod walk;
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write as _;
@@ -44,6 +44,8 @@ pub struct Opts {
     pub anim_frames: bool,
     /// `all`: also store bytes that are in the ROM; `none`: never store raw bytes.
     pub raw: RawPolicy,
+    /// Keep each object's re-encoded bytes on its [`decode::Outcome`] (rebuild).
+    pub keep_written: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,8 @@ pub enum RawPolicy {
 /// Output directory writer with byte and file counters.
 pub struct Sink {
     root: PathBuf,
+    /// False for a sink that discards every export (re-encoding only).
+    enabled: bool,
     png_level: u8,
     dirs: Mutex<HashSet<PathBuf>>,
     raw_seen: Mutex<HashSet<String>>,
@@ -68,6 +72,7 @@ impl Sink {
     fn new(root: &Path, png_level: u8) -> Self {
         Self {
             root: root.to_path_buf(),
+            enabled: true,
             png_level,
             dirs: Mutex::new(HashSet::new()),
             raw_seen: Mutex::new(HashSet::new()),
@@ -88,12 +93,18 @@ impl Sink {
 
     /// Create `rel` as a directory and return its absolute path.
     pub fn dir(&self, rel: &str) -> std::io::Result<PathBuf> {
+        if !self.enabled {
+            return Err(std::io::Error::other("exports disabled"));
+        }
         let p = self.root.join(rel);
         self.ensure_dir(&p)?;
         Ok(p)
     }
 
     pub fn write(&self, rel: &str, data: &[u8]) -> std::io::Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
         let p = self.root.join(rel);
         if let Some(d) = p.parent() {
             self.ensure_dir(d)?;
@@ -105,6 +116,9 @@ impl Sink {
     }
 
     pub fn png(&self, rel: &str, img: &Image) -> std::io::Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
         if img.width == 0 || img.height == 0 {
             return Err(std::io::Error::other("empty image"));
         }
@@ -142,6 +156,7 @@ fn parse_opts(rest: &[String]) -> Result<Opts, String> {
         png_level: 9,
         anim_frames: false,
         raw: RawPolicy::Derived,
+        keep_written: false,
     };
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -399,4 +414,90 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// What re-encoding one object through its format crate gave.
+pub struct Reencoded {
+    /// The crate that decoded it, if any.
+    pub decoder: Option<&'static str>,
+    /// The format label `assets` would record (signature, or the headerless kind).
+    pub format: String,
+    /// `Some(bytes)` when the crate parsed the object and wrote it back.
+    pub written: Option<Vec<u8>>,
+    /// Why there are no written bytes (unsupported, parse or write failure).
+    pub note: Option<String>,
+}
+
+/// Parse `data` (an object called `name`; `sig` overrides the sniffed signature) with the
+/// decoder `assets` would pick and write it back, without exporting anything. Objects
+/// that need partner files to render are re-encoded on their own bytes alone.
+pub fn reencode(name: &str, sig: Option<&str>, data: &[u8]) -> Reencoded {
+    use std::sync::Arc;
+    let buf = Arc::new(data.to_vec());
+    let src = walk::Src::Buf(buf, 0, data.len());
+    let sig = sig.map(str::to_owned).unwrap_or_else(|| walk::sniff(data));
+    let obj = walk::Obj {
+        path: name.to_string(),
+        key: "object".into(),
+        chain: Vec::new(),
+        stored: src.clone(),
+        compression: None,
+        content: src,
+        group: "rebuild".into(),
+        order: 0,
+        name: name.rsplit('/').next().unwrap_or(name).to_string(),
+        ext: walk::ext_of(name),
+        sig: sig.clone(),
+        parent: None,
+        meta: Value::Null,
+        walk_errors: Vec::new(),
+    };
+    let opts = Opts {
+        verify: true,
+        jobs: 1,
+        png_level: 1,
+        anim_frames: false,
+        raw: RawPolicy::None,
+        keep_written: true,
+    };
+    let mut sink = Sink::new(Path::new(""), 1);
+    sink.enabled = false;
+    let objs = [obj];
+    let ctx = decode::Ctx::new(&[], &objs, &opts, &sink);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode::decode(&ctx, 0)));
+    let out = match r {
+        Ok(o) => o,
+        Err(p) => {
+            return Reencoded {
+                decoder: None,
+                format: sig,
+                written: None,
+                note: Some(format!("decoder panicked: {}", panic_text(p.as_ref()))),
+            }
+        }
+    };
+    let format = match out.info.get("kind").and_then(Value::as_str) {
+        Some(k) if matches!(out.decoder, Some("nds-media" | "nds-text")) => k.to_string(),
+        _ => match objs[0].ext.as_str() {
+            e @ ("nbfp" | "nbfc" | "nbfs" | "ntft" | "ntfp" | "ntfi") if out.decoder.is_some() => {
+                e.to_string()
+            }
+            _ => sig,
+        },
+    };
+    let note = if out.written.is_some() {
+        None
+    } else if let Some(n) = out.verify_note {
+        Some(n)
+    } else if out.decoder.is_none() {
+        Some("unsupported".into())
+    } else {
+        Some(out.errors.join("; "))
+    };
+    Reencoded {
+        decoder: out.decoder,
+        format,
+        written: out.written,
+        note,
+    }
 }

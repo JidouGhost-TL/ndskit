@@ -212,7 +212,7 @@ fn plausible_tagged(data: &[u8]) -> bool {
 }
 
 /// Undo the stored compression of `data`, if any.
-fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8>)> {
+pub(crate) fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8>)> {
     if ext == "blz" {
         if let Some(out) = backward::probe(data, DEFAULT_MAX_OUTPUT) {
             return Some(("blz", out));
