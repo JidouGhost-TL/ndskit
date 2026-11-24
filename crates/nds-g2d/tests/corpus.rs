@@ -183,7 +183,10 @@ impl Digest for CharacterSubject {
             return Err(malformed("layout", "other character layout"));
         }
         let mut coverage = BTreeSet::new();
-        coverage.insert(format!("signature:{}", sig_name(f.frame.signature.as_stored())));
+        coverage.insert(format!(
+            "signature:{}",
+            sig_name(f.frame.signature.as_stored())
+        ));
         let roundtrip_ok = roundtrip(bytes, &f.to_bytes(), &mut coverage);
         let frame = frame_digest(&f.frame, &mut coverage);
         coverage.insert(format!("bpp:{:?}", c.bpp()));
