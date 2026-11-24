@@ -5,6 +5,7 @@ members = [
     "crates/nds-compress",
     "crates/nds-fs",
     "crates/nds-nitro",
+    "crates/nds-font",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
