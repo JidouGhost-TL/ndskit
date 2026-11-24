@@ -9,11 +9,16 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod ftex;
 pub mod gif;
+pub mod grph;
 pub mod nimg;
+pub mod ntex;
 mod rd;
 pub mod rgca;
 #[doc(hidden)]
 pub mod survey;
+pub mod texel;
+pub mod vchr;
 
 pub use error::{Error, Result};

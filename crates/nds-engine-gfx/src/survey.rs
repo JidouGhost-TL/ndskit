@@ -81,6 +81,113 @@ pub fn check(group: &str, d: &[u8]) -> Result<Check, String> {
                 atoms,
             })
         }
+        "NTEX" => {
+            let g = crate::ntex::Ntex::parse(d).map_err(s)?;
+            let mut atoms = vec![format!("{}:fmt{}", g.layout_name(), g.gx_format())];
+            if let crate::ntex::Ntex::Header32(h) = &g {
+                atoms.push(format!("kind{}", h.kind));
+                if !h.trailing.is_empty() {
+                    atoms.push("trailing".into());
+                }
+            }
+            let decode = g.to_image().map(|_| ()).map_err(s);
+            Ok(Check {
+                exact: g.to_bytes() == d,
+                decode,
+                atoms,
+            })
+        }
+        "FTEX" => {
+            let g = crate::ftex::Ftex::parse(d).map_err(s)?;
+            let mut atoms = vec![];
+            let decode = match &g {
+                crate::ftex::Ftex::Texture(t) => {
+                    atoms.push(format!("codec:{:?}", t.codec()));
+                    atoms.push(format!("fmt:{}", t.format));
+                    if !t.has_palette() {
+                        atoms.push("palette:external".into());
+                    }
+                    if let Ok(b) = t.body() {
+                        if b.stream_short {
+                            atoms.push("lz:short".into());
+                        }
+                        if b.reference_before_start {
+                            atoms.push("lz:before".into());
+                        }
+                    }
+                    t.to_image(None).map(|_| ()).map_err(s)
+                }
+                crate::ftex::Ftex::Archive(a) => {
+                    atoms.push("archive".into());
+                    a.images().map(|_| ()).map_err(s)
+                }
+            };
+            Ok(Check {
+                exact: g.to_bytes() == d,
+                decode,
+                atoms,
+            })
+        }
+        "VCHR" => {
+            let g = crate::vchr::Vchr::parse(d).map_err(s)?;
+            let atoms = vec![format!("bpp:{}", g.bpp())];
+            g.sheet(None);
+            Ok(Check {
+                exact: g.to_bytes() == d,
+                decode: Ok(()),
+                atoms,
+            })
+        }
+        "VPAL" => {
+            let g = crate::vchr::Vpal::parse(d).map_err(s)?;
+            Ok(Check {
+                exact: g.to_bytes() == d,
+                decode: Ok(()),
+                atoms: vec![format!("{}x{}", g.colors_per_palette, g.palettes)],
+            })
+        }
+        "VSCR" => {
+            let g = crate::vchr::Vscr::parse(d).map_err(s)?;
+            Ok(Check {
+                exact: g.to_bytes() == d,
+                decode: Ok(()),
+                atoms: vec![],
+            })
+        }
+        "GRPH" => {
+            let g = crate::grph::Grph::parse(d).map_err(s)?;
+            let mut atoms = vec![];
+            if g.slack > 0 {
+                atoms.push("slack".into());
+            }
+            if g.animations().is_some() {
+                atoms.push("ganm".into());
+            }
+            let pal = g.palette().unwrap();
+            let mut decode: Result<(), String> = Ok(());
+            for im in g.images() {
+                atoms.push(format!(
+                    "gimg:{:#x}{}",
+                    im.format,
+                    if im.is_compressed() { ":rl" } else { "" }
+                ));
+                match im.render(pal) {
+                    Ok((_, m)) => {
+                        if m > 0 {
+                            atoms.push("out-of-palette".into())
+                        }
+                    }
+                    Err(e) => decode = Err(e.to_string()),
+                }
+            }
+            atoms.sort();
+            atoms.dedup();
+            Ok(Check {
+                exact: g.to_bytes() == d,
+                decode,
+                atoms,
+            })
+        }
         _ => Err(format!("no checker for {group}")),
     }
 }

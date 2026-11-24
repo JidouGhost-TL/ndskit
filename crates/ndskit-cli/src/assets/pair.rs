@@ -52,8 +52,8 @@ impl Pick {
     pub fn confidence(&self) -> &'static str {
         match self.how {
             "basename" => "high",
-            "code-high" => "high",
-            "only" | "prefix" | "title-basename" | "code-medium" => "medium",
+            "code-high" | "embedded-path" => "high",
+            "only" | "prefix" | "title-basename" | "code-medium" | "code-name" => "medium",
             _ => "low",
         }
     }
