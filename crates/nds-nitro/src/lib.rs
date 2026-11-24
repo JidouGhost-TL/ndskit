@@ -227,9 +227,10 @@ pub struct ParseOptions {
     pub allow_swapped_byte_order: bool,
     /// How to find the blocks.
     pub layout: BlockLayout,
-    /// When the documented (header-inclusive) block sizes do not frame the file, retry with
-    /// [`BlockSizes::ExcludeHeader`]. The retry must account for every byte up to
-    /// `fileSize + 8 × dataBlocks` exactly, otherwise the strict error is returned.
+    /// When the documented (header-inclusive) block sizes do not frame the file exactly
+    /// (an error, or slack after the last block), retry with [`BlockSizes::ExcludeHeader`].
+    /// The retry must account for every byte up to `fileSize + 8 × dataBlocks` exactly,
+    /// otherwise the documented reading (or its error) is returned.
     pub lenient_block_sizes: bool,
 }
 
@@ -371,15 +372,21 @@ impl<'a> NitroFile<'a> {
     /// Parse with opt-in relaxations of the framing rules.
     pub fn parse_with(data: &'a [u8], options: &ParseOptions) -> Result<Self, NitroError> {
         let header = read_header_allowing(data, options.byte_orders())?;
-        match Self::frame(data, header, options.layout, BlockSizes::IncludeHeader) {
-            Ok(f) => Ok(f),
-            Err(strict) if options.lenient_block_sizes => {
-                match Self::frame(data, header, options.layout, BlockSizes::ExcludeHeader) {
-                    Ok(f) if f.slack().is_empty() => Ok(f),
-                    _ => Err(strict),
-                }
+        let strict = Self::frame(data, header, options.layout, BlockSizes::IncludeHeader);
+        if !options.lenient_block_sizes {
+            return strict;
+        }
+        // The documented reading wins when it frames the file exactly. Otherwise take the
+        // header-exclusive reading if it frames the file exactly: a header-exclusive file
+        // can also pass the documented walk by accident, with slack left over.
+        if let Ok(f) = &strict {
+            if f.slack().is_empty() {
+                return strict;
             }
-            Err(e) => Err(e),
+        }
+        match Self::frame(data, header, options.layout, BlockSizes::ExcludeHeader) {
+            Ok(f) if f.slack().is_empty() => Ok(f),
+            _ => strict,
         }
     }
 
