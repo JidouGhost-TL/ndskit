@@ -268,10 +268,12 @@ dependencies = [
 name = "nds-snd-wave"
 version = "0.1.0"
 dependencies = [
+ "formatkit-codec",
  "formatkit-core",
  "nds-compress",
  "nds-fs",
  "nds-nitro",
+ "nds-snd",
 ]
 
 [[package]]
