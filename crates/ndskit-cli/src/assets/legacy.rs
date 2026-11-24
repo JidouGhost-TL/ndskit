@@ -301,7 +301,42 @@ pub fn framed(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     out.status = "framed";
     verify(&mut out, ctx, data, Ok(f.to_bytes()));
     json_file(ctx, &mut out, ex(&ctx.objs[i], ".json"), &f.to_json());
+    if &f.header.signature.0 == b"NTBG" {
+        ntbg(ctx, i, &f, &mut out);
+    }
     Some(out)
+}
+
+/// An `NTBG` BG screen with its own palette and characters.
+fn ntbg(ctx: &Ctx, i: usize, f: &legacy::FramedFile, out: &mut Outcome) {
+    let Some(bg) = f.block(b"BGDT") else {
+        return;
+    };
+    let bg = match legacy::BgData::parse(&bg.payload) {
+        Ok(b) => b,
+        Err(e) => {
+            out.errors.push(format!("BGDT: {e}"));
+            return;
+        }
+    };
+    let colors = match f
+        .block(b"PALT")
+        .map(|p| legacy::CountedPalette::parse(&p.payload))
+    {
+        Some(Ok(p)) => p.colors,
+        Some(Err(e)) => {
+            out.errors.push(format!("PALT: {e}"));
+            return;
+        }
+        None => lrender::gray_ramp(bg.bpp()),
+    };
+    out.status = "decoded";
+    out.info = json!({"width": bg.width, "height": bg.height, "bpp_code": bg.bpp_code,
+                      "entry_bytes": bg.entry_bytes});
+    match lrender::render_bgdt(&bg, &colors, PaletteOptions::default()) {
+        Ok(r) => png(ctx, out, ex(&ctx.objs[i], ".png"), &r.image),
+        Err(e) => out.errors.push(format!("BGDT render: {e}")),
+    }
 }
 
 /// Middleware media: metadata JSON, WAV for the standard codecs.

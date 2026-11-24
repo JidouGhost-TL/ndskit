@@ -1,7 +1,7 @@
 //! Golden-corpus tests over engine image and data files and GIF (see `CONVENTIONS.md`,
 //! "Corpus tests").
 //!
-//! One key per format: `gif`, `engine-nimg`. Each digest records the parsed fields,
+//! One key per format: `gif`, `engine-nimg`, `engine-rgca`. Each digest records the parsed fields,
 //! whether the file writes back byte-identically and hashes of the decoded output.
 //!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use formatkit_corpus_test::{hash_bytes, with_file_hash, Args, Digest};
 use nds_engine_gfx::gif::{Gif, GifBlock};
 use nds_engine_gfx::nimg::{Nimg, Pixels};
+use nds_engine_gfx::rgca::Rgca;
 use serde_json::{json, Value};
 
 fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
@@ -113,6 +114,58 @@ impl Digest for NimgSubject {
     }
 }
 
+struct RgcaSubject;
+
+impl Digest for RgcaSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        let mut coverage = BTreeSet::new();
+        let f = match Rgca::parse(bytes) {
+            Ok(f) => f,
+            Err(e) => {
+                coverage.insert("variant:cut".into());
+                Rgca::parse_lenient(bytes).map_err(|_| malformed("parse", e))?
+            }
+        };
+        let roundtrip_ok = roundtrip(bytes, &f.to_bytes(), &mut coverage);
+        coverage.insert(format!("version:{:#06x}", f.version));
+        coverage.insert(format!("pixel-format:{}", f.pixel_format));
+        coverage.insert(format!("mapping:{:#x}", f.mapping));
+        if f.mapping != 0 {
+            let nominal = f.width as u64 * f.height as u64 * f.bpp().char_bytes() as u64;
+            coverage.insert(format!(
+                "1d-shape:{}",
+                match nominal.cmp(&(f.size_bytes as u64)) {
+                    std::cmp::Ordering::Equal => "fills",
+                    std::cmp::Ordering::Greater => "exceeds",
+                    std::cmp::Ordering::Less => "short",
+                }
+            ));
+        }
+        if !f.trailing.is_empty() {
+            coverage.insert("framing:trailing".into());
+        }
+        let chars = f.characters();
+        let gray: Vec<u16> = (0..256u16).map(|i| (i >> 3) * 0x421).collect();
+        let sheet = nds_g2d::render_character_sheet(&chars, &gray, Default::default())
+            .map_err(|e| malformed("render", e))?;
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "roundtrip_ok": roundtrip_ok,
+                "file_size": f.file_size,
+                "width": f.width,
+                "height": f.height,
+                "size_bytes": f.size_bytes,
+                "data_len": f.data.len(),
+                "trailing": f.trailing.len(),
+                "chars": chars.char_count(),
+                "sheet_rgba_hash": hash_bytes(&sheet.image.rgba),
+            }),
+            bytes,
+        )
+    }
+}
+
 #[test]
 fn gif_matches_spec() {
     formatkit_corpus_test::run_dir("gif", &GifSubject);
@@ -121,4 +174,9 @@ fn gif_matches_spec() {
 #[test]
 fn engine_nimg_matches_spec() {
     formatkit_corpus_test::run_dir("engine-nimg", &NimgSubject);
+}
+
+#[test]
+fn engine_rgca_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-rgca", &RgcaSubject);
 }
