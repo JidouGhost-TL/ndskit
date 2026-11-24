@@ -24,6 +24,7 @@ mod label;
 mod layout;
 mod multicell;
 mod oam;
+pub mod objchar;
 pub mod render;
 mod userex;
 
