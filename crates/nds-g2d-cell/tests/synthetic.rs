@@ -393,3 +393,25 @@ fn labels_that_do_not_pack_stay_raw() {
         }
     );
 }
+
+#[test]
+fn header_exclusive_block_sizes_are_opt_in() {
+    let mut f = sample_ncer();
+    f.bank.cell_bank_attr |= 0x12; // undefined bits, as the early converter leaves them
+    f.block_sizes = BlockSizes::ExcludeHeader;
+    let bytes = f.to_bytes().unwrap();
+    // fileSize and every block size leave out the 8-byte block headers.
+    let declared = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    assert_eq!(declared + 8 * f.blocks.len(), bytes.len());
+    assert!(parse_ncer(&bytes).is_err());
+    let lenient = ParseOptions::strict().with_lenient_block_sizes();
+    let g = parse_ncer_with(&bytes, &lenient).unwrap();
+    assert_eq!(g, f);
+    assert_eq!(g.to_bytes().unwrap(), bytes);
+    // Documented files parse the same way with or without the option.
+    let doc = sample_ncer().to_bytes().unwrap();
+    assert_eq!(
+        parse_ncer_with(&doc, &lenient).unwrap().block_sizes,
+        BlockSizes::IncludeHeader
+    );
+}

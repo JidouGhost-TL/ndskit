@@ -8,12 +8,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use nds_g2d_cell::ParseOptions;
+
 #[derive(Default)]
 struct Tally {
     files: usize,
     exact: usize,
     canonical: usize,
     mismatch: Vec<String>,
+    /// Rejected by the strict parse, then parsed with lenient block sizes.
+    lenient: Vec<String>,
     rejected: BTreeMap<String, Vec<String>>,
 }
 
@@ -27,10 +31,10 @@ fn sweep(dir: &Path, sig: &str, t: &mut Tally) {
         let data = std::fs::read(&p).unwrap();
         let name = p.file_name().unwrap().to_string_lossy().to_string();
         t.files += 1;
-        let r: Result<(Vec<u8>, Option<Vec<u8>>), nds_g2d_cell::Error> = (|| {
+        let run = |o: &ParseOptions| -> Result<(Vec<u8>, Option<Vec<u8>>), nds_g2d_cell::Error> {
             Ok(match sig {
                 "NCER" => {
-                    let f = nds_g2d_cell::parse_ncer(&data)?;
+                    let f = nds_g2d_cell::parse_ncer_with(&data, o)?;
                     let _ = nds_g2d_cell::json::ncer_json(&f);
                     let mut g = f.clone();
                     g.bank.relayout();
@@ -38,9 +42,9 @@ fn sweep(dir: &Path, sig: &str, t: &mut Tally) {
                 }
                 "NANR" | "NMAR" => {
                     let f = if sig == "NANR" {
-                        nds_g2d_cell::parse_nanr(&data)?
+                        nds_g2d_cell::parse_nanr_with(&data, o)?
                     } else {
-                        nds_g2d_cell::parse_nmar(&data)?
+                        nds_g2d_cell::parse_nmar_with(&data, o)?
                     };
                     let _ = nds_g2d_cell::json::nanr_json(&f);
                     let mut g = f.clone();
@@ -48,14 +52,14 @@ fn sweep(dir: &Path, sig: &str, t: &mut Tally) {
                     (f.to_bytes()?, g.to_bytes().ok())
                 }
                 "NMCR" => {
-                    let f = nds_g2d_cell::parse_nmcr(&data)?;
+                    let f = nds_g2d_cell::parse_nmcr_with(&data, o)?;
                     let _ = nds_g2d_cell::json::nmcr_json(&f);
                     let mut g = f.clone();
                     g.bank.relayout();
                     (f.to_bytes()?, g.to_bytes().ok())
                 }
                 "NENR" => {
-                    let f = nds_g2d_cell::parse_nenr(&data)?;
+                    let f = nds_g2d_cell::parse_nenr_with(&data, o)?;
                     let _ = nds_g2d_cell::json::nenr_json(&f);
                     let mut g = f.clone();
                     g.bank.relayout();
@@ -63,7 +67,14 @@ fn sweep(dir: &Path, sig: &str, t: &mut Tally) {
                 }
                 _ => unreachable!(),
             })
-        })();
+        };
+        let mut r = run(&ParseOptions::strict());
+        if r.is_err() {
+            if let Ok(v) = run(&ParseOptions::strict().with_lenient_block_sizes()) {
+                t.lenient.push(name.clone());
+                r = Ok(v);
+            }
+        }
         match r {
             Ok((out, canon)) => {
                 if out == data {
@@ -99,14 +110,18 @@ fn corpus_sweep() {
         sweep(dir, sig, &mut t);
         let rejected: usize = t.rejected.values().map(Vec::len).sum();
         println!(
-            "{sig}: files={} parsed={} byte_identical={} mismatched={} rejected={} canonical_relayout={}",
+            "{sig}: files={} parsed={} (lenient block sizes {}) byte_identical={} mismatched={} rejected={} canonical_relayout={}",
             t.files,
             t.exact + t.mismatch.len(),
+            t.lenient.len(),
             t.exact,
             t.mismatch.len(),
             rejected,
             t.canonical
         );
+        for m in &t.lenient {
+            println!("  LENIENT {m}");
+        }
         for m in &t.mismatch {
             println!("  MISMATCH {m}");
         }

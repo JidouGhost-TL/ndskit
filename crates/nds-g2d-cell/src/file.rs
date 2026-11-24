@@ -3,7 +3,7 @@
 
 use crate::label::LabelBlock;
 use crate::{Error, Result};
-use nds_nitro::{NitroFile, BLOCK_HEADER_SIZE, BYTE_ORDER_LITTLE, FILE_HEADER_SIZE};
+use nds_nitro::{BlockSizes, NitroFile, ParseOptions, BYTE_ORDER_LITTLE, FILE_HEADER_SIZE};
 
 /// A bank block payload (the bytes after the 8-byte block header).
 pub trait Bank: Sized {
@@ -11,6 +11,12 @@ pub trait Bank: Sized {
     const BLOCK: [u8; 4];
     /// Parse the payload; offsets inside are relative to its first byte.
     fn parse_payload(payload: &[u8]) -> Result<Self>;
+    /// [`Bank::parse_payload`], also accepting the field quirks of the early converter
+    /// whose files need [`ParseOptions::lenient_block_sizes`]. Defaults to the strict
+    /// parse.
+    fn parse_payload_lenient(payload: &[u8]) -> Result<Self> {
+        Self::parse_payload(payload)
+    }
     /// Write the payload back.
     fn to_payload(&self) -> Result<Vec<u8>>;
 }
@@ -44,6 +50,10 @@ pub struct G2dFile<B> {
     pub slack: Vec<u8>,
     /// Bytes after `fileSize` in the stored member (archive alignment or leftovers).
     pub trailing: Vec<u8>,
+    /// What the stored block sizes and `fileSize` count. Always
+    /// [`BlockSizes::IncludeHeader`] (the documented rule) unless the file was read with
+    /// [`ParseOptions::lenient_block_sizes`]; [`G2dFile::to_bytes`] writes the same rule.
+    pub block_sizes: BlockSizes,
 }
 
 fn rev(s: [u8; 4]) -> [u8; 4] {
@@ -63,12 +73,22 @@ impl<B: Bank> G2dFile<B> {
             blocks,
             slack: Vec::new(),
             trailing: Vec::new(),
+            block_sizes: BlockSizes::IncludeHeader,
         }
     }
 
-    /// Parse a file whose signature (reading order) must be `signature`.
+    /// Parse a file whose signature (reading order) must be `signature`. Strict framing.
     pub fn parse(data: &[u8], signature: [u8; 4]) -> Result<Self> {
-        let f = NitroFile::parse(data)?;
+        Self::parse_with(data, signature, &ParseOptions::strict())
+    }
+
+    /// [`G2dFile::parse`] with opt-in framing relaxations, such as
+    /// [`ParseOptions::with_lenient_block_sizes`] for early files whose block sizes and
+    /// `fileSize` leave out the 8-byte block headers. That option also turns on
+    /// [`Bank::parse_payload_lenient`]: the same early converter leaves undefined bits set
+    /// in `cellBankAttr`, which are then kept verbatim instead of rejected.
+    pub fn parse_with(data: &[u8], signature: [u8; 4], options: &ParseOptions) -> Result<Self> {
+        let f = NitroFile::parse_with(data, options)?;
         // Multi-char u32 constants: a little-endian file stores 'NCER' as `RECN`.
         if f.header.signature.as_stored() != rev(signature) {
             return Err(Error::Invalid {
@@ -90,7 +110,11 @@ impl<B: Bank> G2dFile<B> {
                 if bank.is_some() {
                     return Err(Error::Blocks("bank block appears twice"));
                 }
-                bank = Some(B::parse_payload(b.payload)?);
+                bank = Some(if options.lenient_block_sizes {
+                    B::parse_payload_lenient(b.payload)?
+                } else {
+                    B::parse_payload(b.payload)?
+                });
                 blocks.push(FileBlock::Bank);
             } else if &kind == b"LABL" {
                 blocks.push(FileBlock::Labels(LabelBlock::parse(b.payload)));
@@ -112,6 +136,7 @@ impl<B: Bank> G2dFile<B> {
             blocks,
             slack: f.slack().to_vec(),
             trailing: f.trailing.to_vec(),
+            block_sizes: f.block_sizes,
         })
     }
 
@@ -134,9 +159,11 @@ impl<B: Bank> G2dFile<B> {
                 FileBlock::Other { kind, payload } => (*kind, payload.clone()),
             };
             let size =
-                u32::try_from(BLOCK_HEADER_SIZE + payload.len()).map_err(|_| Error::Limit {
-                    what: "block size",
-                    value: payload.len(),
+                u32::try_from(self.block_sizes.stored_size(payload.len())).map_err(|_| {
+                    Error::Limit {
+                        what: "block size",
+                        value: payload.len(),
+                    }
                 })?;
             body.extend_from_slice(&rev(kind));
             body.extend_from_slice(&size.to_le_bytes());
@@ -144,7 +171,9 @@ impl<B: Bank> G2dFile<B> {
         }
         body.extend_from_slice(&self.slack);
         let header_size = FILE_HEADER_SIZE + self.header_extension.len();
-        let file_size = header_size + body.len();
+        let file_size = self
+            .block_sizes
+            .stored_file_size(header_size + body.len(), self.blocks.len());
         let mut out = Vec::with_capacity(file_size + self.trailing.len());
         out.extend_from_slice(&rev(self.signature));
         out.extend_from_slice(&BYTE_ORDER_LITTLE.to_le_bytes());

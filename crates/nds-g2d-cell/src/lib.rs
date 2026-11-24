@@ -36,6 +36,7 @@ pub use file::{Bank, FileBlock, G2dFile};
 pub use label::LabelBlock;
 pub use layout::Gap;
 pub use multicell::{McPlayMode, MultiCell, MultiCellBank, MultiCellNode};
+pub use nds_nitro::{BlockSizes, ParseOptions};
 pub use oam::{OamAttr, ObjEffect, ObjMode};
 pub use userex::{AnimAttrBank, AnimFrameAttr, AnimSequenceAttr, CellAttrBank, UserExBlock};
 
@@ -106,31 +107,56 @@ impl From<nds_nitro::NitroError> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Parse an NCER file.
+/// Parse an NCER file (strict framing).
 pub fn parse_ncer(data: &[u8]) -> Result<Ncer> {
-    G2dFile::parse(data, *b"NCER")
+    parse_ncer_with(data, &ParseOptions::strict())
 }
 
-/// Parse an NANR file (every sequence must be a cell animation).
+/// Parse an NANR file (every sequence must be a cell animation; strict framing).
 pub fn parse_nanr(data: &[u8]) -> Result<Nanr> {
-    let f: Nanr = G2dFile::parse(data, *b"NANR")?;
+    parse_nanr_with(data, &ParseOptions::strict())
+}
+
+/// Parse an NMAR file (every sequence must be a multi-cell animation; strict framing).
+pub fn parse_nmar(data: &[u8]) -> Result<Nanr> {
+    parse_nmar_with(data, &ParseOptions::strict())
+}
+
+/// Parse an NMCR file (strict framing).
+pub fn parse_nmcr(data: &[u8]) -> Result<Nmcr> {
+    parse_nmcr_with(data, &ParseOptions::strict())
+}
+
+/// Parse an NENR file (strict framing).
+pub fn parse_nenr(data: &[u8]) -> Result<Nenr> {
+    parse_nenr_with(data, &ParseOptions::strict())
+}
+
+/// [`parse_ncer`] with opt-in framing relaxations (see [`G2dFile::parse_with`]).
+pub fn parse_ncer_with(data: &[u8], options: &ParseOptions) -> Result<Ncer> {
+    G2dFile::parse_with(data, *b"NCER", options)
+}
+
+/// [`parse_nanr`] with opt-in framing relaxations.
+pub fn parse_nanr_with(data: &[u8], options: &ParseOptions) -> Result<Nanr> {
+    let f: Nanr = G2dFile::parse_with(data, *b"NANR", options)?;
     f.bank.check_type(AnimType::Cell)?;
     Ok(f)
 }
 
-/// Parse an NMAR file (every sequence must be a multi-cell animation).
-pub fn parse_nmar(data: &[u8]) -> Result<Nanr> {
-    let f: Nanr = G2dFile::parse(data, *b"NMAR")?;
+/// [`parse_nmar`] with opt-in framing relaxations.
+pub fn parse_nmar_with(data: &[u8], options: &ParseOptions) -> Result<Nanr> {
+    let f: Nanr = G2dFile::parse_with(data, *b"NMAR", options)?;
     f.bank.check_type(AnimType::MultiCell)?;
     Ok(f)
 }
 
-/// Parse an NMCR file.
-pub fn parse_nmcr(data: &[u8]) -> Result<Nmcr> {
-    G2dFile::parse(data, *b"NMCR")
+/// [`parse_nmcr`] with opt-in framing relaxations.
+pub fn parse_nmcr_with(data: &[u8], options: &ParseOptions) -> Result<Nmcr> {
+    G2dFile::parse_with(data, *b"NMCR", options)
 }
 
-/// Parse an NENR file.
-pub fn parse_nenr(data: &[u8]) -> Result<Nenr> {
-    G2dFile::parse(data, *b"NENR")
+/// [`parse_nenr`] with opt-in framing relaxations.
+pub fn parse_nenr_with(data: &[u8], options: &ParseOptions) -> Result<Nenr> {
+    G2dFile::parse_with(data, *b"NENR", options)
 }
