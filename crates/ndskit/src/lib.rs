@@ -13,6 +13,7 @@ pub use nds_g3d_anim as g3d_anim;
 pub use nds_media as media;
 pub use nds_narc as narc;
 pub use nds_nitro as nitro;
+pub use nds_onyx as onyx;
 pub use nds_rom as rom;
 pub use nds_save as save;
 pub use nds_snd as snd;

@@ -25,3 +25,4 @@ nds-g2d-legacy.workspace = true
 nds-media.workspace = true
 nds-text.workspace = true
 nds-save.workspace = true
+nds-onyx.workspace = true

@@ -17,6 +17,7 @@
 
 mod decode;
 mod legacy;
+mod onyx;
 mod pair;
 mod png;
 mod text;
