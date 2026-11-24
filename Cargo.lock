@@ -164,6 +164,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-g2d"
+version = "0.1.0"
+dependencies = [
+ "formatkit-codec",
+ "formatkit-core",
+ "formatkit-pixel",
+ "nds-compress",
+ "nds-fs",
+ "nds-nitro",
+]
+
+[[package]]
 name = "nds-nitro"
 version = "0.1.0"
 
@@ -343,3 +355,15 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "formatkit-archive"
+version = "0.1.9"
+
+[[patch.unused]]
+name = "formatkit-corpus-test"
+version = "0.1.9"
+
+[[patch.unused]]
+name = "formatkit-layout"
+version = "0.1.9"

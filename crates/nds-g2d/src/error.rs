@@ -1,0 +1,72 @@
+use std::fmt;
+
+use nds_nitro::{NitroError, Signature};
+
+/// A G2D file or block that does not follow the binary format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum G2dError {
+    /// The NITRO-System framing is invalid.
+    Nitro(NitroError),
+    /// The file signature is not one this crate parses as the requested type.
+    Signature(Signature),
+    /// A required block is absent.
+    MissingBlock(&'static str),
+    /// A block that may appear once appears again.
+    DuplicateBlock(&'static str),
+    /// A block payload is shorter than its fixed structure.
+    Truncated {
+        what: &'static str,
+        need: usize,
+        have: usize,
+    },
+    /// A field holds a value the format does not allow.
+    Field { what: &'static str, value: u64 },
+    /// An export was asked for something the data cannot provide.
+    Render(String),
+}
+
+impl fmt::Display for G2dError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Nitro(e) => write!(f, "{e}"),
+            Self::Signature(s) => write!(f, "unexpected file signature {s:?}"),
+            Self::MissingBlock(b) => write!(f, "required block {b} is missing"),
+            Self::DuplicateBlock(b) => write!(f, "block {b} appears more than once"),
+            Self::Truncated { what, need, have } => {
+                write!(f, "{what}: need {need} bytes, have {have}")
+            }
+            Self::Field { what, value } => write!(f, "{what} has invalid value {value:#x}"),
+            Self::Render(m) => write!(f, "render: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for G2dError {}
+
+impl From<NitroError> for G2dError {
+    fn from(e: NitroError) -> Self {
+        Self::Nitro(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, G2dError>;
+
+pub(crate) fn u16_at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+
+pub(crate) fn u32_at(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+
+pub(crate) fn need(what: &'static str, b: &[u8], n: usize) -> Result<()> {
+    if b.len() < n {
+        Err(G2dError::Truncated {
+            what,
+            need: n,
+            have: b.len(),
+        })
+    } else {
+        Ok(())
+    }
+}
