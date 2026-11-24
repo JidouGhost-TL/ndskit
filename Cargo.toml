@@ -18,6 +18,10 @@ members = [
     "crates/nds-media",
     "crates/nds-text",
     "crates/nds-save",
+    "crates/nds-objstream",
+    "crates/nds-texobj",
+    "crates/nds-enginetext",
+    "crates/nds-sad",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
@@ -57,4 +61,8 @@ nds-g2d-legacy = { path = "crates/nds-g2d-legacy", version = "=0.1.0" }
 nds-media = { path = "crates/nds-media", version = "=0.1.0" }
 nds-text = { path = "crates/nds-text", version = "=0.1.0" }
 nds-save = { path = "crates/nds-save", version = "=0.1.0" }
+nds-objstream = { path = "crates/nds-objstream", version = "=0.1.0" }
+nds-texobj = { path = "crates/nds-texobj", version = "=0.1.0" }
+nds-enginetext = { path = "crates/nds-enginetext", version = "=0.1.0" }
+nds-sad = { path = "crates/nds-sad", version = "=0.1.0" }
 

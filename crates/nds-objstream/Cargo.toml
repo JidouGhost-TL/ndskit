@@ -1,0 +1,16 @@
+[package]
+name = "nds-objstream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Serialized-stream 2D objects with byte-reversed signatures found on Nintendo DS cartridges: AOBJ sprite animations (`JBOA`, .aap), TBLS tile banks (`SLBT`, .atb) and BMP bitmaps (` PMB`)"
+
+[dependencies]
+formatkit-core.workspace = true
+serde_json.workspace = true
+nds-compress.workspace = true
+
+[dev-dependencies]
+formatkit-corpus-test.workspace = true

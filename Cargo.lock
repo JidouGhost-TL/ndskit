@@ -248,6 +248,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-enginetext"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "nds-text",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-font"
 version = "0.1.0"
 dependencies = [
@@ -380,6 +390,16 @@ name = "nds-nitro"
 version = "0.1.0"
 
 [[package]]
+name = "nds-objstream"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "nds-compress",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-rom"
 version = "0.1.0"
 dependencies = [
@@ -387,6 +407,15 @@ dependencies = [
  "formatkit-corpus-test",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "nds-sad"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "serde_json",
 ]
 
 [[package]]
@@ -426,6 +455,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-texobj"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "nds-g3d",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-text"
 version = "0.1.0"
 dependencies = [
@@ -447,6 +486,7 @@ version = "0.1.0"
 dependencies = [
  "nds-banner",
  "nds-compress",
+ "nds-enginetext",
  "nds-font",
  "nds-fs",
  "nds-g2d",
@@ -457,10 +497,13 @@ dependencies = [
  "nds-media",
  "nds-narc",
  "nds-nitro",
+ "nds-objstream",
  "nds-rom",
+ "nds-sad",
  "nds-save",
  "nds-snd",
  "nds-snd-wave",
+ "nds-texobj",
  "nds-text",
 ]
 
