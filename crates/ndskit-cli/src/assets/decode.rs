@@ -663,6 +663,10 @@ fn chars_for(
     if let Some(n) = need.filter(|_| !by_name && best.as_ref().is_none_or(|b| b.0 > 0)) {
         if let Some(fit) = title_fit(ctx, i, sigs, n, &tried, &mut missing) {
             best = Some(fit);
+        } else if best.as_ref().is_none_or(|b| b.2.confidence() == "low") {
+            if let Some(fit) = group_fit(ctx, i, sigs, n, &mut missing) {
+                best = Some(fit);
+            }
         }
     }
     best.map(|(m, c, mut p)| {
@@ -715,6 +719,59 @@ fn title_fit(
         }
     }
     None
+}
+
+/// Character files in the screen's group of the needed bit depth whose names share the
+/// most leading tokens with the screen's (an engine that names a screen family `<n>s<k>`
+/// and its character base `<n>c0` keeps them side by side, but not next to each other in
+/// file order); the one that leaves no character missing, when exactly one does.
+fn group_fit(
+    ctx: &Ctx,
+    i: usize,
+    sigs: &[&str],
+    need: CharNeed,
+    missing: &mut impl FnMut(&CharacterData) -> usize,
+) -> Option<(usize, CharacterData, Pick)> {
+    let my_stem = pair::stem(&ctx.objs[i].name);
+    let cands: Vec<(usize, usize)> = ctx
+        .group_of(i)
+        .iter()
+        .copied()
+        .filter(|&j| j != i && sigs.contains(&ctx.objs[j].sig.as_str()))
+        .filter(|&j| ctx.objs[j].sig.starts_with("NC"))
+        .filter_map(|j| {
+            let (bpp, _) = peek_chars(ctx.bytes(j))?;
+            let k = pair::shared_tokens(&pair::stem(&ctx.objs[j].name), &my_stem);
+            (bpp == need.bpp && k > 0).then_some((k, j))
+        })
+        .collect();
+    let top = cands.iter().map(|c| c.0).max()?;
+    let mut fit = None;
+    for &(_, j) in cands.iter().filter(|c| c.0 == top) {
+        // A character file holding fewer characters than the screen names cannot fit.
+        if peek_chars(ctx.bytes(j)).is_some_and(|(_, n)| n < need.chars) {
+            continue;
+        }
+        let Some(chars) = load_chars(ctx, j) else {
+            continue;
+        };
+        if chars.bpp() == need.bpp && missing(&chars) == 0 {
+            if fit.is_some() {
+                return None; // ambiguous
+            }
+            fit = Some((j, chars));
+        }
+    }
+    fit.map(|(j, chars)| {
+        (
+            0,
+            chars,
+            Pick {
+                idx: j,
+                how: "group-fit",
+            },
+        )
+    })
 }
 
 fn nscr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {

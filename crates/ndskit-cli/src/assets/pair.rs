@@ -20,7 +20,10 @@
 //! Screens whose candidates all leave characters missing or have the wrong bit depth
 //! fall back to a title-wide fit (`title-fit`, low): character files of the screen's bit
 //! depth holding exactly as many characters as the screen names, nearest by shared
-//! directory names. A guessed (low) pairing that leaves characters missing is not
+//! directory names. Failing that, a group-wide fit (`group-fit`, low): the character files
+//! in the screen's group, of its bit depth, sharing the most leading name tokens with it
+//! (`104s5` / `104c0`; see [`shared_tokens`]), taken only when exactly one of them leaves
+//! no character missing. A guessed (low) pairing that leaves characters missing is not
 //! rendered; the row records it under `rejected`.
 
 use serde_json::{json, Value};
@@ -146,6 +149,50 @@ pub fn shared_dirs(a: &str, b: &str) -> usize {
     da.iter().filter(|d| db.contains(d)).count()
 }
 
+/// Name tokens of a stem: runs of letters, runs of digits, and runs of anything else.
+fn tokens(s: &str) -> Vec<&str> {
+    let class = |c: char| {
+        if c.is_ascii_alphabetic() {
+            0
+        } else if c.is_ascii_digit() {
+            1
+        } else {
+            2
+        }
+    };
+    let mut v = Vec::new();
+    let mut start = 0;
+    let mut prev = None;
+    for (k, c) in s.char_indices() {
+        let cl = class(c);
+        if prev.is_some_and(|p| p != cl) {
+            v.push(&s[start..k]);
+            start = k;
+        }
+        prev = Some(cl);
+    }
+    if start < s.len() {
+        v.push(&s[start..]);
+    }
+    v
+}
+
+/// Leading name tokens two stems share, counted only when the shared part holds a
+/// letter or digit token (`104s5` and `104c0` share `104`; `4s5` and `40c0` share
+/// nothing; `menu_up_02` and `menu_up_bg` share `menu`, `_`, `up`, `_`).
+pub fn shared_tokens(a: &str, b: &str) -> usize {
+    let (ta, tb) = (tokens(a), tokens(b));
+    let n = ta.iter().zip(&tb).take_while(|(x, y)| x == y).count();
+    if ta[..n]
+        .iter()
+        .any(|t| t.starts_with(|c: char| c.is_ascii_alphanumeric()))
+    {
+        n
+    } else {
+        0
+    }
+}
+
 fn lcp(a: &str, b: &str) -> usize {
     a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
 }
@@ -226,4 +273,19 @@ pub fn rank_wide(ctx: &Ctx, i: usize, sigs: &[&str]) -> Vec<Pick> {
     let mut v = rank(ctx, i, sigs);
     v.extend(rank_title(ctx, i, sigs));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shared_tokens;
+
+    #[test]
+    fn shared_tokens_stop_at_token_boundaries() {
+        assert_eq!(shared_tokens("104s5", "104c0"), 1);
+        assert_eq!(shared_tokens("4s5", "40c0"), 0);
+        assert_eq!(shared_tokens("menu_up_02", "menu_up_bg"), 4);
+        assert_eq!(shared_tokens("_a", "_b"), 0);
+        assert_eq!(shared_tokens("bg01", "bg_save"), 1);
+        assert_eq!(shared_tokens("", "x"), 0);
+    }
 }
