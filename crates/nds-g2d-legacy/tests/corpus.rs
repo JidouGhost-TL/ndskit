@@ -285,25 +285,42 @@ impl Digest for NbfSetSubject {
         if primary != "characters" && primary != "screen" {
             return Err(malformed("args", "primary must be characters or screen"));
         }
+        // The engine-wrapped form (size prefixes) is read only when the plain one fails.
+        let prefixed = NbfSet::from_files(p.as_deref(), c.as_deref(), s.as_deref()).1;
+        if prefixed {
+            coverage.insert("variant:size-prefixed".into());
+        }
         let set = NbfSet {
             characters: member(
                 c,
                 "characters",
-                RawCharacters::parse,
+                if prefixed {
+                    RawCharacters::parse_prefixed
+                } else {
+                    RawCharacters::parse
+                },
                 RawCharacters::to_bytes,
                 &mut coverage,
             )?,
             screen: member(
                 s,
                 "screen",
-                RawScreen::parse,
+                if prefixed {
+                    RawScreen::parse_prefixed
+                } else {
+                    RawScreen::parse
+                },
                 RawScreen::to_bytes,
                 &mut coverage,
             )?,
             palette: member(
                 p,
                 "palette",
-                RawPalette::parse,
+                if prefixed {
+                    RawPalette::parse_prefixed
+                } else {
+                    RawPalette::parse
+                },
                 RawPalette::to_bytes,
                 &mut coverage,
             )?,

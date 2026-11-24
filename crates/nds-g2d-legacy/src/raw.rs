@@ -25,10 +25,37 @@ use nds_g2d::{Bpp, G2dError, Result, ScreenEntry};
 /// Largest palette a raw file can carry: 16 extended palettes of 256 colors.
 pub const MAX_PALETTE_COLORS: usize = 4096;
 
+/// The body of a file that starts with a `u32` byte count of the rest, if `data` has that
+/// form (*corpus-derived*: one engine stores whole NBF sets this way; ntexconv output has
+/// no header).
+pub fn strip_size_prefix(data: &[u8]) -> Option<&[u8]> {
+    let n = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
+    (n > 0 && n == data.len() - 4).then(|| &data[4..])
+}
+
+/// `u16 width, u16 height` (characters) when `data` is exactly that header plus
+/// `width * height` 16-bit entries.
+fn screen_dims(data: &[u8]) -> Option<(u16, u16)> {
+    let w = u16::from_le_bytes(data.get(..2)?.try_into().ok()?);
+    let h = u16::from_le_bytes(data.get(2..4)?.try_into().ok()?);
+    (w > 0 && h > 0 && w as usize * h as usize * 2 == data.len() - 4).then_some((w, h))
+}
+
+fn with_prefix(prefixed: bool, body: Vec<u8>) -> Vec<u8> {
+    if !prefixed {
+        return body;
+    }
+    let mut out = (body.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&body);
+    out
+}
+
 /// `.nbfp` / `.ntfp`: BGR555 colors, nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawPalette {
     pub colors: Vec<u16>,
+    /// Stored after a `u32` byte count ([`strip_size_prefix`]).
+    pub prefixed: bool,
 }
 
 impl RawPalette {
@@ -42,11 +69,24 @@ impl RawPalette {
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect(),
+            prefixed: false,
+        })
+    }
+
+    /// [`RawPalette::parse`] of the body after a `u32` byte count.
+    pub fn parse_prefixed(data: &[u8]) -> Result<Self> {
+        let body = strip_size_prefix(data).ok_or(field("size prefix", data.len() as u64))?;
+        Ok(Self {
+            prefixed: true,
+            ..Self::parse(body)?
         })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.colors.iter().flat_map(|c| c.to_le_bytes()).collect()
+        with_prefix(
+            self.prefixed,
+            self.colors.iter().flat_map(|c| c.to_le_bytes()).collect(),
+        )
     }
 }
 
@@ -54,6 +94,8 @@ impl RawPalette {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawCharacters {
     pub data: Vec<u8>,
+    /// Stored after a `u32` byte count ([`strip_size_prefix`]).
+    pub prefixed: bool,
 }
 
 impl RawCharacters {
@@ -64,11 +106,21 @@ impl RawCharacters {
         }
         Ok(Self {
             data: data.to_vec(),
+            prefixed: false,
+        })
+    }
+
+    /// [`RawCharacters::parse`] of the body after a `u32` byte count.
+    pub fn parse_prefixed(data: &[u8]) -> Result<Self> {
+        let body = strip_size_prefix(data).ok_or(field("size prefix", data.len() as u64))?;
+        Ok(Self {
+            prefixed: true,
+            ..Self::parse(body)?
         })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.data.clone()
+        with_prefix(self.prefixed, self.data.clone())
     }
 
     /// Characters at `bpp`.
@@ -81,6 +133,11 @@ impl RawCharacters {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawScreen {
     pub data: Vec<u8>,
+    /// Stored after a `u32` byte count ([`strip_size_prefix`]).
+    pub prefixed: bool,
+    /// Stored after `u16 width, u16 height` in characters, with `width * height` 16-bit
+    /// entries following (*corpus-derived*: the screen file of a size-prefixed set).
+    pub dims: Option<(u16, u16)>,
 }
 
 impl RawScreen {
@@ -91,11 +148,35 @@ impl RawScreen {
         }
         Ok(Self {
             data: data.to_vec(),
+            prefixed: false,
+            dims: None,
+        })
+    }
+
+    /// [`RawScreen::parse`] of the body after a `u32` byte count, or after a
+    /// `u16 width, u16 height` (characters) header that matches the entry count.
+    pub fn parse_prefixed(data: &[u8]) -> Result<Self> {
+        if let Some(body) = strip_size_prefix(data) {
+            return Ok(Self {
+                prefixed: true,
+                ..Self::parse(body)?
+            });
+        }
+        let (w, h) = screen_dims(data).ok_or(field("screen header", data.len() as u64))?;
+        Ok(Self {
+            dims: Some((w, h)),
+            ..Self::parse(&data[4..])?
         })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.data.clone()
+        if let Some((w, h)) = self.dims {
+            let mut out = w.to_le_bytes().to_vec();
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(&self.data);
+            return out;
+        }
+        with_prefix(self.prefixed, self.data.clone())
     }
 
     /// The data as `u16` text entries (an odd trailing byte is ignored).
@@ -240,6 +321,37 @@ fn seam_cost(entries: &[ScreenEntry], wc: usize, chars: &[u8], bpp: Bpp, colors:
 }
 
 impl NbfSet {
+    /// Read a set from its files (each optional; a file that does not parse is left out).
+    /// The plain ntexconv reading is used unless the character file only parses after a
+    /// `u32` byte count, the palette carries one too and the screen carries one or a
+    /// `u16 width, u16 height` header (*corpus-derived* engine wrapper): then the whole
+    /// set is read prefixed, and a screen header fixes the width. Returns the set and whether
+    /// it was read prefixed.
+    pub fn from_files(
+        palette: Option<&[u8]>,
+        characters: Option<&[u8]>,
+        screen: Option<&[u8]>,
+    ) -> (Self, bool) {
+        let prefixed = characters.is_some_and(|c| {
+            RawCharacters::parse(c).is_err() && RawCharacters::parse_prefixed(c).is_ok()
+        }) && palette.is_none_or(|d| strip_size_prefix(d).is_some())
+            && screen.is_none_or(|d| strip_size_prefix(d).is_some() || screen_dims(d).is_some());
+        let set = if prefixed {
+            Self {
+                palette: palette.and_then(|d| RawPalette::parse_prefixed(d).ok()),
+                characters: characters.and_then(|d| RawCharacters::parse_prefixed(d).ok()),
+                screen: screen.and_then(|d| RawScreen::parse_prefixed(d).ok()),
+            }
+        } else {
+            Self {
+                palette: palette.and_then(|d| RawPalette::parse(d).ok()),
+                characters: characters.and_then(|d| RawCharacters::parse(d).ok()),
+                screen: screen.and_then(|d| RawScreen::parse(d).ok()),
+            }
+        };
+        (set, prefixed)
+    }
+
     /// *Inferred* shape. Rules, in order:
     /// 1. No screen: characters only; 4bpp when the palette has at most 16 colors (or
     ///    there is no palette and the size is not a multiple of 64), else 8bpp. Laid out
@@ -365,7 +477,10 @@ impl NbfSet {
                     }
                 }
                 let units = s.data.len() / unit;
-                let cands = width_candidates(units);
+                let cands = match s.dims {
+                    Some((w, _)) if unit == 2 => vec![w as usize],
+                    _ => width_candidates(units),
+                };
                 let colors: Vec<u16> = self
                     .palette
                     .as_ref()
@@ -398,9 +513,11 @@ impl NbfSet {
                     _ => best.0,
                 };
                 let hc = units / wc;
-                notes.push(format!(
-                    "{wc} characters wide (inferred from seam smoothness over {cands:?})"
-                ));
+                notes.push(if s.dims.is_some() {
+                    format!("{wc} characters wide (screen header)")
+                } else {
+                    format!("{wc} characters wide (inferred from seam smoothness over {cands:?})")
+                });
                 Ok(NbfShape {
                     kind,
                     bpp,
@@ -682,7 +799,14 @@ impl NtfSet {
         };
         if texels < 64 {
             // An 8×8 texture is the smallest the hardware has.
-            return Err(field("ntft texel count", texels as u64));
+            return Err(field(
+                if n == 0 {
+                    "ntft texel count (no ntfp, read as direct)"
+                } else {
+                    "ntft texel count"
+                },
+                texels as u64,
+            ));
         }
         notes.push(format!("{w}x{h} (inferred: powers of two, w >= h)"));
         Ok(NtfShape {
