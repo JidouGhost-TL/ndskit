@@ -553,7 +553,6 @@ impl<'r> Walker<'r> {
         let content = self.objs[idx].content.clone();
         let data = content.bytes(self.rom);
         let sdat = Sdat::parse(data).map_err(|e| format!("SDAT: {e}"))?;
-        let offsets = sdat_fat_offsets(data);
         // Name each file image after the first record that uses it.
         let entries = sdat.entries();
         let mut named: Vec<Option<(Section, usize, String)>> = vec![None; sdat.files.len()];
@@ -603,27 +602,22 @@ impl<'r> Walker<'r> {
                     meta["seq_names"] = json!(names);
                 }
             }
-            let src = match offsets.as_ref().and_then(|o| o.get(fid).copied()) {
-                Some((off, len))
-                    if len == file.data.len()
-                        && off + len <= content.len()
-                        && &data[off..off + len] == file.data.as_slice() =>
-                {
-                    content.slice(off, len)
-                }
-                _ => {
-                    // Fall back to the parsed copy (concatenated into one buffer).
-                    let buf = owned.get_or_insert_with(|| {
-                        Arc::new(
-                            sdat.files
-                                .iter()
-                                .flat_map(|f| f.data.iter().copied())
-                                .collect(),
-                        )
-                    });
-                    let start: usize = sdat.files[..fid].iter().map(|f| f.data.len()).sum();
-                    Src::Buf(buf.clone(), start, file.data.len())
-                }
+            let (off, len) = (file.offset as usize, file.data.len());
+            let src = if off + len <= content.len() && &data[off..off + len] == file.data.as_slice()
+            {
+                content.slice(off, len)
+            } else {
+                // Fall back to the parsed copy (concatenated into one buffer).
+                let buf = owned.get_or_insert_with(|| {
+                    Arc::new(
+                        sdat.files
+                            .iter()
+                            .flat_map(|f| f.data.iter().copied())
+                            .collect(),
+                    )
+                });
+                let start: usize = sdat.files[..fid].iter().map(|f| f.data.len()).sum();
+                Src::Buf(buf.clone(), start, file.data.len())
             };
             let ext = section.and_then(|s| s.file_extension()).unwrap_or("bin");
             let leaf = format!("{name}.{ext}");
@@ -647,28 +641,4 @@ impl<'r> Walker<'r> {
         }
         Ok(())
     }
-}
-
-/// `(offset, size)` of every FAT entry (`NNSSndArcFat`, `nnsys/snd/sndarc.h`): the
-/// header's `fatOffset` at 0x20, then `count` 16-byte `NNSSndArcFileInfo` records.
-/// Read here only to locate member bytes inside the archive.
-fn sdat_fat_offsets(d: &[u8]) -> Option<Vec<(usize, usize)>> {
-    let u32_at = |o: usize| -> Option<usize> {
-        d.get(o..o + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
-    };
-    let fat = u32_at(0x20)?;
-    if d.get(fat..fat + 4)? != b"FAT " {
-        return None;
-    }
-    let count = u32_at(fat + 8)?;
-    if count > 0x10_0000 {
-        return None;
-    }
-    (0..count)
-        .map(|i| {
-            let e = fat + 12 + 16 * i;
-            Some((u32_at(e)?, u32_at(e + 4)?))
-        })
-        .collect()
 }

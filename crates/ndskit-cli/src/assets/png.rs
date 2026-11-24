@@ -2,8 +2,9 @@
 //!
 //! Every PNG goes through formatkit's compressing encoder
 //! (`encode_rgba_png_with` + `PngEncodeOptions::COMPRESSED`: real DEFLATE with adaptive
-//! scanline filters). The glTF exporters of the format crates embed textures with the
-//! stored-deflate encoder, so [`recompress_glb`] re-encodes those in place.
+//! scanline filters). Models are exported with `nds_g3d::gltf::ExportOptions::compressed`;
+//! any other glTF binary is passed through [`recompress_glb`], which re-encodes embedded
+//! stored-deflate PNGs in place.
 
 use formatkit_codec::png::{encode_rgba_png_with, PngCompression, PngEncodeOptions, PngFilter};
 use formatkit_core::Image;

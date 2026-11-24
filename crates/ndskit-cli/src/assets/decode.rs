@@ -89,6 +89,12 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// glTF export options: textures through the compressing PNG encoder at the
+    /// output's PNG level.
+    pub fn gltf_opts(&self) -> g3d::gltf::ExportOptions {
+        g3d::gltf::ExportOptions::compressed(self.opts.png_level)
+    }
+
     pub fn bytes(&self, i: usize) -> &[u8] {
         self.objs[i].content.bytes(self.rom)
     }
@@ -199,6 +205,15 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
 
 pub(super) fn png(ctx: &Ctx, out: &mut Outcome, rel: String, img: &Image) {
     match ctx.sink.png(&rel, img) {
+        Ok(()) => out.exports.push(rel),
+        Err(e) => out.errors.push(format!("write {rel}: {e}")),
+    }
+}
+
+/// Write `data` without re-encoding embedded PNGs (glTF built with
+/// [`Ctx::gltf_opts`] already has compressed textures).
+pub(super) fn file_as_is(ctx: &Ctx, out: &mut Outcome, rel: String, data: &[u8]) {
+    match ctx.sink.write(&rel, data) {
         Ok(()) => out.exports.push(rel),
         Err(e) => out.errors.push(format!("write {rel}: {e}")),
     }
@@ -1181,7 +1196,7 @@ fn bmd0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut warnings = Vec::new();
     for (mi, m) in ms.models.iter().enumerate() {
         let name = names.get(mi).cloned().unwrap_or_default();
-        match g3d::gltf::export_model(m, &name, &sets) {
+        match g3d::gltf::export_model_with(m, &name, &sets, &ctx.gltf_opts()) {
             Ok(e) => {
                 let rel = if ms.models.len() == 1 {
                     ex(o, ".glb")
@@ -1191,7 +1206,7 @@ fn bmd0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                         &format!(".{mi:02}_{}.glb", super::walk::safe_component(&name)),
                     )
                 };
-                file(ctx, &mut out, rel, &e.glb);
+                file_as_is(ctx, &mut out, rel, &e.glb);
                 warnings.extend(e.warnings.into_iter().take(8));
             }
             Err(e) => out.errors.push(format!("glTF {name}: {e}")),
@@ -1248,7 +1263,9 @@ impl<'a> Ctx<'a> {
             let f = G3dFile::parse(self.bytes(idx)).ok()?;
             let ms = f.models()?;
             let model = ms.models.first()?;
-            let glb = g3d::gltf::export_file(&f, None, 0).ok()?.glb;
+            let glb = g3d::gltf::export_file_with(&f, None, 0, &self.gltf_opts())
+                .ok()?
+                .glb;
             let opts = g3d_anim::gltf::GltfOptions::from_model(model);
             let nodes = opts.node_names.as_ref().map_or(0, Vec::len);
             let name = ms
@@ -1388,7 +1405,8 @@ fn g3d_anim(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             let mg = m.as_ref().as_ref().unwrap();
             match g3d_anim::gltf::animate_model_glb(&mg.glb, bca, &mg.opts) {
                 Ok((glb, _)) => {
-                    file(ctx, &mut out, ex(o, ".glb"), &glb);
+                    // The model's textures are already compressed.
+                    file_as_is(ctx, &mut out, ex(o, ".glb"), &glb);
                     let mut pj = pick.json(ctx);
                     pj["model"] = json!(mg.name);
                     out.pairing = json!({"model": pj, "confidence": pick.confidence(),
