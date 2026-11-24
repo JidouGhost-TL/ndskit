@@ -67,9 +67,23 @@ untracked `.cargo/config.toml`.
 ```sh
 cargo test
 cargo clippy --all-targets -- -D warnings
-NDSKIT_SAMPLES=/path/to/dumps cargo test --release   # optional sweep over your own dumps
-NDSKIT_SDAT_SAMPLES=/path/to/sdats cargo test --release -p nds-snd --test corpus   # sound archives
 ```
+
+## Local validation (optional)
+
+Unit tests and synthetic fixtures run everywhere with no setup. Real-data
+validation uses a caller-managed corpus directory outside the repository, one
+subdirectory per format key, each with a `spec.json` of golden digests:
+
+```sh
+FORMATKIT_CORPUS_DIR=/path/to/corpus FORMATKIT_CORPUS_REQUIRED=1 \
+  tools/run-corpus-safe.sh -p nds-font --test corpus
+```
+
+Always go through `tools/run-corpus-safe.sh`; it serializes runs and bounds
+their CPU, I/O and time. With `FORMATKIT_CORPUS_DIR` unset every corpus test
+skips. See [CONVENTIONS.md](CONVENTIONS.md) for the survey → curate → promote
+workflow that builds a corpus.
 
 ## License
 
