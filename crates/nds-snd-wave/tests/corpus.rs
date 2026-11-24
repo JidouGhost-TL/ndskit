@@ -1,170 +1,277 @@
-//! Optional sweep over real samples (never committed):
+//! Golden-corpus tests over real wave data (see `CONVENTIONS.md`, "Corpus tests").
 //!
-//! - `NDS_SND_WAVE_SAMPLES=<dir>` with `swav/`, `swar/` and `strm/` subdirectories of loose
-//!   files (named `<title>__<n>.<ext>`);
-//! - `NDS_SND_WAVE_SDATS=<dir>` of `.sdat` files (named `<title>__<n>.sdat`), whose SWAR
-//!   and STRM members are swept too.
+//! Keys:
+//! - `snd-swav`, `snd-swar`: single waves and wave archives — parameters, byte-identical
+//!   rewrite, hashes of the decoded PCM and the WAV export, and whether re-encoding the
+//!   decoded samples reproduces the bytes (PCM must; ADPCM may only decode the same).
+//! - `snd-strm`: streams — header fields, per-channel decoded PCM, the WAV export, the
+//!   rate-versus-timer quirk, and the re-encode check.
+//! - `snd-sbnk-preview`: an instrument bank with the wave archives its bank record links
+//!   (multi-file: `args.wave_arcs` names the archive in each of the four slots, `null`
+//!   when unused, and `args.curation_files` lists them). Every PCM program is previewed
+//!   at its original key and the rendered PCM hashed.
 //!
-//! Per file: strict parse, byte-identical write, full decode, WAV export, and a
-//! re-encode of the decoded samples (PCM must reproduce the bytes exactly; ADPCM
-//! exactness is counted). Release mode is recommended:
-//! `cargo test --release -p nds-snd-wave --test corpus -- --nocapture`.
+//! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-use nds_snd::Sdat;
-use nds_snd_wave::{Strm, Swar, Swav, WaveFormat};
+use formatkit_corpus_test::{corpus_root, hash_bytes, with_file_hash, Args, Digest, HashStream};
+use nds_snd::sbnk::INST_PCM;
+use nds_snd::Sbnk;
+use nds_snd_wave::preview::{self, Note, PreviewError};
+use nds_snd_wave::{Strm, Swar, Swav, WaveData, WaveFormat};
+use serde_json::json;
 
-#[derive(Default)]
-struct Tally {
-    files: BTreeMap<&'static str, usize>,
-    ok: BTreeMap<&'static str, usize>,
-    titles: BTreeMap<&'static str, BTreeSet<String>>,
-    waves: usize,
-    formats: BTreeMap<String, usize>,
-    reencode_checked: usize,
-    reencode_exact: usize,
-    reencode_adpcm_inexact: usize,
-    failures: Vec<String>,
-    /// Instrument previews rendered from SDAT banks (up to 8 PCM programs per bank).
-    previews: usize,
-    preview_samples: usize,
-    /// Notes that could not be previewed, by reason (data, not failures).
-    preview_skipped: BTreeMap<String, usize>,
+fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
+    formatkit_core::Error::Malformed(format!("{what}: {e}"))
 }
 
-enum Item {
-    Path(&'static str, PathBuf),
-    Sdat(PathBuf),
+fn pcm_bytes(pcm: &[i16]) -> Vec<u8> {
+    pcm.iter().flat_map(|s| s.to_le_bytes()).collect()
 }
 
-fn title_of(p: &Path) -> String {
-    let n = p.file_name().unwrap().to_string_lossy();
-    n.split("__").next().unwrap().to_string()
-}
-
-fn check(kind: &'static str, title: &str, origin: &str, bytes: &[u8], t: &Mutex<Tally>) {
-    let r: Result<(usize, Vec<String>, Option<bool>), String> = (|| {
-        let mut fmts = Vec::new();
-        let reenc;
-        let waves = match kind {
-            "swav" => {
-                let s = Swav::parse(bytes).map_err(|e| format!("parse: {e}"))?;
-                if s.to_bytes() != bytes {
-                    return Err("write differs".into());
-                }
-                s.wave.to_wav().map_err(|e| format!("wav: {e}"))?;
-                let pcm = s.wave.decode().map_err(|e| e.to_string())?;
-                let again =
-                    nds_snd_wave::WaveData::encode(s.wave.param, &pcm, s.wave.adpcm_header());
-                reenc = Some(again == s.wave);
-                if !reenc.unwrap() && s.wave.param.format != WaveFormat::Adpcm {
-                    return Err("PCM re-encode differs".into());
-                }
-                if again.decode().map_err(|e| e.to_string())? != pcm {
-                    return Err("ADPCM re-encode decodes differently".into());
-                }
-                fmts.push(s.wave.param.format.label().to_string());
-                1
-            }
-            "swar" => {
-                let s = Swar::parse(bytes).map_err(|e| format!("parse: {e}"))?;
-                if s.to_bytes() != bytes {
-                    return Err("write differs".into());
-                }
-                let mut exact = true;
-                for (i, w) in s.waves.iter().enumerate() {
-                    w.to_wav().map_err(|e| format!("wave {i} wav: {e}"))?;
-                    fmts.push(w.param.format.label().to_string());
-                    let pcm = w.decode().map_err(|e| e.to_string())?;
-                    let again = nds_snd_wave::WaveData::encode(w.param, &pcm, w.adpcm_header());
-                    if again != *w {
-                        if w.param.format != WaveFormat::Adpcm {
-                            return Err(format!("wave {i}: PCM re-encode differs"));
-                        }
-                        if again.decode().map_err(|e| e.to_string())? != pcm {
-                            return Err(format!("wave {i}: ADPCM re-encode decodes differently"));
-                        }
-                        exact = false;
-                    }
-                }
-                reenc = Some(exact);
-                s.waves.len()
-            }
-            "strm" => {
-                let s = Strm::parse(bytes).map_err(|e| format!("parse: {e}"))?;
-                if s.to_bytes() != bytes {
-                    return Err("write differs".into());
-                }
-                s.to_wav().map_err(|e| format!("wav: {e}"))?;
-                fmts.push(format!("{} x{}", s.head.format.label(), s.head.channels));
-                if !s.head.rate_matches_timer() {
-                    fmts.push("(rate field differs from timer)".into());
-                }
-                let pcm = s.decode().map_err(|e| e.to_string())?;
-                let again = s.with_pcm(&pcm).map_err(|e| e.to_string())?;
-                let exact = again.to_bytes() == bytes;
-                if !exact && s.head.format != WaveFormat::Adpcm {
-                    return Err("PCM re-encode differs".into());
-                }
-                if !exact && again.decode().map_err(|e| e.to_string())? != pcm {
-                    return Err("ADPCM re-encode decodes differently".into());
-                }
-                reenc = Some(exact);
-                1
-            }
-            _ => unreachable!(),
-        };
-        Ok((waves, fmts, reenc))
-    })();
-    let mut t = t.lock().unwrap();
-    *t.files.entry(kind).or_default() += 1;
-    match r {
-        Ok((waves, fmts, reenc)) => {
-            *t.ok.entry(kind).or_default() += 1;
-            t.titles.entry(kind).or_default().insert(title.to_string());
-            t.waves += waves;
-            for f in fmts {
-                *t.formats.entry(format!("{kind} {f}")).or_default() += 1;
-            }
-            if let Some(e) = reenc {
-                t.reencode_checked += 1;
-                if e {
-                    t.reencode_exact += 1;
-                } else {
-                    t.reencode_adpcm_inexact += 1;
-                }
-            }
+/// Decode, export and re-encode one wave; returns its digest object.
+fn wave_digest(
+    w: &WaveData,
+    coverage: &mut BTreeSet<String>,
+) -> formatkit_core::Result<serde_json::Value> {
+    let p = &w.param;
+    coverage.insert(format!("format:{}", p.format.label()));
+    coverage.insert(format!("loop:{}", p.loop_flag));
+    if u32::from(p.rate) != p.timer_rate() {
+        coverage.insert("rate:differs-from-timer".into());
+    }
+    let pcm = w.decode().map_err(|e| malformed("decode", e))?;
+    let wav = w.to_wav().map_err(|e| malformed("wav", e))?;
+    let again = WaveData::encode(*p, &pcm, w.adpcm_header());
+    let reencode = if again == *w {
+        "exact"
+    } else if again.decode().map_err(|e| malformed("re-decode", e))? == pcm {
+        "decode-equivalent"
+    } else {
+        "differs"
+    };
+    coverage.insert(format!(
+        "reencode:{}-{reencode}",
+        if p.format == WaveFormat::Adpcm {
+            "adpcm"
+        } else {
+            "pcm"
         }
-        Err(e) => t.failures.push(format!("{kind} {origin}: {e}")),
+    ));
+    Ok(json!({
+        "format": p.format.label(),
+        "loop": p.loop_flag,
+        "rate": p.rate,
+        "timer": p.timer,
+        "loop_start": p.loop_start,
+        "loop_len": p.loop_len,
+        "samples": pcm.len(),
+        "pcm_hash": hash_bytes(&pcm_bytes(&pcm)),
+        "wav_hash": hash_bytes(&wav),
+        "reencode": reencode,
+    }))
+}
+
+struct SwavSubject;
+
+impl Digest for SwavSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        let s = Swav::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let roundtrip_ok = s.to_bytes() == bytes;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("version:{:#06x}", s.version));
+        if !s.block_padding.is_empty() {
+            coverage.insert("framing:block-padding".into());
+        }
+        if !s.trailing.is_empty() {
+            coverage.insert("framing:trailing".into());
+        }
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let wave = wave_digest(&s.wave, &mut coverage)?;
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "roundtrip_ok": roundtrip_ok,
+                "version": s.version,
+                "wave": wave,
+            }),
+            bytes,
+        )
     }
 }
 
-/// Render a short note on the first 8 PCM programs of every bank, at each region's
-/// original key (or its lowest key when that is outside the region).
-fn previews(sdat: &Sdat, origin: &str, tally: &Mutex<Tally>) {
-    use nds_snd_wave::preview::{self, Note, PreviewError};
-    let note = Note {
-        hold_ms: 20.0,
-        max_ms: 100.0,
-        ..Note::default()
-    };
-    for bank_no in 0..sdat.info.banks.len() {
-        let Some(bytes) = sdat.file_of(nds_snd::Section::Bank, bank_no) else {
-            continue;
+struct SwarSubject;
+
+impl Digest for SwarSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        let s = Swar::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let roundtrip_ok = s.to_bytes() == bytes;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("version:{:#06x}", s.version));
+        if s.waves.is_empty() {
+            coverage.insert("waves:none".into());
+        }
+        if !s.trailing.is_empty() {
+            coverage.insert("framing:trailing".into());
+        }
+        if s.top_link != 0 || s.reserved.iter().any(|&r| r != 0) {
+            coverage.insert("header:reserved-nonzero".into());
+        }
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let mut formats: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut reencode: BTreeMap<String, usize> = BTreeMap::new();
+        let mut pcm = HashStream::new();
+        let mut wav = HashStream::new();
+        let mut samples = 0u64;
+        for w in &s.waves {
+            let d = wave_digest(w, &mut coverage)?;
+            *formats.entry(w.param.format.label()).or_default() += 1;
+            *reencode
+                .entry(d["reencode"].as_str().unwrap_or_default().to_owned())
+                .or_default() += 1;
+            samples += d["samples"].as_u64().unwrap_or_default();
+            pcm.update(d["pcm_hash"].as_str().unwrap_or_default().as_bytes());
+            wav.update(d["wav_hash"].as_str().unwrap_or_default().as_bytes());
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "roundtrip_ok": roundtrip_ok,
+                "version": s.version,
+                "waves": s.waves.len(),
+                "formats": formats,
+                "reencode": reencode,
+                "samples": samples,
+                "pcm_hash": pcm.finish(),
+                "wav_hash": wav.finish(),
+            }),
+            bytes,
+        )
+    }
+}
+
+struct StrmSubject;
+
+impl Digest for StrmSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        let s = Strm::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let roundtrip_ok = s.to_bytes() == bytes;
+        let h = &s.head;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("version:{:#06x}", s.version));
+        coverage.insert(format!("format:{}", h.format.label()));
+        coverage.insert(format!("channels:{}", h.channels));
+        coverage.insert(format!("loop:{}", h.loop_flag));
+        if !h.rate_matches_timer() {
+            coverage.insert("rate:differs-from-timer".into());
+        }
+        if h.block_count == 1 {
+            coverage.insert("blocks:single".into());
+        }
+        if s.last_stride != h.last_block_len {
+            coverage.insert("last-block:stride-differs".into());
+        }
+        if !s.data_padding.is_empty() {
+            coverage.insert("framing:data-padding".into());
+        }
+        if !s.trailing.is_empty() {
+            coverage.insert("framing:trailing".into());
+        }
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let pcm = s.decode().map_err(|e| malformed("decode", e))?;
+        let wav = s.to_wav().map_err(|e| malformed("wav", e))?;
+        let again = s.with_pcm(&pcm).map_err(|e| malformed("re-encode", e))?;
+        let reencode = if again.to_bytes() == bytes {
+            "exact"
+        } else if again.decode().map_err(|e| malformed("re-decode", e))? == pcm {
+            "decode-equivalent"
+        } else {
+            "differs"
         };
-        let Ok(bank) = nds_snd::Sbnk::parse(bytes) else {
-            continue;
+        coverage.insert(format!(
+            "reencode:{}-{reencode}",
+            if h.format == WaveFormat::Adpcm {
+                "adpcm"
+            } else {
+                "pcm"
+            }
+        ));
+        let channel_hashes: Vec<String> = pcm.iter().map(|c| hash_bytes(&pcm_bytes(c))).collect();
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "roundtrip_ok": roundtrip_ok,
+                "version": s.version,
+                "format": h.format.label(),
+                "channels": h.channels,
+                "loop": h.loop_flag,
+                "rate": h.rate,
+                "timer": h.timer,
+                "timer_rate": h.timer_rate(),
+                "loop_start": h.loop_start,
+                "sample_count": h.sample_count,
+                "block_count": h.block_count,
+                "block_len": h.block_len,
+                "block_samples": h.block_samples,
+                "last_block_len": h.last_block_len,
+                "last_block_samples": h.last_block_samples,
+                "last_stride": s.last_stride,
+                "pcm_hashes": channel_hashes,
+                "wav_hash": hash_bytes(&wav),
+                "reencode": reencode,
+            }),
+            bytes,
+        )
+    }
+}
+
+const PREVIEW_KEY: &str = "snd-sbnk-preview";
+
+struct PreviewSubject;
+
+impl Digest for PreviewSubject {
+    fn digest(&self, bytes: &[u8], args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        let bank = Sbnk::parse(bytes).map_err(|e| malformed("bank", e))?;
+        let slots = args
+            .get("wave_arcs")
+            .and_then(|v| v.as_array())
+            .filter(|a| a.len() == 4)
+            .ok_or_else(|| malformed("args", "wave_arcs must name four archive slots"))?;
+        let dir = corpus_root("instrument preview wave archives")
+            .ok_or_else(|| malformed("corpus", "no corpus configured"))?
+            .join(PREVIEW_KEY);
+        let mut archives: Vec<Option<Swar>> = Vec::with_capacity(4);
+        let mut coverage = BTreeSet::new();
+        for slot in slots {
+            archives.push(match slot.as_str() {
+                Some(name) => {
+                    let data = std::fs::read(dir.join(name)).map_err(|e| malformed(name, e))?;
+                    Some(Swar::parse(&data).map_err(|e| malformed("wave archive", e))?)
+                }
+                None => None,
+            });
+        }
+        coverage.insert(format!(
+            "slots:{}",
+            archives.iter().filter(|a| a.is_some()).count()
+        ));
+        let refs: Vec<Option<&Swar>> = archives.iter().map(Option::as_ref).collect();
+        let note = Note {
+            hold_ms: 20.0,
+            max_ms: 100.0,
+            ..Note::default()
         };
-        let mut done = 0;
+        let mut rendered = Vec::new();
+        let mut skipped: BTreeMap<&'static str, usize> = BTreeMap::new();
         for (prg, inst) in bank.instruments.iter().enumerate() {
-            let Some(&(lo, hi, _, param)) = inst
-                .regions()
-                .iter()
-                .find(|r| r.2 == nds_snd::sbnk::INST_PCM)
-            else {
+            let Some(&(lo, hi, _, param)) = inst.regions().iter().find(|r| r.2 == INST_PCM) else {
                 continue;
             };
             let key = if (lo..=hi).contains(&param.original_key) {
@@ -172,143 +279,65 @@ fn previews(sdat: &Sdat, origin: &str, tally: &Mutex<Tally>) {
             } else {
                 lo
             };
-            let r = preview::render_from_sdat(sdat, bank_no, prg, &Note { key, ..note });
-            let mut t = tally.lock().unwrap();
-            match r {
+            match preview::render(&bank, prg, &refs, &Note { key, ..note }) {
                 Ok(p) => {
-                    t.previews += 1;
-                    t.preview_samples += p.samples.len();
-                    if let Err(e) = p.to_wav() {
-                        t.failures
-                            .push(format!("preview {origin} bank {bank_no} prg {prg}: {e}"));
-                    }
+                    let wav = p.to_wav().map_err(|e| malformed("preview wav", e))?;
+                    coverage.insert(format!("preview:rate-{}", p.rate));
+                    rendered.push(json!({
+                        "program": prg,
+                        "key": key,
+                        "rate": p.rate,
+                        "samples": p.samples.len(),
+                        "pcm_hash": hash_bytes(&pcm_bytes(&p.samples)),
+                        "wav_hash": hash_bytes(&wav),
+                    }));
                 }
-                Err(PreviewError::Data(e)) => t
-                    .failures
-                    .push(format!("preview {origin} bank {bank_no} prg {prg}: {e}")),
+                Err(PreviewError::Data(e)) => return Err(malformed("preview", e)),
                 Err(e) => {
-                    let k = match e {
-                        PreviewError::NoWaveArchive { .. } => "wave archive slot not set",
-                        PreviewError::NoWave { .. } => "wave index past archive end",
-                        PreviewError::Unsupported { .. } => "unsupported kind",
-                        _ => "no instrument",
+                    let reason = match e {
+                        PreviewError::NoWaveArchive { .. } => "slot-unset",
+                        PreviewError::NoWave { .. } => "wave-past-archive-end",
+                        PreviewError::Unsupported { .. } => "unsupported-kind",
+                        _ => "no-instrument",
                     };
-                    *t.preview_skipped.entry(k.to_string()).or_default() += 1;
+                    coverage.insert(format!("skip:{reason}"));
+                    *skipped.entry(reason).or_default() += 1;
                 }
-            }
-            done += 1;
-            if done == 8 {
-                break;
             }
         }
+        if rendered.is_empty() {
+            coverage.insert("preview:none".into());
+        } else {
+            coverage.insert("preview:rendered".into());
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "programs": bank.instruments.len(),
+                "rendered": rendered,
+                "skipped": skipped,
+            }),
+            bytes,
+        )
     }
 }
 
 #[test]
-fn corpus_sweep() {
-    let samples = std::env::var("NDS_SND_WAVE_SAMPLES").ok();
-    let sdats = std::env::var("NDS_SND_WAVE_SDATS").ok();
-    if samples.is_none() && sdats.is_none() {
-        return;
-    }
-    let mut items = Vec::new();
-    if let Some(dir) = &samples {
-        for kind in ["swav", "swar", "strm"] {
-            let d = Path::new(dir).join(kind);
-            let Ok(rd) = std::fs::read_dir(&d) else {
-                continue;
-            };
-            let mut v: Vec<_> = rd.map(|e| e.unwrap().path()).collect();
-            v.sort();
-            items.extend(v.into_iter().map(|p| Item::Path(kind, p)));
-        }
-    }
-    if let Some(dir) = &sdats {
-        let mut v: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sdat"))
-            .collect();
-        v.sort();
-        items.extend(v.into_iter().map(Item::Sdat));
-    }
-    assert!(!items.is_empty(), "no samples found");
-    let threads: usize = std::env::var("NDS_SND_WAVE_THREADS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(4);
-    let tally = Mutex::new(Tally::default());
-    let next = Mutex::new(0usize);
-    std::thread::scope(|sc| {
-        for _ in 0..threads {
-            sc.spawn(|| loop {
-                let i = {
-                    let mut n = next.lock().unwrap();
-                    let i = *n;
-                    *n += 1;
-                    i
-                };
-                let Some(item) = items.get(i) else { break };
-                match item {
-                    Item::Path(kind, p) => {
-                        let b = std::fs::read(p).unwrap();
-                        check(kind, &title_of(p), &p.display().to_string(), &b, &tally);
-                    }
-                    Item::Sdat(p) => {
-                        let b = std::fs::read(p).unwrap();
-                        let title = title_of(p);
-                        let sdat = match Sdat::parse(&b) {
-                            Ok(s) => s,
-                            Err(e) => {
-                                tally
-                                    .lock()
-                                    .unwrap()
-                                    .failures
-                                    .push(format!("sdat {}: {e}", p.display()));
-                                continue;
-                            }
-                        };
-                        for (id, f) in sdat.files.iter().enumerate() {
-                            let f = &f.data[..];
-                            let kind = match f.get(0..4) {
-                                Some(b"SWAR") => "swar",
-                                Some(b"STRM") => "strm",
-                                _ => continue,
-                            };
-                            check(kind, &title, &format!("{}#{id}", p.display()), f, &tally);
-                        }
-                        previews(&sdat, &p.display().to_string(), &tally);
-                    }
-                }
-            });
-        }
-    });
-    let t = tally.into_inner().unwrap();
-    eprintln!("== nds-snd-wave corpus sweep");
-    for (k, n) in &t.files {
-        eprintln!(
-            "{k}: {} / {n} parsed + byte-identical, {} titles",
-            t.ok.get(k).copied().unwrap_or(0),
-            t.titles.get(k).map_or(0, |s| s.len())
-        );
-    }
-    eprintln!("waves decoded + exported: {}", t.waves);
-    for (k, n) in &t.formats {
-        eprintln!("  {k}: {n}");
-    }
-    eprintln!(
-        "re-encode: {} checked, {} byte-exact, {} ADPCM decode-equivalent only",
-        t.reencode_checked, t.reencode_exact, t.reencode_adpcm_inexact
-    );
-    if t.previews > 0 || !t.preview_skipped.is_empty() {
-        eprintln!(
-            "instrument previews: {} rendered ({} samples), skipped {:?}",
-            t.previews, t.preview_samples, t.preview_skipped
-        );
-    }
-    eprintln!("failures: {}", t.failures.len());
-    for f in &t.failures {
-        eprintln!("  {f}");
-    }
-    assert!(t.failures.is_empty(), "{} failures", t.failures.len());
+fn snd_swav_matches_spec() {
+    formatkit_corpus_test::run_dir("snd-swav", &SwavSubject);
+}
+
+#[test]
+fn snd_swar_matches_spec() {
+    formatkit_corpus_test::run_dir("snd-swar", &SwarSubject);
+}
+
+#[test]
+fn snd_strm_matches_spec() {
+    formatkit_corpus_test::run_dir("snd-strm", &StrmSubject);
+}
+
+#[test]
+fn snd_sbnk_preview_matches_spec() {
+    formatkit_corpus_test::run_dir(PREVIEW_KEY, &PreviewSubject);
 }
