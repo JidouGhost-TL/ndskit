@@ -69,6 +69,8 @@ pub struct Ctx<'a> {
     pub by_sig: HashMap<&'a str, Vec<usize>>,
     pub opts: &'a Opts,
     pub sink: &'a Sink,
+    /// Pairings found in the program code (`--pairing`).
+    pub code: pair::CodePairs,
     models: Mutex<HashMap<usize, Arc<Option<ModelGlb>>>>,
 }
 
@@ -87,6 +89,7 @@ impl<'a> Ctx<'a> {
             by_sig,
             opts,
             sink,
+            code: pair::CodePairs::default(),
             models: Mutex::new(HashMap::new()),
         }
     }
@@ -217,6 +220,17 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         }
         out.info["signature_collision"] =
             json!("the signature is not followed by a NITRO-System file header");
+    }
+    if !ctx.code.of(i).is_empty() {
+        if !out.pairing.is_object() {
+            out.pairing = json!({});
+        }
+        let used: Vec<(&str, Option<Value>)> =
+            ["palette", "characters", "cells", "model", "models"]
+                .iter()
+                .map(|r| (*r, out.pairing.get(*r).filter(|v| !v.is_null()).cloned()))
+                .collect();
+        out.pairing["code"] = pair::code_notes(ctx, i, &used);
     }
     out
 }
@@ -548,27 +562,36 @@ fn nclr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     out
 }
 
-/// The palette for `i`: a paired NCLR (or `nbfp` for headerless data).
+/// The palette for `i`: a paired NCLR (or `nbfp` for headerless data), or the code
+/// pairing's palette where [`pair::code_override`] says so.
 fn palette_for(ctx: &Ctx, i: usize, sigs: &[&str]) -> Option<(Vec<u16>, PaletteFileOrRaw, Pick)> {
-    for pick in pair::rank_best(ctx, i, sigs) {
+    let load = |pick: Pick| -> Option<(Vec<u16>, PaletteFileOrRaw, Pick)> {
         let d = ctx.bytes(pick.idx);
         if ctx.objs[pick.idx].sig == "NCLR" || ctx.objs[pick.idx].sig == "NCPR" {
-            if let Ok((p, _)) = parse_palette(d) {
-                return Some((
+            parse_palette(d).ok().map(|(p, _)| {
+                (
                     p.expanded_colors(),
                     PaletteFileOrRaw::File(Box::new(p)),
                     pick,
-                ));
-            }
+                )
+            })
         } else {
             let c: Vec<u16> = d
                 .chunks_exact(2)
                 .map(|b| u16::from_le_bytes([b[0], b[1]]))
                 .collect();
-            return Some((c, PaletteFileOrRaw::Raw, pick));
+            Some((c, PaletteFileOrRaw::Raw, pick))
+        }
+    };
+    let name = pair::rank_best(ctx, i, sigs).into_iter().find_map(load);
+    if let Some((p, how)) = pair::code_override(ctx, i, "palette", name.as_ref().map(|n| n.2)) {
+        if sigs.contains(&ctx.objs[p[0]].sig.as_str()) {
+            if let Some(c) = load(Pick { idx: p[0], how }) {
+                return Some(c);
+            }
         }
     }
-    None
+    name
 }
 
 enum PaletteFileOrRaw {
@@ -708,12 +731,30 @@ fn chars_for(
             }
         }
     }
-    best.map(|(m, c, mut p)| {
+    if let Some((m, _, p)) = best.as_mut() {
         if many && p.how == "nearest" {
             p.how = "best-fit";
         }
-        (c, p, m)
-    })
+        let _ = m;
+    }
+    let name = best.as_ref().map(|b| b.2);
+    if let Some((p, how)) = pair::code_override(ctx, i, "characters", name) {
+        if sigs.contains(&ctx.objs[p[0]].sig.as_str()) {
+            if let Some(chars) = load_chars(ctx, p[0]) {
+                let m = missing(&chars);
+                match &best {
+                    Some((0, _, _)) if m > 0 => pair::code_veto(
+                        ctx,
+                        i,
+                        "characters",
+                        format!("leaves {m} characters missing; the name pick leaves none"),
+                    ),
+                    _ => best = Some((m, chars, Pick { idx: p[0], how })),
+                }
+            }
+        }
+    }
+    best.map(|(m, c, p)| (c, p, m))
 }
 
 /// Title-wide character files of the needed bit depth whose character count is exactly
@@ -1029,6 +1070,12 @@ fn nanr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         if let Ok((c, _)) = parse_ncer(ctx.bytes(pick.idx)) {
             ncer = Some((c, pick, pick.idx));
             break;
+        }
+    }
+    let name_how = ncer.as_ref().map(|n: &(g2d_cell::Ncer, Pick, usize)| n.1);
+    if let Some((p, how)) = pair::code_override(ctx, i, "cells", name_how) {
+        if let Ok((c, _)) = parse_ncer(ctx.bytes(p[0])) {
+            ncer = Some((c, Pick { idx: p[0], how }, p[0]));
         }
     }
     let Some((cells, cpick, ci)) = ncer else {
@@ -1379,19 +1426,29 @@ fn btx0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     // Palette bindings from the models that use these textures.
     let mut binds = Vec::new();
     let mut used = Vec::new();
-    for pick in pair::rank(ctx, i, &["BMD0"]) {
-        if pick.how == "nearest" {
-            continue;
-        }
+    let mut picks: Vec<Pick> = pair::rank(ctx, i, &["BMD0"])
+        .into_iter()
+        .filter(|p| p.how != "nearest")
+        .collect();
+    let name = picks.first().copied();
+    if let Some((ps, how)) = pair::code_override(ctx, i, "models", name) {
+        picks = ps.into_iter().map(|idx| Pick { idx, how }).collect();
+    }
+    let mut conf = "none";
+    for pick in picks {
         if let Ok(m) = G3dFile::parse(ctx.bytes(pick.idx)) {
             if m.textures().is_none() {
                 binds.extend(bindings(&m));
                 used.push(pick.json(ctx));
+                conf = if pick.how == "code-high" {
+                    "high"
+                } else {
+                    "medium"
+                };
             }
         }
     }
-    out.pairing =
-        json!({"models": used, "confidence": if used.is_empty() { "none" } else { "medium" }});
+    out.pairing = json!({"models": used, "confidence": conf});
     textures(ctx, &mut out, o, t, &binds);
     out
 }
@@ -1540,6 +1597,20 @@ fn g3d_anim(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 paired = Some((pick, m));
                 break;
             }
+        }
+    }
+    let name = paired.as_ref().map(|(p, _): &(Pick, _)| *p);
+    if let Some((p, how)) = pair::code_override(ctx, i, "model", name) {
+        let m = ctx.model_glb(p[0]);
+        if m.as_ref().as_ref().is_some_and(|mg| mg.nodes >= max_node) {
+            paired = Some((Pick { idx: p[0], how }, m));
+        } else {
+            pair::code_veto(
+                ctx,
+                i,
+                "model",
+                "the model has fewer nodes than the animation names".into(),
+            );
         }
     }
     match paired {

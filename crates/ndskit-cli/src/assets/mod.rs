@@ -33,7 +33,7 @@ use formatkit_core::Image;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-pub const USAGE: &str = "ndskit assets <rom.nds> <outdir> [--verify] [--jobs N] [--png-level 1-10] [--anim-frames] [--raw-all|--no-raw]";
+pub const USAGE: &str = "ndskit assets <rom.nds> <outdir> [--verify] [--jobs N] [--png-level 1-10] [--anim-frames] [--raw-all|--no-raw] [--pairing <code-pairs.json>]";
 const SCHEMA: &str = "ndskit.assets/1";
 
 pub struct Opts {
@@ -46,6 +46,9 @@ pub struct Opts {
     pub raw: RawPolicy,
     /// Keep each object's re-encoded bytes on its [`decode::Outcome`] (rebuild).
     pub keep_written: bool,
+    /// Pairings found in the program code, merged over the name pairings (see
+    /// [`pair::CodePairs`]).
+    pub pairing: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -157,6 +160,7 @@ fn parse_opts(rest: &[String]) -> Result<Opts, String> {
         anim_frames: false,
         raw: RawPolicy::Derived,
         keep_written: false,
+        pairing: None,
     };
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -165,6 +169,12 @@ fn parse_opts(rest: &[String]) -> Result<Opts, String> {
             "--anim-frames" => o.anim_frames = true,
             "--raw-all" => o.raw = RawPolicy::All,
             "--no-raw" => o.raw = RawPolicy::None,
+            "--pairing" => {
+                let f = it
+                    .next()
+                    .ok_or_else(|| format!("--pairing needs a file\n{USAGE}"))?;
+                o.pairing = Some(PathBuf::from(f));
+            }
             "--jobs" | "--png-level" => {
                 let v: usize = it
                     .next()
@@ -217,7 +227,24 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         walk::Walker::walk(&rom).map_err(|e| format!("{rom_path}: filesystem: {e}"))?;
     let objs = walker.objs;
     let t_walk = t0.elapsed().as_secs_f64();
-    let ctx = decode::Ctx::new(&rom, &objs, &opts, &sink);
+    let mut ctx = decode::Ctx::new(&rom, &objs, &opts, &sink);
+    let mut code_info = Value::Null;
+    if let Some(f) = &opts.pairing {
+        let doc: Value = std::fs::read(f)
+            .map_err(|e| format!("{}: {e}", f.display()))
+            .and_then(|b| {
+                serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", f.display()))
+            })?;
+        let paths: Vec<&str> = objs.iter().map(|o| o.path.as_str()).collect();
+        let sigs: Vec<&str> = objs.iter().map(|o| o.sig.as_str()).collect();
+        ctx.code = pair::CodePairs::resolve(&doc, &paths, &sigs);
+        code_info = json!({
+            "schema": doc["schema"], "method_version": doc["method_version"],
+            "generated_utc": doc["generated_utc"], "rom_sha256_match": doc["rom_sha256"].as_str().map(|h| h == rom_sha),
+            "pairs": ctx.code.len(), "unresolved_subjects": ctx.code.unresolved_subjects,
+        });
+    }
+    let ctx = ctx;
 
     // Decode in parallel; rows come back in object order.
     let prev_hook = std::panic::take_hook();
@@ -390,6 +417,10 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         "elapsed_sec": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
         "by_format": by_sig,
     });
+    let mut summary = summary;
+    if !code_info.is_null() {
+        summary["code_pairing"] = code_info;
+    }
     std::fs::write(
         out.join("summary.json"),
         serde_json::to_vec_pretty(&summary).map_err(|e| e.to_string())?,
@@ -459,6 +490,7 @@ pub fn reencode(name: &str, sig: Option<&str>, data: &[u8]) -> Reencoded {
         anim_frames: false,
         raw: RawPolicy::None,
         keep_written: true,
+        pairing: None,
     };
     let mut sink = Sink::new(Path::new(""), 1);
     sink.enabled = false;
