@@ -433,6 +433,11 @@ fn candidate_counts(d: &[u8], table: usize, width: usize, base: Base) -> Vec<usi
 
 /// Bytes of string data covered, if every target is a string (after a zero unit or at
 /// the table end) and at least half are non-empty text.
+///
+/// Bounded: every target is checked structurally before any string is decoded, and each
+/// distinct target is decoded once. Distinct targets start after distinct zero units, so
+/// their strings do not overlap and one call decodes at most the file once (a table of
+/// many equal entries over long unterminated text used to decode it once per entry).
 fn check(
     d: &[u8],
     table: usize,
@@ -451,10 +456,9 @@ fn check(
         Base::TableEnd => end,
     };
     let u = enc.unit();
-    let mut cov = 0;
-    let (mut text, mut other, mut text_chars) = (0usize, 0usize, 0usize);
-    let mut distinct_text = 0usize;
-    let mut seen = std::collections::HashSet::new();
+    // Cheap structural checks on every target first; strings are decoded only when the
+    // whole table points at plausible string starts.
+    let mut targets = Vec::with_capacity(count);
     for i in 0..count {
         let t = b + rd(d, table + i * width, width)? as usize;
         if t < end || t >= d.len() || !(t - end).is_multiple_of(u) {
@@ -463,25 +467,40 @@ fn check(
         if t != end && unit_at(enc, d, t - u)? != 0 {
             return None;
         }
-        let (n, m) = string_at(enc, d, t)?;
-        let raw = m
-            .segments
-            .iter()
-            .any(|s| matches!(s, crate::message::Segment::Raw(_)));
-        let chars: Vec<char> = m.plain().chars().collect();
+        targets.push(t);
+    }
+    // Each distinct target is decoded once: `(bytes, raw, chars, text-like)`.
+    let mut memo: std::collections::HashMap<usize, (usize, bool, usize, bool)> =
+        std::collections::HashMap::new();
+    let mut cov = 0;
+    let (mut text, mut other, mut text_chars) = (0usize, 0usize, 0usize);
+    let mut distinct_text = 0usize;
+    for &t in &targets {
+        let first = !memo.contains_key(&t);
+        if first {
+            let (n, m) = string_at(enc, d, t)?;
+            let raw = m
+                .segments
+                .iter()
+                .any(|s| matches!(s, crate::message::Segment::Raw(_)));
+            let chars: Vec<char> = m.plain().chars().collect();
+            let is_text = !raw && !chars.is_empty() && text_like(&chars);
+            memo.insert(t, (n, raw, chars.len(), is_text));
+        }
+        let (n, raw, nchars, is_text) = memo[&t];
         if raw {
             other += 1;
-        } else if !chars.is_empty() {
-            if text_like(&chars) {
+        } else if nchars > 0 {
+            if is_text {
                 text += 1;
-                text_chars += chars.len();
+                text_chars += nchars;
             } else {
                 other += 1;
             }
         }
-        if seen.insert(t) && !raw {
+        if first && !raw {
             cov += n;
-            if !chars.is_empty() {
+            if nchars > 0 {
                 distinct_text += 1;
             }
         }
@@ -566,6 +585,24 @@ mod tests {
         }
         d.extend_from_slice(&pool);
         d
+    }
+
+    #[test]
+    fn detect_rejects_repeated_entries_over_long_text_quickly() {
+        // A text map: digit/space pairs (every u16 the same) with almost no zero bytes.
+        let mut d = vec![0u8, 0xE4, 0x58, 0];
+        for _ in 0..(1 << 15) {
+            d.extend_from_slice(b"0 ");
+        }
+        d.push(0);
+        let encs = [
+            TextEncoding::Utf8,
+            TextEncoding::Cp1252,
+            TextEncoding::Utf16Le,
+        ];
+        let t0 = std::time::Instant::now();
+        assert!(OffsetTable::detect(&d, &encs, 3).is_none());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
