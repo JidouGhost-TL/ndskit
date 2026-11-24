@@ -1,5 +1,6 @@
 //! Enumerate every object in a cartridge image: the filesystem files, then whatever they
-//! contain. Tagged-compressed streams are expanded (strict `nds_compress::probe`),
+//! contain. Tagged-compressed streams are expanded (strict `nds_compress::probe`), as
+//! are whole-file zlib streams (checksum verified),
 //! `.blz` files are expanded with the backward codec, and NARC and SDAT archives are
 //! recursed into, and a buffer holding several NITRO-System files back to back (each
 //! `fileSize` ending where the next header starts) is split into its files (`CONCAT`).
@@ -220,6 +221,17 @@ fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8>)> {
     if data.len() > 8 && &data[..4] == b"LZ77" && data[4] == 0x10 {
         if let Some(out) = compress::probe(&data[4..], DEFAULT_MAX_OUTPUT) {
             return Some(("LZ77+lz10", out.bytes));
+        }
+    }
+    // A zlib stream (RFC 1950): header check bits, then DEFLATE, then an Adler-32 of
+    // the output that must match, which rules out chance matches.
+    if data.len() > 6
+        && data[0] & 0x0f == 8
+        && data[0] >> 4 <= 7
+        && (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 == 0
+    {
+        if let Some(out) = formatkit_codec::zlib_inflate_with_limit(data, DEFAULT_MAX_OUTPUT) {
+            return Some(("zlib", out));
         }
     }
     if plausible_tagged(data) {

@@ -164,45 +164,55 @@ fn set_member(ctx: &Ctx, i: usize, ext: &str) -> Option<usize> {
 pub fn nbf(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     let mut out = Outcome::new("nds-g2d-legacy");
     let o = &ctx.objs[i];
+    let p = set_member(ctx, i, "nbfp");
+    let c = set_member(ctx, i, "nbfc");
+    let s = set_member(ctx, i, "nbfs");
+    let bytes = |j: Option<usize>| j.map(|j| ctx.bytes(j));
+    let (set, prefixed) = NbfSet::from_files(bytes(p), bytes(c), bytes(s));
     let own = match o.ext.as_str() {
-        "nbfp" => RawPalette::parse(data).map(|p| p.to_bytes()),
-        "nbfc" => RawCharacters::parse(data).map(|p| p.to_bytes()),
-        _ => RawScreen::parse(data).map(|p| p.to_bytes()),
+        "nbfp" => set.palette.as_ref().map(|p| p.to_bytes()),
+        "nbfc" => set.characters.as_ref().map(|p| p.to_bytes()),
+        _ => set.screen.as_ref().map(|p| p.to_bytes()),
     };
     match own {
-        Ok(b) => verify(&mut out, ctx, data, Ok(b)),
-        Err(e) => {
+        Some(b) => verify(&mut out, ctx, data, Ok(b)),
+        None => {
+            // Report the plain reading's error.
+            let e = match o.ext.as_str() {
+                "nbfp" => RawPalette::parse(data).err(),
+                "nbfc" => RawCharacters::parse(data).err(),
+                _ => RawScreen::parse(data).err(),
+            };
+            let e = e.map_or("not readable with its set".to_string(), |e| e.to_string());
             out.errors.push(format!("{}: {e}", o.ext));
             return out;
         }
     }
-    let p = set_member(ctx, i, "nbfp");
-    let c = set_member(ctx, i, "nbfc");
-    let s = set_member(ctx, i, "nbfs");
+    if prefixed {
+        out.info = json!({"variant": "size-prefixed"});
+    }
     if o.ext == "nbfp" {
-        if let Ok(pal) = RawPalette::parse(data) {
+        if let Some(pal) = &set.palette {
             if let Ok(img) = g2d::palette_swatch(&pal.colors, 8) {
                 png(ctx, &mut out, ex(o, ".palette.png"), &img);
             }
         }
         // The set renders from its screen or characters.
-        if s.is_some() || c.is_some() {
+        if set.screen.is_some() || set.characters.is_some() {
             return out;
         }
     }
-    if o.ext == "nbfc" && s.is_some() {
+    if o.ext == "nbfc" && set.screen.is_some() {
         return out;
     }
-    let set = NbfSet {
-        palette: p.and_then(|j| RawPalette::parse(ctx.bytes(j)).ok()),
-        characters: c.and_then(|j| RawCharacters::parse(ctx.bytes(j)).ok()),
-        screen: s.and_then(|j| RawScreen::parse(ctx.bytes(j)).ok()),
-    };
     let part = |j: Option<usize>| j.map(|j| ctx.objs[j].path.clone());
     match set.infer() {
         Ok(shape) => {
             out.info = json!({"kind": shape.kind.name(), "bpp": if shape.bpp == g2d::Bpp::Four { 4 } else { 8 },
                               "width": shape.width, "height": shape.height, "inference": shape.notes});
+            if prefixed {
+                out.info["variant"] = json!("size-prefixed");
+            }
             out.pairing = json!({"set": {"nbfp": part(p), "nbfc": part(c), "nbfs": part(s)},
                                  "how": "basename", "confidence": "medium",
                                  "note": "shape inferred: NBF files record neither format nor size"});

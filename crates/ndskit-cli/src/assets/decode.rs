@@ -141,6 +141,14 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     let o = &ctx.objs[i];
     let data = ctx.bytes(i);
     let sig = o.sig.as_str();
+    if data.is_empty() {
+        // Nothing to decode, whatever the name says.
+        return Outcome {
+            status: "unsupported",
+            info: json!({"empty": true}),
+            ..Default::default()
+        };
+    }
     let mut out = match sig {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
