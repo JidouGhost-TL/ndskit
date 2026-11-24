@@ -5,6 +5,7 @@ members = [
     "crates/nds-compress",
     "crates/nds-fs",
     "crates/nds-nitro",
+    "crates/nds-g2d-cell",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
