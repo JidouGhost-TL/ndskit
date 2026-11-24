@@ -7,6 +7,7 @@
 //!   NITRO-CHARACTER data files;
 //! - `legacy-framed`: NITRO-framed files with no official layout, including the typed
 //!   palette and BG blocks;
+//! - `legacy-ntbg`: the same view over `NTBG` files, whose blocks are all typed;
 //! - `legacy-nbf-set`: an NBF set (character or screen file as the sample, the other
 //!   members named in `args`), its inferred shape and render;
 //! - `legacy-ntf-set`: an NTF set (texel file as the sample, palette and palette index
@@ -521,6 +522,13 @@ fn legacy_ncmc_matches_spec() {
 #[test]
 fn legacy_framed_matches_spec() {
     formatkit_corpus_test::run_dir("legacy-framed", &FramedSubject);
+}
+
+/// `legacy-ntbg`: the same view over `NTBG` files only (typed palette, BG, OBJ grid and
+/// tile palette blocks).
+#[test]
+fn legacy_ntbg_matches_spec() {
+    formatkit_corpus_test::run_dir("legacy-ntbg", &FramedSubject);
 }
 
 #[test]
