@@ -3,6 +3,7 @@
 
 mod assets;
 mod dump;
+mod rebuild;
 mod text;
 mod unpack;
 
@@ -22,7 +23,10 @@ const USAGE: &str = "usage:
   ndskit assets <rom.nds> <outdir> [--verify] [--jobs N] [--png-level 1-10] [--anim-frames] [--raw-all|--no-raw]
   ndskit text show <rom.nds> <path[#narc-member...]> [auto|bmg|gnal|strl|offtab[:enc]|text:<enc>]
   ndskit text glyphs <rom.nds> <font-path> <text>
-  ndskit text patch <rom.nds> <out.nds> <plan.json> [--report report.json] [--allow-missing-glyphs]";
+  ndskit text patch <rom.nds> <out.nds> <plan.json> [--report report.json] [--allow-missing-glyphs]
+  ndskit unpack-all <rom.nds> <dir>
+  ndskit pack-all <dir> <out.nds> [--level 1|2] [--jobs N]
+  ndskit rebuild <rom.nds> <dir> [--log <file.json>] [--jobs N] [--keep]";
 
 /// `writeln!` into a `String` (infallible).
 macro_rules! outln {
@@ -240,6 +244,9 @@ fn main() -> ExitCode {
         }
         [cmd, path, out, rest @ ..] if cmd == "assets" => assets::run(path, out, rest),
         [cmd, rest @ ..] if cmd == "text" => text::run(rest),
+        [cmd, path, out] if cmd == "unpack-all" => rebuild::unpack_all(path, out),
+        [cmd, dir, out, rest @ ..] if cmd == "pack-all" => rebuild::pack_all(dir, out, rest),
+        [cmd, path, dir, rest @ ..] if cmd == "rebuild" => rebuild::rebuild(path, dir, rest),
         _ => Err(USAGE.to_string()),
     };
     match result {
