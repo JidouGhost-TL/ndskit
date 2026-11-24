@@ -1,0 +1,20 @@
+[package]
+name = "nds-narc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "NITRO-System archives (NARC): parse, list, extract, byte-identical repack and build"
+
+[dependencies]
+nds-nitro.workspace = true
+nds-fs.workspace = true
+formatkit-core.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+nds-compress.workspace = true
+nds-banner.workspace = true
+nds-rom.workspace = true
+sha2.workspace = true

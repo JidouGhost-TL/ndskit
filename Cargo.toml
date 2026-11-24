@@ -5,6 +5,8 @@ members = [
     "crates/nds-compress",
     "crates/nds-fs",
     "crates/nds-nitro",
+    "crates/nds-narc",
+    "crates/nds-banner",
     "crates/ndskit",
     "crates/ndskit-cli",
 ]
@@ -29,5 +31,7 @@ nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
 nds-compress = { path = "crates/nds-compress", version = "=0.1.0" }
 nds-fs = { path = "crates/nds-fs", version = "=0.1.0" }
 nds-nitro = { path = "crates/nds-nitro", version = "=0.1.0" }
+nds-narc = { path = "crates/nds-narc", version = "=0.1.0" }
+nds-banner = { path = "crates/nds-banner", version = "=0.1.0" }
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }
 
