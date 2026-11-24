@@ -161,6 +161,9 @@ impl Digest for BmgSubject {
         if b.declared_size as usize != bytes.len() {
             coverage.insert("header:size-differs".into());
         }
+        if b.missing_tail > 0 {
+            coverage.insert("framing:fli1-padding-not-stored".into());
+        }
         if !roundtrip_ok {
             coverage.insert("roundtrip:differs".into());
         }
