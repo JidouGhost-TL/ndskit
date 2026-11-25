@@ -203,7 +203,10 @@ fn encode(
                     .iter()
                     .any(|(_, v)| v.as_ref().is_ok_and(|v| pad(v.clone()) == stored))
                 {
-                    if let Some(m) = compress::lz::min_distance_used(stored).filter(|&m| m > 2) {
+                    // A stream without copies (data shorter than the encoder's minimum)
+                    // is probed at the largest distance.
+                    let m = compress::lz::min_distance_used(stored).unwrap_or(4096);
+                    if m > 2 {
                         for tie in [compress::lz::Tie::Nearest, compress::lz::Tie::Farthest] {
                             let r = compress::lz::Rules {
                                 min_distance: m,
