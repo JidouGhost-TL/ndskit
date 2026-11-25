@@ -168,6 +168,23 @@ fn encode(
                 }
             }
             "zlib" => variants.push(("default".into(), Ok(formatkit_codec::zlib_compress(data)))),
+            "huff4" | "huff8" => {
+                let w = if method == "huff4" {
+                    compress::huffman::Width::Bits4
+                } else {
+                    compress::huffman::Width::Bits8
+                };
+                variants.push((
+                    "shipped".into(),
+                    compress::huffman::encode(data, w)
+                        .ok_or_else(|| "huffman: no shipped-rule layout".to_string()),
+                ));
+                let tag = w.tag();
+                variants.push((
+                    "default".into(),
+                    compress::encode(tag, data).map_err(|e| e.to_string()),
+                ));
+            }
             "lz10" => {
                 for r in compress::lz::Rules::ALL {
                     variants.push((
