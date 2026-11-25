@@ -211,8 +211,12 @@ fn encode(
 }
 
 /// Backward encoder rule sets, tried in order.
-const BACKWARD_RULES: [(&str, backward::EncodeRules); 2] = [
+const BACKWARD_RULES: [(&str, backward::EncodeRules); 3] = [
     ("shipped", backward::EncodeRules::SHIPPED),
+    (
+        "shipped-most-saving",
+        backward::EncodeRules::SHIPPED_MOST_SAVING,
+    ),
     ("default", backward::EncodeRules::DEFAULT),
 ];
 

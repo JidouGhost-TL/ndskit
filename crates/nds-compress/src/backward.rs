@@ -363,11 +363,28 @@ pub struct EncodeRules {
     pub overlap: bool,
     /// Candidates examined per position (`None`: every one in the window).
     pub chain: Option<usize>,
-    /// Where the packed part starts when several token boundaries give the same
-    /// smallest stored size: `true` packs the whole image when that is one of them, and
-    /// otherwise keeps the boundary with the fewest tokens (the longest raw prefix);
-    /// `false` always keeps the one with the most tokens.
-    pub earliest_cut: bool,
+    /// Which token boundary the packed part ends at (where the raw prefix begins).
+    pub cut: Cut,
+}
+
+/// How an encoder chooses the boundary between the raw prefix and the packed part.
+///
+/// The packed part expands in place when its saving (output produced minus stream
+/// bytes consumed) at the cut is at least the saving at every earlier token boundary;
+/// all three choices satisfy that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    /// The boundary with the most saving; among equals, the whole image when it is
+    /// one of them, else the last one (the most tokens).
+    MostSavingLast,
+    /// The boundary with the most saving; among equals, the whole image when it is
+    /// one of them, else the first one (the longest raw prefix).
+    MostSavingFirst,
+    /// The first boundary whose saving exceeds the saving of packing the whole image,
+    /// else the whole image. That boundary is in-place safe by construction (every
+    /// earlier one saves no more than the whole image), but it need not be the one
+    /// with the most saving.
+    FirstBeyondWhole,
 }
 
 impl EncodeRules {
@@ -375,16 +392,23 @@ impl EncodeRules {
     pub const DEFAULT: Self = Self {
         overlap: true,
         chain: Some(128),
-        earliest_cut: false,
+        cut: Cut::MostSavingLast,
     };
     /// The rules of the shipped compressed overlays and static modules we compared
     /// (corpus-derived, see [`encode_with`]): greedy longest match over the whole
     /// window, nearest distance on ties, no copy longer than its distance, and the
-    /// earliest cut.
+    /// first cut that saves more than packing the whole image.
     pub const SHIPPED: Self = Self {
         overlap: false,
         chain: None,
-        earliest_cut: true,
+        cut: Cut::FirstBeyondWhole,
+    };
+    /// [`Self::SHIPPED`]'s token choice with the most-saving cut (first among equals),
+    /// the reading an earlier, smaller sample supported; kept as a fallback rule set.
+    pub const SHIPPED_MOST_SAVING: Self = Self {
+        overlap: false,
+        chain: None,
+        cut: Cut::MostSavingFirst,
     };
 }
 
@@ -398,9 +422,9 @@ pub fn encode(data: &[u8]) -> Option<Vec<u8>> {
 /// [`encode`] under explicit match-selection rules. With [`EncodeRules::SHIPPED`] the
 /// token choice follows our reading of shipped streams (no official description): at
 /// each position the longest match whose length does not exceed its distance, the
-/// nearest such distance on ties, a literal below 3 bytes; the packed part is the whole
-/// image when that expands in place with the most saving, else it starts at the first
-/// token boundary that achieves the most saving.
+/// nearest such distance on ties, a literal below 3 bytes; the packed part ends at the
+/// first token boundary whose saving exceeds that of packing the whole image (the whole
+/// image when there is none). See [`Cut`] for the other cut choices.
 pub fn encode_with(data: &[u8], rules: EncodeRules) -> Option<Vec<u8>> {
     const MIN: usize = 3;
     const MAX_LEN: usize = 18;
@@ -477,22 +501,32 @@ pub fn encode_with(data: &[u8], rules: EncodeRules) -> Option<Vec<u8>> {
         bit += 1;
         marks.push((stream.len(), k));
     }
-    // Longest prefix of tokens that can be expanded in place: at every earlier token
-    // boundary i, output produced since i must cover input consumed since i.
-    let mut best = 0usize;
-    let mut max_gain = 0isize;
-    for (j, &(s, k)) in marks.iter().enumerate() {
-        let gain = k as isize - s as isize;
-        if gain > max_gain || (gain == max_gain && !rules.earliest_cut) {
-            best = j;
-            max_gain = gain;
+    // The cut: a prefix of tokens that expands in place, i.e. at every earlier token
+    // boundary i, output produced since i covers input consumed since i.
+    let gain = |&(s, k): &(usize, usize)| k as isize - s as isize;
+    let last = marks.len() - 1;
+    let best = match rules.cut {
+        Cut::FirstBeyondWhole => {
+            let whole = gain(&marks[last]);
+            (1..last).find(|&j| gain(&marks[j]) > whole).unwrap_or(last)
         }
-    }
-    if let Some(&(s, k)) = marks.last() {
-        if k as isize - s as isize == max_gain {
-            best = marks.len() - 1;
+        Cut::MostSavingFirst | Cut::MostSavingLast => {
+            let mut best = 0usize;
+            let mut max_gain = 0isize;
+            for (j, m) in marks.iter().enumerate() {
+                let g = gain(m);
+                if g > max_gain || (g == max_gain && rules.cut == Cut::MostSavingLast) {
+                    best = j;
+                    max_gain = g;
+                }
+            }
+            if gain(&marks[last]) == max_gain {
+                last
+            } else {
+                best
+            }
         }
-    }
+    };
     let (s, k) = marks[best];
     let raw = n - k;
     let pad = (4 - (raw + s) % 4) % 4;
@@ -726,5 +760,31 @@ mod tests {
             decode_arm9(&arm9, ram, &params, MAX).unwrap().unwrap(),
             module
         );
+    }
+
+    #[test]
+    fn every_cut_rule_expands_in_place() {
+        // An incompressible head ahead of a compressible tail gives a raw prefix; the
+        // cut rules may pick different boundaries, and each must still decode.
+        let mut data: Vec<u8> = (0..3000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        data.extend(samples()[0].iter());
+        let mut sizes = Vec::new();
+        for cut in [
+            Cut::MostSavingLast,
+            Cut::MostSavingFirst,
+            Cut::FirstBeyondWhole,
+        ] {
+            let rules = EncodeRules {
+                cut,
+                ..EncodeRules::SHIPPED
+            };
+            let enc = encode_with(&data, rules).unwrap();
+            assert_eq!(decode(&enc, MAX).unwrap(), data, "{cut:?}");
+            sizes.push(enc.len());
+        }
+        // The most-saving cuts are never larger than the first-beyond-whole cut.
+        assert!(sizes[0] <= sizes[2] && sizes[1] <= sizes[2]);
     }
 }
