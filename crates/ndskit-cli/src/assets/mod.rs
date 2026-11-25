@@ -16,6 +16,7 @@
 //! Errors are recorded per object and never stop the walk.
 
 mod decode;
+mod engine;
 mod legacy;
 mod nspace;
 mod onyx;

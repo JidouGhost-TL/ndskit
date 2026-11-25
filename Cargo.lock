@@ -248,6 +248,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-enginetext"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "nds-text",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-font"
 version = "0.1.0"
 dependencies = [
@@ -412,6 +422,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-sad"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-save"
 version = "0.1.0"
 dependencies = [
@@ -448,6 +467,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-texobj"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "nds-g3d",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-text"
 version = "0.1.0"
 dependencies = [
@@ -469,6 +498,7 @@ version = "0.1.0"
 dependencies = [
  "nds-banner",
  "nds-compress",
+ "nds-enginetext",
  "nds-font",
  "nds-fs",
  "nds-g2d",
@@ -482,9 +512,11 @@ dependencies = [
  "nds-nspace",
  "nds-onyx",
  "nds-rom",
+ "nds-sad",
  "nds-save",
  "nds-snd",
  "nds-snd-wave",
+ "nds-texobj",
  "nds-text",
 ]
 

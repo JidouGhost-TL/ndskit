@@ -203,6 +203,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
             _ => (sig == super::onyx::SCENE_SIG)
                 .then(|| super::onyx::scene(ctx, i, data))
                 .flatten()
+                .or_else(|| super::engine::engine(ctx, i, data))
                 .or_else(|| super::legacy::media(ctx, i, data))
                 .or_else(|| super::text::text(ctx, i, data))
                 .or_else(|| {

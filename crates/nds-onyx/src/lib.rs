@@ -23,6 +23,10 @@
 //! | `MOEG` | [`Geometry`] | `u32 n`, `n` bytes of geometry-engine display list |
 //! | `HSEM` | [`Mesh`] | part count (`u8` or `u32`), per part: geometry name, texture (one or two names), `u32` flags, four `u16` colors, a further name |
 //!
+//! [`sprite`] reads the 2D objects through the same stream: `JBOA` sprite animations
+//! ([`sprite::Aobj`]), `SLBT` tile banks ([`sprite::Tbls`]) and `" PMB"` bitmaps
+//! ([`sprite::Bmp`]).
+//!
 //! [`scene`] reads `SE3B` scene files, which use a NITRO-style header and a chained block
 //! list instead. [`render`] decodes texels to RGBA and [`gltf`] interprets display lists
 //! into glTF binaries.
@@ -37,6 +41,7 @@ pub mod gltf;
 pub mod json;
 pub mod render;
 pub mod scene;
+pub mod sprite;
 
 /// Errors from parsing an object.
 #[derive(Debug, Clone, PartialEq, Eq)]
