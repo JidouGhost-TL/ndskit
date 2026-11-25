@@ -91,9 +91,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-codec"
-version = "0.1.12"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c361b181e28854548ea7606c8ed8290e444f8b94392bad71d98569229c8b24a7"
+checksum = "96355866c98c192ac274cd6576b204cac3d27b748331301e46f69307a5055a3d"
 dependencies = [
  "formatkit-core",
  "formatkit-pixel",
@@ -103,9 +103,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-core"
-version = "0.1.12"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d31227436d83b9de6a77c99a0407923a5bde0126d78a2b9eed83bf5a73bae9d5"
+checksum = "59dafb92e4c7537910016bb36711bbf5915404eac515c99723db4c5513b1534f"
 dependencies = [
  "sha2",
  "thiserror",
@@ -114,15 +114,15 @@ dependencies = [
 
 [[package]]
 name = "formatkit-corpus"
-version = "0.1.12"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e34fb21ad82838b0dbca3c4bd91efb493f3de59087956de10cea2230acf4d697"
+checksum = "71f2dcebb5c4cd33859e33378118286f78aaf66a101e4b7a1a9a0729c7be5b2b"
 
 [[package]]
 name = "formatkit-corpus-test"
-version = "0.1.12"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8241a2ba3434e3813733f13aa7b2cb973c049c9f4bd79f90f5c3f7f9d9c6946"
+checksum = "95d7b485a12f34e9c0a1df5c2727b1b4aeba5f125bb21e3555f0657003e0986b"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus",
@@ -134,9 +134,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-gltf"
-version = "0.1.12"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d997c94d4b46f85ab1724528c1db9deb1d4f738a3db54512525b66ccff6131ec"
+checksum = "1e5361e0edba9c2cedabf3fdaf672c6e2c5348feaf171ae8cb52afc54b084877"
 dependencies = [
  "formatkit-codec",
  "formatkit-core",
@@ -144,18 +144,18 @@ dependencies = [
 
 [[package]]
 name = "formatkit-layout"
-version = "0.1.12"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f09dad619644ad8bc38bdfee625a0adfe3617bed8e901fb8bfd14ce0e88ea5a2"
+checksum = "f0ff37d829715971d8a495fe178a0d3fc0ff265bb3acddcbcde2b86a8110cce8"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-pixel"
-version = "0.1.12"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fab0b44ae7b1bf3f3da64476d8f8cd7875c65d4ac359990cffb3d6383b942fb6"
+checksum = "a7b478a4dcac73e81f01188657dc753d515b3d87e7c6a1e8a4d85cabc79bf3ed"
 dependencies = [
  "formatkit-core",
 ]
@@ -253,6 +253,7 @@ version = "0.1.0"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "nds-compress",
  "nds-engine-codec",
  "serde_json",
@@ -276,6 +277,7 @@ dependencies = [
  "formatkit-codec",
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "formatkit-pixel",
  "nds-compress",
  "nds-g2d",
@@ -313,6 +315,7 @@ version = "0.1.0"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "nds-rom",
  "serde_json",
 ]
@@ -430,6 +433,7 @@ version = "0.1.0"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "nds-g3d",
  "serde_json",
 ]
@@ -471,6 +475,7 @@ version = "0.1.0"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "serde_json",
 ]
 
@@ -494,6 +499,7 @@ dependencies = [
  "formatkit-codec",
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "nds-compress",
  "nds-fs",
  "nds-nitro",
@@ -507,6 +513,7 @@ version = "0.1.0"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "nds-g3d",
  "serde_json",
 ]
@@ -518,6 +525,7 @@ dependencies = [
  "formatkit-codec",
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "nds-compress",
  "nds-font",
  "nds-fs",

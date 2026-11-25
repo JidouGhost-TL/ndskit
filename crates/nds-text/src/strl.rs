@@ -14,9 +14,24 @@
 use crate::encoding::TextEncoding;
 use crate::message::{Codec, Message, TagStyle};
 use formatkit_core::{Error, Result};
+use formatkit_layout::{
+    pack_fixed_record_table, parse_fixed_record_table_counted, FixedRecordInput,
+    FixedRecordTableSpec, IntFieldSpec, OffsetBase, PackPolicy, SizeMode, TableTermination,
+};
 
 pub const HEADER_SIZE: usize = 0x90;
 const MAX_RECORDS: usize = 1 << 20;
+
+const STRL_SPEC: FixedRecordTableSpec = FixedRecordTableSpec::new(
+    16,
+    HEADER_SIZE,
+    MAX_RECORDS,
+    Some(IntFieldSpec::u32_le(8)),
+    SizeMode::Stored(IntFieldSpec::u32_le(4)),
+    TableTermination::Counted(0),
+)
+.with_offset_base(OffsetBase::TableEnd)
+.with_key_field(IntFieldSpec::u32_le(0));
 
 /// One record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,27 +89,31 @@ impl Strl {
                 value: pool as u64,
             });
         }
+        let rows = parse_fixed_record_table_counted(d, &STRL_SPEC, n)
+            .map_err(|e| Error::Malformed(format!("STRL: {e}")))?;
         let codec = Codec::new(TextEncoding::Utf16Le, TagStyle::None);
         let mut expect = 0usize;
         let mut records = Vec::with_capacity(n);
-        for i in 0..n {
-            let r = HEADER_SIZE + 16 * i;
-            let (id, size, off, extra) = (
-                u32_at(d, r)?,
-                u32_at(d, r + 4)? as usize,
-                u32_at(d, r + 8)? as usize,
-                u32_at(d, r + 12)?,
-            );
-            if off != expect || size < 2 || size % 2 != 0 {
+        for row in rows {
+            let id = row.key.unwrap_or(0) as u32;
+            let size = row.size as usize;
+            let off = (row.offset as usize) - pool;
+            let extra = u32_at(d, row.record_offset + 12)?;
+            if off != expect || size < 2 || !size.is_multiple_of(2) {
                 return Err(Error::Malformed(format!(
-                    "record {i}: offset {off:#x} size {size:#x} (expected offset {expect:#x})"
+                    "record {}: offset {off:#x} size {size:#x} (expected offset {expect:#x})",
+                    row.index
                 )));
             }
-            let s = d
-                .get(pool + off..pool + off + size)
-                .ok_or(Error::Malformed(format!("record {i}: string outside file")))?;
+            let s = row.payload(d).ok_or(Error::Malformed(format!(
+                "record {}: string outside file",
+                row.index
+            )))?;
             if s[size - 2..] != [0, 0] {
-                return Err(Error::Malformed(format!("record {i}: no terminator")));
+                return Err(Error::Malformed(format!(
+                    "record {}: no terminator",
+                    row.index
+                )));
             }
             records.push(Record {
                 id,
@@ -117,22 +136,38 @@ impl Strl {
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let codec = Codec::new(TextEncoding::Utf16Le, TagStyle::None);
         let n = self.records.len();
-        let mut out = self.header.clone();
-        out.resize(HEADER_SIZE, 0);
-        out[0x28..0x2C].copy_from_slice(&(n as u32).to_le_bytes());
-        out[0x48..0x4C].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes());
-        out[0x68..0x6C].copy_from_slice(&((HEADER_SIZE + 16 * n) as u32).to_le_bytes());
-        let mut pool = Vec::new();
-        for r in &self.records {
-            let s = codec.encode_terminated(&r.text)?;
-            out.extend_from_slice(&r.id.to_le_bytes());
-            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
-            out.extend_from_slice(&(pool.len() as u32).to_le_bytes());
-            out.extend_from_slice(&r.extra.to_le_bytes());
-            pool.extend(s);
-        }
-        out.extend(pool);
-        Ok(out)
+        let mut header = self.header.clone();
+        header.resize(HEADER_SIZE, 0);
+        header[0x28..0x2C].copy_from_slice(&(n as u32).to_le_bytes());
+        header[0x48..0x4C].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes());
+        header[0x68..0x6C].copy_from_slice(&((HEADER_SIZE + 16 * n) as u32).to_le_bytes());
+        let encoded: Vec<Vec<u8>> = self
+            .records
+            .iter()
+            .map(|r| codec.encode_terminated(&r.text))
+            .collect::<Result<_>>()?;
+        let templates: Vec<[u8; 16]> = self
+            .records
+            .iter()
+            .map(|r| {
+                let mut t = [0u8; 16];
+                t[12..16].copy_from_slice(&r.extra.to_le_bytes());
+                t
+            })
+            .collect();
+        let inputs: Vec<FixedRecordInput<'_>> = self
+            .records
+            .iter()
+            .enumerate()
+            .map(|(i, r)| FixedRecordInput {
+                name: None,
+                key: Some(u64::from(r.id)),
+                payload: encoded[i].as_slice(),
+                record_template: Some(templates[i].as_slice()),
+            })
+            .collect();
+        pack_fixed_record_table(&STRL_SPEC, &PackPolicy::TIGHT, &header, &inputs)
+            .map_err(|e| Error::Malformed(format!("STRL pack: {e}")))
     }
 
     /// Language hash from the header.

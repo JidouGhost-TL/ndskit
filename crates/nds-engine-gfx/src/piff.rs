@@ -29,6 +29,7 @@
 //! `SPRBMPOOL` 1D characters with `PALETTEPOOL`/`PALETTE256POOL` palettes).
 
 use formatkit_core::Image;
+use formatkit_layout::{iter_chunk_stream, ChunkSizeMode, ChunkStreamSpec, IntFieldSpec};
 
 use crate::error::{field, Error, Result};
 use crate::rd::{u32_at, Rd};
@@ -102,11 +103,27 @@ impl Piff {
         if &r.tag()? != b"RBHF" {
             return Err(field("form type", 0u32));
         }
+        const PIFF_CHUNKS_SPEC: ChunkStreamSpec = ChunkStreamSpec {
+            start_offset: 12,
+            header_size: 8,
+            tag_offset: 0,
+            tag_len: 4,
+            size_field: IntFieldSpec::u32_le(4),
+            size_mode: ChunkSizeMode::PayloadOnly,
+            alignment: 1,
+            terminator_tag: None,
+            require_eof_closure: true,
+            max_chunks: 65_536,
+        };
         let mut chunks = Vec::new();
-        while r.remaining() > 0 {
-            let k = r.tag()?;
-            let n = r.u32()? as usize;
-            let p = r.take(n)?;
+        for chunk in iter_chunk_stream(d, &PIFF_CHUNKS_SPEC)
+            .map_err(|e| Error::Decode(format!("PIFF: {e}")))?
+        {
+            let chunk = chunk.map_err(|e| Error::Decode(format!("PIFF: {e}")))?;
+            let k: [u8; 4] = chunk.tag.try_into().unwrap();
+            let p = chunk
+                .payload(d)
+                .ok_or_else(|| Error::Decode("PIFF: chunk payload out of bounds".into()))?;
             chunks.push(Self::chunk(&k, p, chunks.is_empty())?);
         }
         let f = Self { chunks };

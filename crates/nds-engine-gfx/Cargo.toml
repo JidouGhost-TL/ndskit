@@ -9,6 +9,7 @@ description = "Engine-specific image and data files found on Nintendo DS cartrid
 
 [dependencies]
 formatkit-core.workspace = true
+formatkit-layout.workspace = true
 formatkit-pixel.workspace = true
 formatkit-codec.workspace = true
 serde_json.workspace = true

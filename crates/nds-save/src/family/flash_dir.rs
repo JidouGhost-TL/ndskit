@@ -22,6 +22,10 @@
 //!   "alloc_unit"}`.
 
 use formatkit_core::{bytes_at, u32_at, Error, Result};
+use formatkit_layout::{
+    parse_fixed_record_table_metadata, FixedRecordTableSpec, IntFieldSpec, NameEncoding,
+    NameFieldSpec, SizeMode, TableTermination,
+};
 use serde_json::Value as Json;
 
 use super::{req, req_arr, signature_bytes, Gaps};
@@ -156,19 +160,32 @@ impl FlashDirectory {
         if count > l.max_entries() {
             return None;
         }
-        let mut out = Vec::with_capacity(count);
-        for i in 0..count {
-            let at = sb + ENTRIES + i * ENTRY;
-            let raw = &data[at..at + NAME];
-            let end = raw.iter().position(|&b| b == 0).unwrap_or(NAME);
-            let alloc = u32_at(data, at + 28).ok()?;
-            out.push(Entry {
-                at,
-                name: raw[..end].iter().map(|&b| char::from(b)).collect(),
-                used: u32_at(data, at + 16).ok()? as usize,
-                data: (alloc & 0xFFFF) as usize * l.alloc_unit,
-            });
-        }
+        let spec = FixedRecordTableSpec::new(
+            ENTRY,
+            sb + ENTRIES,
+            l.max_entries(),
+            Some(IntFieldSpec::u32_le(28).masked(0, 0xFFFF)),
+            SizeMode::Stored(IntFieldSpec::u32_le(16)),
+            TableTermination::Counted(count),
+        )
+        .with_name_field(NameFieldSpec::new(0, NAME, NameEncoding::NulTerminated))
+        .with_offset_unit(l.alloc_unit as u64);
+        let rows = parse_fixed_record_table_metadata(data, &spec, u64::MAX).ok()?;
+        let out = rows
+            .into_iter()
+            .map(|row| Entry {
+                at: row.record_offset,
+                name: row
+                    .name
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|&b| char::from(b))
+                    .collect(),
+                used: row.size as usize,
+                data: row.offset as usize,
+            })
+            .collect();
         Some(out)
     }
 

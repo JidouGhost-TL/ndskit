@@ -49,6 +49,10 @@
 
 use std::fmt;
 
+use formatkit_layout::{
+    pack_fixed_record_table, parse_fixed_record_table, FixedRecordInput, FixedRecordTableSpec,
+    IntFieldSpec, LayoutError, OffsetBase, PackPolicy, SizeMode, TableTermination,
+};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,25 +170,40 @@ impl TextureObject {
         if s_size > 7 || t_size > 7 {
             return Err(bad("TextureObject: size code above 7"));
         }
+        const OBJECT_SLOTS_SPEC: FixedRecordTableSpec = FixedRecordTableSpec::new(
+            8,
+            0x30,
+            SLOTS,
+            Some(IntFieldSpec::u32_le(4)),
+            SizeMode::Stored(IntFieldSpec::u32_le(0)),
+            TableTermination::Counted(SLOTS),
+        )
+        .with_skip_empty_zero(true);
+        let rows = parse_fixed_record_table(d, &OBJECT_SLOTS_SPEC).map_err(|err| match err {
+            LayoutError::OutOfBounds {
+                offset,
+                size,
+                data_len,
+                ..
+            } => TexError::Truncated {
+                what: "slot data",
+                need: (offset + size) as usize,
+                have: data_len as usize,
+            },
+            other => bad(format!("TextureObject: {other}")),
+        })?;
         let mut pos = OBJECT_HEADER;
         let mut slot: [Option<Vec<u8>>; SLOTS] = Default::default();
-        for (i, s) in slot.iter_mut().enumerate() {
-            let size = f(0x30 + 8 * i)? as usize;
-            let off = f(0x34 + 8 * i)? as usize;
-            if size == 0 && off == 0 {
-                continue;
-            }
+        for row in rows {
+            let off = row.offset as usize;
+            let size = row.size as usize;
             if off != pos {
                 return Err(bad(format!(
-                    "TextureObject: slot {i} at 0x{off:x}, expected 0x{pos:x}"
+                    "TextureObject: slot {} at 0x{off:x}, expected 0x{pos:x}",
+                    row.index
                 )));
             }
-            let b = d.get(off..off + size).ok_or(TexError::Truncated {
-                what: "slot data",
-                need: off + size,
-                have: d.len(),
-            })?;
-            *s = Some(b.to_vec());
+            slot[row.index] = Some(row.payload(d).unwrap_or(&[]).to_vec());
             pos = off + size;
         }
         if pos != d.len() {
@@ -358,21 +377,40 @@ impl Container {
         if pad.iter().any(|&b| b != 0) {
             return Err(bad("container: table padding is not zero"));
         }
+        let spec = FixedRecordTableSpec::new(
+            8,
+            0x20,
+            n,
+            Some(IntFieldSpec::u32_le(0)),
+            SizeMode::Stored(IntFieldSpec::u32_le(4)),
+            TableTermination::Counted(n),
+        )
+        .with_offset_base(OffsetBase::Fixed(base as u64));
+        let rows = parse_fixed_record_table(d, &spec).map_err(|err| match err {
+            LayoutError::OutOfBounds {
+                offset,
+                size,
+                data_len,
+                ..
+            } => TexError::Truncated {
+                what: "member",
+                need: (offset + size) as usize,
+                have: data_len as usize,
+            },
+            other => bad(format!("container: {other}")),
+        })?;
         let mut pos = 0usize;
         let mut members = Vec::with_capacity(n);
-        for i in 0..n {
-            let off = f(0x20 + 8 * i)? as usize;
-            let size = f(0x24 + 8 * i)? as usize;
+        for row in rows {
+            let off = (row.offset as usize) - base;
+            let size = row.size as usize;
             if off != pos {
-                return Err(bad(format!("container: member {i} is not contiguous")));
+                return Err(bad(format!(
+                    "container: member {} is not contiguous",
+                    row.index
+                )));
             }
-            let b = d
-                .get(base + off..base + off + size)
-                .ok_or(TexError::Truncated {
-                    what: "member",
-                    need: base + off + size,
-                    have: d.len(),
-                })?;
+            let b = row.payload(d).unwrap_or(&[]);
             members.push(if class_name(b) == Some(OBJECT_NAME) {
                 Member::Object(TextureObject::parse(b)?)
             } else {
@@ -402,18 +440,33 @@ impl Container {
                 (t, 0x20 + t)
             }
         };
-        let mut out = name16(&self.name).to_vec();
+        let mut header = name16(&self.name).to_vec();
         for v in [n, base, table, 0] {
-            out.extend_from_slice(&(v as u32).to_le_bytes());
+            header.extend_from_slice(&(v as u32).to_le_bytes());
         }
-        let mut pos = 0usize;
-        for b in &bodies {
-            out.extend_from_slice(&(pos as u32).to_le_bytes());
-            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-            pos += b.len();
+        let spec = FixedRecordTableSpec::new(
+            8,
+            0x20,
+            n,
+            Some(IntFieldSpec::u32_le(0)),
+            SizeMode::Stored(IntFieldSpec::u32_le(4)),
+            TableTermination::Counted(n),
+        )
+        .with_offset_base(OffsetBase::Fixed(base as u64));
+        let inputs: Vec<FixedRecordInput<'_>> = bodies
+            .iter()
+            .map(|b| FixedRecordInput {
+                name: None,
+                key: None,
+                payload: b.as_slice(),
+                record_template: None,
+            })
+            .collect();
+        let mut out = pack_fixed_record_table(&spec, &PackPolicy::TIGHT, &header, &inputs)
+            .expect("container fits in u32");
+        if out.len() < base {
+            out.resize(base, 0);
         }
-        out.resize(base, 0);
-        bodies.iter().for_each(|b| out.extend_from_slice(b));
         out.resize(out.len() + self.tail, 0);
         out
     }

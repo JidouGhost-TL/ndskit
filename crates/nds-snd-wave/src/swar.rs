@@ -9,6 +9,10 @@
 //! of the offset table to `fileSize`; [`Swar::parse`] requires that layout so that
 //! [`Swar::to_bytes`] can rebuild the table exactly.
 
+use formatkit_core::Endian;
+use formatkit_layout::{
+    parse_counted_offset_array_with_count, CountedOffsetArraySpec, IntWidth, OffsetBase,
+};
 use nds_nitro::{NitroFile, Signature};
 
 use crate::wave::WaveData;
@@ -60,17 +64,33 @@ impl Swar {
         let count = count as usize;
         let table_end = TABLE_OFFSET + 4 * count;
         crate::need("SWAR offset table", bytes, table_end)?;
+        const SWAR_TOC_SPEC: CountedOffsetArraySpec = CountedOffsetArraySpec {
+            array_offset: TABLE_OFFSET,
+            count: 0,
+            count_adjust: 0,
+            entry_width: IntWidth::U32,
+            endian: Endian::Little,
+            offset_base: OffsetBase::Absolute,
+            offset_unit: 1,
+            trailing_zero_trim: false,
+            has_eof_sentinel: false,
+            require_monotonic: true,
+            max_entries: MAX_WAVES as usize,
+        };
+        let spans = parse_counted_offset_array_with_count(bytes, &SWAR_TOC_SPEC, count)
+            .map_err(|e| WaveError::Inconsistent(format!("SWAR offset table: {e}")))?;
         let mut waves = Vec::with_capacity(count);
         let mut pos = table_end;
-        for i in 0..count {
-            let off = u32_at(bytes, TABLE_OFFSET + 4 * i) as usize;
+        for span in spans {
+            let off = span.offset as usize;
             if off != pos {
                 return Err(WaveError::Inconsistent(format!(
-                    "wave {i} at {off:#x}, expected {pos:#x} (waves must follow the table in order)"
+                    "wave {} at {off:#x}, expected {pos:#x} (waves must follow the table in order)",
+                    span.index
                 )));
             }
             let (w, len) = WaveData::parse(&bytes[off..])
-                .map_err(|e| WaveError::Inconsistent(format!("wave {i}: {e}")))?;
+                .map_err(|e| WaveError::Inconsistent(format!("wave {}: {e}", span.index)))?;
             pos += len;
             waves.push(w);
         }

@@ -26,6 +26,11 @@
 
 use std::fmt;
 
+use formatkit_core::Endian;
+use formatkit_layout::{
+    pack_counted_offset_array, parse_counted_offset_array_with_count, CountedOffsetArraySpec,
+    IntWidth, OffsetBase, PackPolicy,
+};
 use nds_g3d::TexSet;
 
 pub const SIGNATURE: [u8; 4] = *b"BDL0";
@@ -281,20 +286,31 @@ impl ModelFile {
         if n == 0 {
             return bad("empty model set");
         }
-        let offs: Vec<usize> = (0..n)
-            .map(|i| u32_at(s, 4 + 4 * i).map(|v| v as usize))
-            .collect::<Result<_>>()?;
-        if offs[0] != 4 + 4 * n {
+        const MODEL_SET_SPEC: CountedOffsetArraySpec = CountedOffsetArraySpec {
+            array_offset: 4,
+            count: 0,
+            count_adjust: 0,
+            entry_width: IntWidth::U32,
+            endian: Endian::Little,
+            offset_base: OffsetBase::Absolute,
+            offset_unit: 1,
+            trailing_zero_trim: false,
+            has_eof_sentinel: false,
+            require_monotonic: true,
+            max_entries: u16::MAX as usize,
+        };
+        let spans = parse_counted_offset_array_with_count(s, &MODEL_SET_SPEC, n)
+            .map_err(|e| Error(format!("model set: {e}")))?;
+        if spans[0].offset as usize != 4 + 4 * n {
             return bad("first model offset");
         }
         let mut models = Vec::with_capacity(n);
-        for i in 0..n {
-            let end = offs.get(i + 1).copied().unwrap_or(s.len());
-            if end <= offs[i] || end > s.len() {
-                return bad(format!("model {i} offsets out of order"));
+        for span in spans {
+            if span.size == 0 {
+                return bad(format!("model {} offsets out of order", span.index));
             }
             models.push(Model {
-                data: s[offs[i]..end].to_vec(),
+                data: span.slice(s).unwrap_or(&[]).to_vec(),
             });
         }
         Ok(Self {
@@ -307,17 +323,25 @@ impl ModelFile {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut set = Vec::new();
-        set.extend_from_slice(&(self.models.len() as u16).to_le_bytes());
-        set.extend_from_slice(&self.set_pad.to_le_bytes());
-        let mut o = 4 + 4 * self.models.len();
-        for m in &self.models {
-            set.extend_from_slice(&(o as u32).to_le_bytes());
-            o += m.data.len();
-        }
-        for m in &self.models {
-            set.extend_from_slice(&m.data);
-        }
+        let mut set_header = [0u8; 4];
+        set_header[..2].copy_from_slice(&(self.models.len() as u16).to_le_bytes());
+        set_header[2..4].copy_from_slice(&self.set_pad.to_le_bytes());
+        let set_spec = CountedOffsetArraySpec {
+            array_offset: 4,
+            count: self.models.len(),
+            count_adjust: 0,
+            entry_width: IntWidth::U32,
+            endian: Endian::Little,
+            offset_base: OffsetBase::Absolute,
+            offset_unit: 1,
+            trailing_zero_trim: false,
+            has_eof_sentinel: false,
+            require_monotonic: true,
+            max_entries: u16::MAX as usize,
+        };
+        let payloads: Vec<&[u8]> = self.models.iter().map(|m| m.data.as_slice()).collect();
+        let set = pack_counted_offset_array(&set_spec, &PackPolicy::TIGHT, &set_header, &payloads)
+            .expect("BDL0 model set fits in u32");
         let tex = self.textures.as_ref().map(Textures::bytes);
         let size = HEADER + set.len() + tex.as_ref().map_or(0, Vec::len);
         let mut out = Vec::with_capacity(size);

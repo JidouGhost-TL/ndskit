@@ -27,9 +27,22 @@
 //! file ends zero-filled to 32 bytes.
 
 use crate::{align, err, u32le, Member, Result};
+use formatkit_layout::{
+    pack_fixed_record_table, parse_fixed_record_table, FixedRecordInput, FixedRecordTableSpec,
+    IntFieldSpec, PackPolicy, SizeMode, TableTermination,
+};
 
 pub const MAGIC: &[u8; 4] = b"KAPH";
 pub const SLOTS: usize = 8;
+
+const SIZED_SPEC: FixedRecordTableSpec = FixedRecordTableSpec::new(
+    4,
+    0x18,
+    SLOTS,
+    Some(IntFieldSpec::u32_le(0)),
+    SizeMode::CumulativeFrom(0x58),
+    TableTermination::Counted(SLOTS),
+);
 
 /// A sized-layout pack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,20 +78,17 @@ impl Kaph {
             return err("KAPH: bad magic");
         }
         if data.len() >= 0x58 && data[0x38..0x58].iter().all(|&b| b == 0) {
-            let sizes: Vec<usize> = (0..SLOTS)
-                .map(|k| u32le(data, 0x18 + 4 * k).map(|v| v as usize))
-                .collect::<Result<_>>()?;
-            if sizes.iter().try_fold(0x58usize, |a, &s| a.checked_add(s)) == Some(data.len()) {
-                let mut slots: [Vec<u8>; SLOTS] = Default::default();
-                let mut p = 0x58;
-                for (k, &s) in sizes.iter().enumerate() {
-                    slots[k] = data[p..p + s].to_vec();
-                    p += s;
+            if let Ok(rows) = parse_fixed_record_table(data, &SIZED_SPEC) {
+                if rows.last().and_then(|r| r.end()) == Some(data.len() as u64) {
+                    let mut slots: [Vec<u8>; SLOTS] = Default::default();
+                    for row in rows {
+                        slots[row.index] = row.payload(data).unwrap_or(&[]).to_vec();
+                    }
+                    return Ok(Self::Sized(SizedPack {
+                        counts: data[8..0x18].try_into().unwrap(),
+                        slots,
+                    }));
                 }
-                return Ok(Self::Sized(SizedPack {
-                    counts: data[8..0x18].try_into().unwrap(),
-                    slots,
-                }));
             }
         }
         IndexedPack::parse(data).map(Self::Indexed)
@@ -94,17 +104,21 @@ impl Kaph {
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             Self::Sized(s) => {
-                let mut v = MAGIC.to_vec();
-                v.extend_from_slice(&[0; 4]);
-                v.extend_from_slice(&s.counts);
-                for d in &s.slots {
-                    v.extend_from_slice(&(d.len() as u32).to_le_bytes());
-                }
-                v.extend_from_slice(&[0; 32]);
-                for d in &s.slots {
-                    v.extend_from_slice(d);
-                }
-                v
+                let mut header = [0u8; 0x18];
+                header[..4].copy_from_slice(MAGIC);
+                header[8..0x18].copy_from_slice(&s.counts);
+                let inputs: Vec<FixedRecordInput<'_>> = s
+                    .slots
+                    .iter()
+                    .map(|d| FixedRecordInput {
+                        name: None,
+                        key: None,
+                        payload: d.as_slice(),
+                        record_template: None,
+                    })
+                    .collect();
+                pack_fixed_record_table(&SIZED_SPEC, &PackPolicy::TIGHT, &header, &inputs)
+                    .expect("KAPH sized pack fits in u32")
             }
             Self::Indexed(x) => x.layout_bytes().0,
         }

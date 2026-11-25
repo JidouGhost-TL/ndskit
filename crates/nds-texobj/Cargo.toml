@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Name-tagged texture objects found on Nintendo DS cartridges: TextureObject (GX texels with palettes) and the TexturePack / TextureData containers"
 
 [dependencies]
+formatkit-layout.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

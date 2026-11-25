@@ -19,9 +19,23 @@
 //! zero-padded to 4 bytes, and the file ends with the last one's padding.
 
 use crate::{align, err, u16le, u32le, Member, Result};
+use formatkit_layout::{
+    parse_fixed_record_table_counted, FixedRecordTableSpec, IntFieldSpec, SizeMode,
+    TableTermination,
+};
 use nds_engine_codec::xap_lz;
 
 pub const MAGIC: &[u8; 4] = b"XapA";
+
+const XAPA_SPEC: FixedRecordTableSpec = FixedRecordTableSpec::new(
+    16,
+    0x10,
+    u16::MAX as usize,
+    Some(IntFieldSpec::u32_le(12)),
+    SizeMode::Stored(IntFieldSpec::u32_le(4)),
+    TableTermination::Counted(0),
+)
+.with_key_field(IntFieldSpec::u32_le(8));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XapEntry {
@@ -85,23 +99,21 @@ impl Xapa {
                 p += end + 1;
             }
         }
+        let rows = parse_fixed_record_table_counted(data, &XAPA_SPEC, n)
+            .map_err(|e| crate::ArchiveError(format!("XapA: {e}")))?;
         let mut entries = Vec::with_capacity(n);
-        for (i, name) in names.into_iter().enumerate() {
-            let e = 0x10 + 16 * i;
-            let tag: [u8; 4] = data
-                .get(e..e + 4)
-                .ok_or_else(|| crate::ArchiveError("XapA: entry table past the end".into()))?
+        for (row, name) in rows.into_iter().zip(names) {
+            let tag: [u8; 4] = data[row.record_offset..row.record_offset + 4]
                 .try_into()
                 .unwrap();
-            let stored = u32le(data, e + 4)? as usize;
-            let decoded_size = u32le(data, e + 8)?;
-            let off = u32le(data, e + 12)? as usize;
-            let d = data
-                .get(off..off.saturating_add(stored))
-                .ok_or_else(|| crate::ArchiveError(format!("XapA: member {i} past the end")))?;
+            let decoded_size = row.key.unwrap_or(0) as u32;
+            let stored = row
+                .payload(data)
+                .ok_or_else(|| crate::ArchiveError(format!("XapA: member {} past the end", row.index)))?
+                .to_vec();
             let x = XapEntry {
                 tag,
-                stored: d.to_vec(),
+                stored,
                 decoded_size,
                 name,
             };

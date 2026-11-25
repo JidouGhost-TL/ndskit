@@ -10,6 +10,10 @@
 
 use crate::FsError;
 use formatkit_core::u32_at;
+use formatkit_layout::{
+    parse_fixed_record_table_metadata, FixedRecordTableSpec, IntFieldSpec, LayoutError, SizeMode,
+    TableTermination,
+};
 
 /// Bytes per FAT record.
 pub const FAT_ENTRY_LEN: usize = 8;
@@ -48,6 +52,15 @@ pub struct Fat {
     pub entries: Vec<FatEntry>,
 }
 
+const FAT_SPEC: FixedRecordTableSpec = FixedRecordTableSpec::new(
+    FAT_ENTRY_LEN,
+    0,
+    MAX_FILES,
+    Some(IntFieldSpec::u32_le(0)),
+    SizeMode::EndOffset(IntFieldSpec::u32_le(4)),
+    TableTermination::Eof,
+);
+
 impl Fat {
     /// Parse a FAT from its table bytes, checking every entry lies inside an image of
     /// `image_len` bytes.
@@ -65,24 +78,29 @@ impl Fat {
                 format!("{count} entries exceed the 0xF000 file-id space"),
             ));
         }
-        // `count` is bounded by the table, which is bounded by the image.
-        let mut entries = Vec::with_capacity(count);
-        for id in 0..count {
-            let off = id * FAT_ENTRY_LEN;
-            let entry = FatEntry {
-                start: u32_at(table, off)?,
-                end: u32_at(table, off + 4)?,
-            };
-            if entry.end < entry.start || entry.end as usize > image_len {
-                return Err(FsError::FileOutOfBounds {
-                    id: id as u16,
-                    start: entry.start,
-                    end: entry.end,
-                    image_len,
-                });
-            }
-            entries.push(entry);
-        }
+        let rows = parse_fixed_record_table_metadata(table, &FAT_SPEC, image_len as u64).map_err(
+            |err| match err {
+                LayoutError::OutOfBounds { index, .. } => {
+                    let off = index * FAT_ENTRY_LEN;
+                    let start = u32_at(table, off).unwrap_or(0);
+                    let end = u32_at(table, off + 4).unwrap_or(0);
+                    FsError::FileOutOfBounds {
+                        id: index as u16,
+                        start,
+                        end,
+                        image_len,
+                    }
+                }
+                other => FsError::malformed("FAT", other.to_string()),
+            },
+        )?;
+        let entries = rows
+            .into_iter()
+            .map(|r| FatEntry {
+                start: r.offset as u32,
+                end: (r.offset + r.size) as u32,
+            })
+            .collect();
         Ok(Self { entries })
     }
 

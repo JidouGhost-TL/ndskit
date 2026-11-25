@@ -35,7 +35,11 @@
 //! offset, sorted bytewise by name. Data: members in entry order, each zero-padded
 //! to 16.
 
-use crate::{align, err, u16le, u32le, Member, Result};
+use crate::{align, err, u32le, Member, Result};
+use formatkit_layout::{
+    parse_fixed_record_table_counted, FixedRecordTableSpec, IntFieldSpec, NameEncoding,
+    NamePoolSpec, OffsetBase, SizeMode, TableTermination,
+};
 use nds_engine_codec::bpe;
 
 /// The magic.
@@ -243,31 +247,44 @@ impl IndexedArch {
         if u32le(data, 8)? != 0x20 || u32le(data, 0x24)? as usize != n || n > 0xFFFF {
             return err("ARCH: not the indexed layout");
         }
+        let spec = FixedRecordTableSpec::new(
+            16,
+            o_ent,
+            0xFFFF,
+            Some(IntFieldSpec::u32_le(8)),
+            SizeMode::Stored(IntFieldSpec::u32_le(0)),
+            TableTermination::Counted(n),
+        )
+        .with_offset_base(OffsetBase::Fixed(o_data as u64))
+        .with_key_field(IntFieldSpec::u32_le(4))
+        .with_name_pool(NamePoolSpec::new(
+            IntFieldSpec::u16_le(12),
+            OffsetBase::Fixed(0x20),
+            NameEncoding::NulTerminated,
+            4096,
+        ));
+        let rows = parse_fixed_record_table_counted(data, &spec, n)
+            .map_err(|e| crate::ArchiveError(format!("ARCH: {e}")))?;
         let mut entries = Vec::with_capacity(n);
-        for i in 0..n {
-            let e = o_ent + 16 * i;
-            let stored = u32le(data, e)? as usize;
-            let unpacked = u32le(data, e + 4)?;
-            let off = u32le(data, e + 8)? as usize;
-            let name_off = u16le(data, e + 12)? as usize;
-            let flag = *data.get(e + 14).unwrap_or(&0) as i8;
-            let start = 0x20 + name_off;
-            let end = data
-                .get(start..)
-                .and_then(|s| s.iter().position(|&b| b == 0))
-                .ok_or_else(|| crate::ArchiveError(format!("ARCH: name {i} unterminated")))?;
-            let name = data[start..start + end]
+        for row in rows {
+            let name = row
+                .name
+                .as_deref()
+                .unwrap_or(&[])
                 .iter()
                 .map(|&b| b as char)
                 .collect();
-            let at = o_data
-                .checked_add(off)
-                .filter(|&a| a + stored <= data.len())
-                .ok_or_else(|| crate::ArchiveError(format!("ARCH: member {i} past the end")))?;
+            let flag = data[row.record_offset + 14] as i8;
+            let stored = row
+                .payload(data)
+                .ok_or_else(|| {
+                    crate::ArchiveError(format!("ARCH: member {} past the end", row.index))
+                })?
+                .to_vec();
             entries.push(IndexedEntry {
                 name,
-                stored: data[at..at + stored].to_vec(),
-                unpacked,
+                stored,
+                unpacked: row.key.unwrap_or(0) as u32,
                 flag,
             });
         }
