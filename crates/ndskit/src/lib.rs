@@ -3,6 +3,8 @@
 
 pub use nds_banner as banner;
 pub use nds_compress as compress;
+pub use nds_engine_archive as engine_archive;
+pub use nds_engine_codec as engine_codec;
 pub use nds_engine_gfx as engine_gfx;
 pub use nds_enginetext as enginetext;
 pub use nds_font as font;

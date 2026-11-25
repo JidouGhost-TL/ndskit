@@ -248,6 +248,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-engine-archive"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "nds-compress",
+ "nds-engine-codec",
+ "serde_json",
+]
+
+[[package]]
+name = "nds-engine-codec"
+version = "0.1.0"
+dependencies = [
+ "formatkit-codec",
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "nds-compress",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-engine-gfx"
 version = "0.1.0"
 dependencies = [
@@ -511,6 +533,8 @@ version = "0.1.0"
 dependencies = [
  "nds-banner",
  "nds-compress",
+ "nds-engine-archive",
+ "nds-engine-codec",
  "nds-engine-gfx",
  "nds-enginetext",
  "nds-font",
