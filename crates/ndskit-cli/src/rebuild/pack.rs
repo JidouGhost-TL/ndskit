@@ -36,6 +36,8 @@ pub enum Level {
 pub struct Reenc {
     pub format: String,
     pub written: Option<Vec<u8>>,
+    /// The writer reproduced the stored bytes exactly (`written` is then dropped).
+    pub same: bool,
     pub note: Option<String>,
 }
 
@@ -166,20 +168,53 @@ fn encode(
                 }
             }
             "zlib" => variants.push(("default".into(), Ok(formatkit_codec::zlib_compress(data)))),
-            "lz10" => {
-                for r in compress::lz::Rules::ALL {
-                    variants.push((
-                        r.name(),
-                        compress::lz::encode(data, r).map_err(|e| e.to_string()),
-                    ));
-                }
+            "huff4" | "huff8" => {
+                let w = if method == "huff4" {
+                    compress::huffman::Width::Bits4
+                } else {
+                    compress::huffman::Width::Bits8
+                };
+                variants.push((
+                    "shipped".into(),
+                    compress::huffman::encode(data, w)
+                        .ok_or_else(|| "huffman: no shipped-rule layout".to_string()),
+                ));
+                let tag = w.tag();
+                variants.push((
+                    "default".into(),
+                    compress::encode(tag, data).map_err(|e| e.to_string()),
+                ));
             }
-            "lz11" => {
+            "lz10" | "lz11" => {
+                let enc = |r| {
+                    if method == "lz10" {
+                        compress::lz::encode(data, r)
+                    } else {
+                        compress::lz::encode_extended(data, r)
+                    }
+                    .map_err(|e| e.to_string())
+                };
                 for r in compress::lz::Rules::ALL {
-                    variants.push((
-                        r.name(),
-                        compress::lz::encode_extended(data, r).map_err(|e| e.to_string()),
-                    ));
+                    variants.push((r.name(), enc(r)));
+                }
+                // Encoders with a far minimum distance: probe at the stream's own one,
+                // only when the usual rule sets miss.
+                if !variants
+                    .iter()
+                    .any(|(_, v)| v.as_ref().is_ok_and(|v| pad(v.clone()) == stored))
+                {
+                    // A stream without copies (data shorter than the encoder's minimum)
+                    // is probed at the largest distance.
+                    let m = compress::lz::min_distance_used(stored).unwrap_or(4096);
+                    if m > 2 {
+                        for tie in [compress::lz::Tie::Nearest, compress::lz::Tie::Farthest] {
+                            let r = compress::lz::Rules {
+                                min_distance: m,
+                                tie,
+                            };
+                            variants.push((r.name(), enc(r)));
+                        }
+                    }
                 }
             }
             m => {
@@ -209,8 +244,12 @@ fn encode(
 }
 
 /// Backward encoder rule sets, tried in order.
-const BACKWARD_RULES: [(&str, backward::EncodeRules); 2] = [
+const BACKWARD_RULES: [(&str, backward::EncodeRules); 3] = [
     ("shipped", backward::EncodeRules::SHIPPED),
+    (
+        "shipped-most-saving",
+        backward::EncodeRules::SHIPPED_MOST_SAVING,
+    ),
     ("default", backward::EncodeRules::DEFAULT),
 ];
 
@@ -314,6 +353,11 @@ impl<'p> Packer<'p> {
         let st = self.stats.formats.entry(r.format.clone()).or_default();
         st.objects += 1;
         st.bytes_in += data.len() as u64;
+        if r.same {
+            st.bytes_out += data.len() as u64;
+            st.exact += 1;
+            return Ok(data.as_ref().clone());
+        }
         match &r.written {
             Some(w) => {
                 st.bytes_out += w.len() as u64;
