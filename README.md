@@ -28,7 +28,15 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-media` | Middleware media containers: Mobiclip MODS, VX, ADX/AHX, Bink, Ogg, RIFF, NITRO-Composer label files; byte-identical write; metadata catalog; Vorbis/RIFF PCM decode |
 | `nds-text` | Text: MessageEditor message data (byte-identical write, escaped/JSON/PO export and import), offset-table and other text containers, lossless encodings, encoding detector, string-table finder |
 | `nds-save` | Backup-memory saves: container families (block journal, slot records, copy-pair records, CRC-chained blocks, flash directory file system), explicit checksum sites, typed fields from data-file field maps; verify, get/set, fix, byte-identical rewrite |
-| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, font, g3d, g3d_anim, snd, snd_wave, g2d_legacy, media, text, save}`) |
+| `nds-engine-gfx` | Engine-specific image and data files (character, palette, screen, texture and resource containers, wrapped 2D bodies) typed from the retail readers, plus GIF87a/89a; byte-identical write; PNG export |
+| `nds-engine-codec` | Engine compression wrappers in front of game files: strict parse, decode and re-encode, with corpus-measured shipped-byte exactness |
+| `nds-engine-archive` | Engine archive containers: strict parse, extract, byte-identical repack and build from members |
+| `nds-texobj` | Name-tagged texture objects (GX texels with palettes) and their texture-pack containers; layout inferred from the corpus and checked on every file |
+| `nds-enginetext` | Engine text formats: tag-record files with embedded binaries, keyword/string statement manifests, converter label-definition headers, comment-led script text; byte-identical write; UTF-8 export |
+| `nds-sad` | Engine stream audio with the lowercase `sadl` signature: header, data framing and its IMA-ADPCM codecs; WAV export |
+| `nds-onyx` | Serialized resource objects of one 3D engine (palettes, texels, textures, geometry, meshes, scenes, 2D stream objects), version variants chosen by which layout consumes the file |
+| `nds-nspace` | `BDL0` model files of one 3D engine: header, model set, name bindings and the standard `TEX0` texture block |
+| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, g2d_legacy, font, g3d, g3d_anim, snd, snd_wave, media, text, save, engine_gfx, engine_codec, engine_archive, texobj, enginetext, sad, onyx, nspace}`) |
 | `ndskit-cli` | `ndskit` command-line tool |
 
 ## Usage
@@ -46,7 +54,14 @@ cargo run -p ndskit-cli -- assets game.nds out/ --verify   # every asset: assets
 cargo run -p ndskit-cli -- unpack-all game.nds dir/       # manifest.json + parts/ (every layer down to objects)
 cargo run -p ndskit-cli -- pack-all dir/ out.nds --level 2 # rebuild from the parts alone (1: stored, 2: re-encoded)
 cargo run -p ndskit-cli -- rebuild game.nds dir/ --log log.json   # both levels, compared with the input
+cargo run -p ndskit-cli -- text show game.nds /path/msg.bin       # decode one text container (auto-detected)
+cargo run -p ndskit-cli -- text glyphs game.nds /path/font.NFTR 'text'   # which glyphs a string needs
+cargo run -p ndskit-cli -- text patch game.nds out.nds plan.json --report report.json
 ```
+
+Subcommands: `info`, `ls`, `extract`, `dump-static`, `unpack-code`, `decompress-overlay`,
+`assets`, `unpack-all`, `pack-all`, `rebuild`, `text` (`show`, `glyphs`, `patch`) and `save`
+(`info`, `verify`, `get`, `set`, `fix`). `ndskit --help` prints the full usage.
 
 `dump-static` writes the static research layer: header facts and CRC checks, every file with
 its path and extent, and the overlay tables (load slots, mutually-exclusive overlays, and each
@@ -61,7 +76,8 @@ streams (and `.blz` backward-LZ files) expanded, and NARC and SDAT archives recu
 Each object is identified by signature (by extension for the headerless ntexconv
 `.nbf*`/`.ntf*` sets, decoded with `nds-g2d-legacy`'s shape inference) and decoded by its
 crate (NITRO-CHARACTER files through their `LINK` names; middleware media through
-`nds-media`, with WAV for standard codecs; other NITRO-framed files as an exact block
+`nds-media`, with WAV for standard codecs; engine-specific formats and compression wrappers
+through the engine crates, which the walk also expands and recurses into; other NITRO-framed files as an exact block
 model in JSON), with neutral exports under `export/` named after the object path:
 PNG palettes, tilesheets, composed screens, cell and animation-frame atlases, textures and
 font sheets; glTF (`.glb`) models, with joint animations attached to a paired model (or a
@@ -115,9 +131,9 @@ No ROM images are included or distributed. Bring your own dumps.
 
 ## Building
 
-Rust 1.94.1 (pinned via `rust-toolchain.toml`). Requires formatkit 0.1.9 (tagged codecs); until it
-is on crates.io, point Cargo at a local checkout with a `[patch.crates-io]` entry in a local,
-untracked `.cargo/config.toml`.
+Rust 1.94.1 (pinned via `rust-toolchain.toml`). The formatkit crates come from crates.io at the
+exact versions pinned in the workspace `Cargo.toml`; to build against a local formatkit checkout,
+add a `[patch.crates-io]` entry in a local, untracked `.cargo/config.toml`.
 
 ```sh
 cargo test
