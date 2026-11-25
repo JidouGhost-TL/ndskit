@@ -23,7 +23,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use pack::{Level, PackStats, Packer, Reenc};
-use store::{sha256, Parts};
+use store::{read_part, sha256, Parts};
 
 fn secs(t: Instant) -> f64 {
     (t.elapsed().as_secs_f64() * 1000.0).round() / 1000.0
@@ -86,34 +86,45 @@ fn leaves(v: &Value, out: &mut HashMap<String, (String, Option<String>)>) {
 }
 
 /// Re-encode every leaf in parallel; also returns the objects that took over a second.
+/// Workers read their part from disk and keep a rewritten object's bytes only when they
+/// differ from the stored ones, so at most `jobs` inputs are in memory at once.
 fn reencode_all(
     manifest: &Value,
-    parts: &mut Parts,
+    parts: &Parts,
     jobs: usize,
 ) -> Result<(HashMap<String, Reenc>, Vec<Value>), String> {
     let mut want = HashMap::new();
     leaves(&manifest["rom"], &mut want);
     let mut work = Vec::with_capacity(want.len());
     for (sha, (name, sig)) in want {
-        let data = parts.get(&sha)?;
-        work.push((sha, name, sig, data));
+        let len = parts.len_of(&sha);
+        work.push((sha, name, sig, len));
     }
     // Largest first, for balance.
-    work.sort_by_key(|w| std::cmp::Reverse(w.3.len()));
+    work.sort_by_key(|w| std::cmp::Reverse(w.3));
+    let root = parts.root().to_path_buf();
     let next = AtomicUsize::new(0);
     let out = Mutex::new(HashMap::with_capacity(work.len()));
     let slow = Mutex::new(Vec::new());
+    let failed = Mutex::new(None);
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     std::thread::scope(|s| {
         for _ in 0..jobs.clamp(1, 64).min(work.len().max(1)) {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some((sha, name, sig, data)) = work.get(i) else {
+                let Some((sha, name, sig, _)) = work.get(i) else {
                     break;
                 };
+                let data = match read_part(&root, sha) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        failed.lock().unwrap().get_or_insert(e);
+                        break;
+                    }
+                };
                 let t = Instant::now();
-                let r = crate::assets::reencode(name, sig.as_deref(), data);
+                let r = crate::assets::reencode(name, sig.as_deref(), &data);
                 let dt = t.elapsed().as_secs_f64();
                 if dt > 1.0 {
                     slow.lock()
@@ -121,6 +132,7 @@ fn reencode_all(
                         .push(json!({"name": name, "format": r.format,
                         "bytes": data.len(), "sec": (dt * 10.0).round() / 10.0}));
                 }
+                let same = r.written.as_deref() == Some(data.as_slice());
                 out.lock().unwrap().insert(
                     sha.clone(),
                     Reenc {
@@ -129,7 +141,8 @@ fn reencode_all(
                         } else {
                             "(unsupported)".into()
                         },
-                        written: r.written,
+                        written: if same { None } else { r.written },
+                        same,
                         note: r.note,
                     },
                 );
@@ -137,6 +150,9 @@ fn reencode_all(
         }
     });
     std::panic::set_hook(prev);
+    if let Some(e) = failed.into_inner().unwrap() {
+        return Err(e);
+    }
     Ok((out.into_inner().unwrap(), slow.into_inner().unwrap()))
 }
 
@@ -156,7 +172,7 @@ fn pack_from(dir: &Path, level: Level, jobs: usize) -> Result<(Vec<u8>, PackStat
     let mut timing = json!({});
     let reenc = if level == Level::Two {
         let t = Instant::now();
-        let (r, slow) = reencode_all(&manifest, &mut parts, jobs)?;
+        let (r, slow) = reencode_all(&manifest, &parts, jobs)?;
         timing["reencode_sec"] = json!(secs(t));
         timing["slow_objects"] = json!(slow);
         r

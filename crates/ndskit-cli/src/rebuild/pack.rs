@@ -36,6 +36,8 @@ pub enum Level {
 pub struct Reenc {
     pub format: String,
     pub written: Option<Vec<u8>>,
+    /// The writer reproduced the stored bytes exactly (`written` is then dropped).
+    pub same: bool,
     pub note: Option<String>,
 }
 
@@ -314,6 +316,11 @@ impl<'p> Packer<'p> {
         let st = self.stats.formats.entry(r.format.clone()).or_default();
         st.objects += 1;
         st.bytes_in += data.len() as u64;
+        if r.same {
+            st.bytes_out += data.len() as u64;
+            st.exact += 1;
+            return Ok(data.as_ref().clone());
+        }
         match &r.written {
             Some(w) => {
                 st.bytes_out += w.len() as u64;
