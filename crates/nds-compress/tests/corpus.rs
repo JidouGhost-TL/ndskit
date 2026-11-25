@@ -13,6 +13,10 @@
 //! - `backward-arm9`: an ARM9 static module as stored; `args` carry its `ram_address`,
 //!   the `trailer` bytes that follow it in the image (hex) and optionally `capture`.
 //!
+//! Tagged LZ and Huffman digests also record which shipped-rule encoder (if any)
+//! reproduces the stream byte for byte (`shipped`), and overlay digests whether
+//! [`backward::EncodeRules::SHIPPED`] does.
+//!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
 use std::collections::BTreeSet;
@@ -22,7 +26,7 @@ use formatkit_codec::{
     encode_tagged_rle, TaggedDeltaWidth, TaggedHuffmanWidth,
 };
 use formatkit_corpus_test::{corpus_root, hash_bytes, with_file_hash, Args, Digest};
-use nds_compress::{backward, wrapped, DEFAULT_MAX_OUTPUT};
+use nds_compress::{backward, huffman, lz, wrapped, DEFAULT_MAX_OUTPUT};
 use serde_json::json;
 
 fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
@@ -89,6 +93,52 @@ impl Tagged {
     }
 }
 
+/// The shipped-rule encoder that reproduces `stored` (its consumed extent) from
+/// `decoded`, as a coverage-friendly name, plus the probed minimum distance.
+fn shipped_rule(tag: u8, decoded: &[u8], stored: &[u8]) -> (Option<String>, Option<usize>) {
+    let lz_enc = |r: lz::Rules| match tag {
+        0x10 => lz::encode(decoded, r).ok(),
+        _ => lz::encode_extended(decoded, r).ok(),
+    };
+    match tag {
+        0x10 | 0x11 => {
+            for r in lz::Rules::ALL {
+                if lz_enc(r).as_deref() == Some(stored) {
+                    return (Some(r.name()), None);
+                }
+            }
+            let m = lz::min_distance_used(stored).unwrap_or(4096);
+            if m > 2 {
+                for tie in [lz::Tie::Nearest, lz::Tie::Farthest] {
+                    let r = lz::Rules {
+                        min_distance: m,
+                        tie,
+                    };
+                    if lz_enc(r).as_deref() == Some(stored) {
+                        let t = if tie == lz::Tie::Nearest {
+                            "near"
+                        } else {
+                            "far"
+                        };
+                        return (Some(format!("far-minimum-{t}")), Some(m));
+                    }
+                }
+            }
+            (None, None)
+        }
+        0x24 | 0x28 => {
+            let w = if tag == 0x24 {
+                huffman::Width::Bits4
+            } else {
+                huffman::Width::Bits8
+            };
+            let hit = huffman::encode(decoded, w).as_deref() == Some(stored);
+            (hit.then(|| "huffman-layout".to_owned()), None)
+        }
+        _ => (None, None),
+    }
+}
+
 impl Digest for Tagged {
     fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
         let tag = *bytes.first().ok_or_else(|| malformed("stream", "empty"))?;
@@ -132,9 +182,16 @@ impl Digest for Tagged {
         } else {
             coverage.insert("reencode:equivalent".into());
         }
+        let (shipped, shipped_min_distance) =
+            shipped_rule(tag, &out.bytes, &bytes[..out.consumed.min(bytes.len())]);
+        if matches!(tag, 0x10 | 0x11 | 0x24 | 0x28) {
+            coverage.insert(format!("shipped:{}", shipped.as_deref().unwrap_or("none")));
+        }
         with_file_hash(
             json!({
                 "coverage": coverage,
+                "shipped": shipped,
+                "shipped_min_distance": shipped_min_distance,
                 "tag": tag,
                 "header_size": header_size,
                 "consumed": out.consumed,
@@ -244,6 +301,27 @@ impl Digest for BackwardOverlay {
             .to_owned(),
         );
         let reencode_ok = backward_reencode(&decoded, &mut coverage);
+        let shipped = |rules| {
+            backward::encode_with(&decoded, rules).map(|mut e| {
+                e.extend_from_slice(&bytes[packed.len()..]);
+                e == bytes
+            })
+        };
+        let shipped_identical = shipped(backward::EncodeRules::SHIPPED);
+        match shipped_identical {
+            Some(true) => {
+                coverage.insert("shipped:identical".into());
+                if shipped(backward::EncodeRules::SHIPPED_MOST_SAVING) != Some(true) {
+                    coverage.insert("cut:short-of-most-saving".into());
+                }
+            }
+            Some(false) => {
+                coverage.insert("shipped:differs".into());
+            }
+            None => {
+                coverage.insert("shipped:no-gain".into());
+            }
+        }
         let capture = sidecar("backward-overlay", args, "capture")?;
         let matches_capture = capture.map(|c| capture_matches(&decoded, &c));
         if let Some(m) = matches_capture {
@@ -258,6 +336,7 @@ impl Digest for BackwardOverlay {
                 "decoded_len": decoded.len(),
                 "decoded_hash": hash_bytes(&decoded),
                 "reencode_ok": reencode_ok,
+                "shipped_identical": shipped_identical,
                 "matches_capture": matches_capture,
             }),
             bytes,
