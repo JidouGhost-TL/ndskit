@@ -192,6 +192,75 @@ pub fn encode_extended(data: &[u8], rules: Rules) -> formatkit_core::Result<Vec<
     Ok(out)
 }
 
+/// The smallest copy distance a tagged `0x10` or `0x11` stream uses, or `None` when it
+/// has no copies or does not parse.
+///
+/// Some shipped encoders never copy from closer than a fixed distance (corpus-derived:
+/// streams whose copies all lie at 4, 234 or 255 bytes or more, otherwise greedy).
+/// Greedy encoding with the stream's own smallest distance gives the same tokens as the
+/// encoder's true limit: a distance the encoder allows but never chose was never the
+/// match the rules prefer, so excluding it changes no choice.
+pub fn min_distance_used(stream: &[u8]) -> Option<usize> {
+    let tag = *stream.first()?;
+    if tag != 0x10 && tag != 0x11 {
+        return None;
+    }
+    let mut n = u32::from_le_bytes(stream.get(..4)?.try_into().ok()?) as usize >> 8;
+    let mut i = 4;
+    if n == 0 {
+        n = u32::from_le_bytes(stream.get(4..8)?.try_into().ok()?) as usize;
+        i = 8;
+    }
+    let at = |i: usize| stream.get(i).copied().map(usize::from);
+    let (mut out, mut min) = (0usize, None::<usize>);
+    while out < n {
+        let flags = at(i)?;
+        i += 1;
+        for bit in 0..8 {
+            if out >= n {
+                break;
+            }
+            if flags & (0x80 >> bit) == 0 {
+                i += 1;
+                out += 1;
+                continue;
+            }
+            let b0 = at(i)?;
+            let (len, dist) = if tag == 0x10 {
+                i += 2;
+                ((b0 >> 4) + 3, ((b0 & 0xF) << 8 | at(i - 1)?) + 1)
+            } else {
+                match b0 >> 4 {
+                    0 => {
+                        let (b1, b2) = (at(i + 1)?, at(i + 2)?);
+                        i += 3;
+                        (
+                            ((b0 & 0xF) << 4 | b1 >> 4) + 0x11,
+                            ((b1 & 0xF) << 8 | b2) + 1,
+                        )
+                    }
+                    1 => {
+                        let (b1, b2, b3) = (at(i + 1)?, at(i + 2)?, at(i + 3)?);
+                        i += 4;
+                        (
+                            ((b0 & 0xF) << 12 | b1 << 4 | b2 >> 4) + 0x111,
+                            ((b2 & 0xF) << 8 | b3) + 1,
+                        )
+                    }
+                    l => {
+                        let b1 = at(i + 1)?;
+                        i += 2;
+                        (l + 1, ((b0 & 0xF) << 8 | b1) + 1)
+                    }
+                }
+            };
+            out += len;
+            min = Some(min.map_or(dist, |m: usize| m.min(dist)));
+        }
+    }
+    min
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +334,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn min_distance_used_reads_both_forms() {
+        for d in samples() {
+            for r in Rules::ALL {
+                for (enc, tag) in [
+                    (encode(&d, r).unwrap(), 0x10),
+                    (encode_extended(&d, r).unwrap(), 0x11),
+                ] {
+                    assert_eq!(enc[0], tag);
+                    let m = min_distance_used(&enc);
+                    assert!(m.is_some_and(|m| m >= r.min_distance), "{r:?}");
+                }
+            }
+            // A far minimum is honoured and read back.
+            let r = Rules {
+                min_distance: 255,
+                tie: Tie::Nearest,
+            };
+            let enc = encode(&d, r).unwrap();
+            assert_eq!(decode_tagged_lz77(&enc, 1 << 24).unwrap().bytes, d);
+            assert!(min_distance_used(&enc).is_some_and(|m| m >= 255));
+        }
+        assert_eq!(min_distance_used(&[0x10, 0, 0, 0]), None);
     }
 }

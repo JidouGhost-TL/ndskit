@@ -185,20 +185,33 @@ fn encode(
                     compress::encode(tag, data).map_err(|e| e.to_string()),
                 ));
             }
-            "lz10" => {
+            "lz10" | "lz11" => {
+                let enc = |r| {
+                    if method == "lz10" {
+                        compress::lz::encode(data, r)
+                    } else {
+                        compress::lz::encode_extended(data, r)
+                    }
+                    .map_err(|e| e.to_string())
+                };
                 for r in compress::lz::Rules::ALL {
-                    variants.push((
-                        r.name(),
-                        compress::lz::encode(data, r).map_err(|e| e.to_string()),
-                    ));
+                    variants.push((r.name(), enc(r)));
                 }
-            }
-            "lz11" => {
-                for r in compress::lz::Rules::ALL {
-                    variants.push((
-                        r.name(),
-                        compress::lz::encode_extended(data, r).map_err(|e| e.to_string()),
-                    ));
+                // Encoders with a far minimum distance: probe at the stream's own one,
+                // only when the usual rule sets miss.
+                if !variants
+                    .iter()
+                    .any(|(_, v)| v.as_ref().is_ok_and(|v| pad(v.clone()) == stored))
+                {
+                    if let Some(m) = compress::lz::min_distance_used(stored).filter(|&m| m > 2) {
+                        for tie in [compress::lz::Tie::Nearest, compress::lz::Tie::Farthest] {
+                            let r = compress::lz::Rules {
+                                min_distance: m,
+                                tie,
+                            };
+                            variants.push((r.name(), enc(r)));
+                        }
+                    }
                 }
             }
             m => {
