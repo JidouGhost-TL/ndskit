@@ -193,10 +193,17 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "SWAV" => swav(ctx, i, data),
         "STRM" => strm(ctx, i, data),
         s if super::legacy::NC_SIGS.contains(&s) => super::legacy::nc(ctx, i, data),
+        "BDL0" if super::nspace::is_model(data) => super::nspace::bdl0(ctx, i, data),
+        s if super::onyx::OBJECT_SIGS.contains(&s) && super::onyx::is_object(data) => {
+            super::onyx::object(ctx, i, data)
+        }
         _ => match o.ext.as_str() {
             "nbfp" | "nbfc" | "nbfs" => super::legacy::nbf(ctx, i, data),
             "ntft" | "ntfp" | "ntfi" => super::legacy::ntf(ctx, i, data),
-            _ => super::legacy::media(ctx, i, data)
+            _ => (sig == super::onyx::SCENE_SIG)
+                .then(|| super::onyx::scene(ctx, i, data))
+                .flatten()
+                .or_else(|| super::legacy::media(ctx, i, data))
                 .or_else(|| super::text::text(ctx, i, data))
                 .or_else(|| {
                     ndskit::nitro::looks_like_nitro(data)
