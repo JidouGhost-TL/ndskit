@@ -7,7 +7,7 @@ use nds_g2d::{
     Result,
 };
 
-use crate::framed::BgData;
+use crate::framed::{BgData, ObjData};
 use crate::nc::{BitMode, CellObj, NcFile, NcKind};
 
 /// A gray ramp used when a set has no palette (16 or 256 steps).
@@ -252,13 +252,32 @@ pub fn render_cell(
     })
 }
 
-/// Compose an `NTBG` `BGDT` screen (corpus-derived layout).
+/// Compose an `NTBG` `BGDT` screen (a mode 0x10 bitmap draws its indices directly).
 pub fn render_bgdt(bg: &BgData, colors: &[u16], opts: PaletteOptions) -> Result<Rendered> {
     let (w, h) = (bg.width as usize, bg.height as usize);
     let mut img = new_image(w * 8, h * 8)?;
+    let (mut missing_chars, mut missing_colors) = (0, 0);
+    if bg.is_bitmap() {
+        for (i, &ix) in bg.chars.iter().enumerate().take(w * h * 64) {
+            if ix == 0 && opts.transparent_zero {
+                continue;
+            }
+            match colors.get(ix as usize) {
+                Some(&c) => img.rgba[i * 4..i * 4 + 4].copy_from_slice(
+                    &formatkit_pixel::bgr555_to_rgba(c, formatkit_pixel::Alpha555Policy::Opaque),
+                ),
+                None => missing_colors += 1,
+            }
+        }
+        return Ok(Rendered {
+            image: img,
+            missing_chars,
+            missing_colors,
+        });
+    }
     let bpp = bg.bpp();
     let count = bg.chars.len() / bpp.char_bytes();
-    let (mut missing_chars, mut missing_colors) = (0, 0);
+    let extended = bg.bpp_code == 2 && colors.len() > 256;
     for (i, (name, hf, vf, pal)) in bg.entries().into_iter().enumerate().take(w * h) {
         let name = name as usize;
         if name >= count {
@@ -270,7 +289,7 @@ pub fn render_bgdt(bg: &BgData, colors: &[u16], opts: PaletteOptions) -> Result<
         };
         let base = match bg.bpp_code {
             0 => pal as usize * 16,
-            2 => pal as usize * 256,
+            2 if extended => pal as usize * 256,
             _ => 0,
         };
         let (px, m) = render_char(&ix, colors, base, opts);
@@ -283,6 +302,69 @@ pub fn render_bgdt(bg: &BgData, colors: &[u16], opts: PaletteOptions) -> Result<
             hf,
             vf,
         );
+    }
+    Ok(Rendered {
+        image: img,
+        missing_chars,
+        missing_colors,
+    })
+}
+
+/// Compose an `NTBG` `OBJD` cell grid: `cols × rows` cells of the block's OBJ size, each
+/// cell's characters in 1D order from its first character (32-byte units).
+pub fn render_objd(ob: &ObjData, colors: &[u16], opts: PaletteOptions) -> Result<Rendered> {
+    let (cw, ch) = ob.cell_size();
+    let (cw, ch) = (cw as usize, ch as usize);
+    let cols = ob.cols as usize;
+    let mut img = new_image(cols * cw, ob.rows as usize * ch)?;
+    let (mut missing_chars, mut missing_colors) = (0, 0);
+    for (k, &cell) in ob.cells.iter().enumerate() {
+        let (ox, oy) = (k % cols * cw, k / cols * ch);
+        let first = (cell & 0xFFFF) as usize * 32;
+        if ob.format == 0x30 {
+            let Some(px) = ob.chars.get(first..first + cw * ch * 2) else {
+                missing_chars += 1;
+                continue;
+            };
+            for (i, c) in px.chunks_exact(2).enumerate() {
+                let v = u16::from_le_bytes([c[0], c[1]]);
+                let a = if v & 0x8000 != 0 { 255 } else { 0 };
+                let mut rgba =
+                    formatkit_pixel::bgr555_to_rgba(v, formatkit_pixel::Alpha555Policy::Opaque);
+                rgba[3] = a;
+                let o = ((oy + i / cw) * img.width as usize + ox + i % cw) * 4;
+                img.rgba[o..o + 4].copy_from_slice(&rgba);
+            }
+            continue;
+        }
+        let bpp = if ob.format == 0x20 {
+            Bpp::Four
+        } else {
+            Bpp::Eight
+        };
+        let base = if ob.format == 0x20 {
+            (cell >> 28) as usize * 16
+        } else {
+            0
+        };
+        let per_row = cw / 8;
+        for t in 0..per_row * (ch / 8) {
+            let off = first + t * bpp.char_bytes();
+            let Some(src) = ob.chars.get(off..off + bpp.char_bytes()) else {
+                missing_chars += 1;
+                continue;
+            };
+            let (px, m) = render_char(&unpack(src, bpp), colors, base, opts);
+            missing_colors += m;
+            blit_char(
+                &mut img,
+                (ox + t % per_row * 8) as u32,
+                (oy + t / per_row * 8) as u32,
+                &px,
+                false,
+                false,
+            );
+        }
     }
     Ok(Rendered {
         image: img,

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    framed::{BgData, CountedPalette},
+    framed::{BgData, CountedPalette, ObjData, TilePalettes},
     FramedFile, NbfSet, NcFile, NcKind, NtfSet, RawCharacters, RawPalette, RawPaletteIndex,
     RawScreen, RawTexels,
 };
@@ -182,6 +182,19 @@ fn typed_framed(f: &FramedFile, t: &mut Tally) -> Result<(), String> {
                     return Err("BGDT re-encode".into());
                 }
                 t.variant(format!("BGDT bpp{} entry{}", g.bpp_code, g.entry_bytes));
+            }
+            (b"NTBG", b"OBJD") => {
+                let g = ObjData::parse(&b.payload).map_err(|e| format!("OBJD: {e}"))?;
+                if g.to_bytes() != b.payload {
+                    return Err("OBJD re-encode".into());
+                }
+                t.variant(format!("OBJD format{:#x}", g.format));
+            }
+            (b"NTBG", b"DFPL") => {
+                let g = TilePalettes::parse(&b.payload).map_err(|e| format!("DFPL: {e}"))?;
+                if g.to_bytes() != b.payload {
+                    return Err("DFPL re-encode".into());
+                }
             }
             _ => {}
         }

@@ -7,6 +7,7 @@
 //!   NITRO-CHARACTER data files;
 //! - `legacy-framed`: NITRO-framed files with no official layout, including the typed
 //!   palette and BG blocks;
+//! - `legacy-ntbg`: the same view over `NTBG` files, whose blocks are all typed;
 //! - `legacy-nbf-set`: an NBF set (character or screen file as the sample, the other
 //!   members named in `args`), its inferred shape and render;
 //! - `legacy-ntf-set`: an NTF set (texel file as the sample, palette and palette index
@@ -23,8 +24,8 @@ use std::collections::BTreeSet;
 
 use formatkit_corpus_test::{corpus_root, hash_bytes, with_file_hash, Args, Digest};
 use nds_g2d::PaletteOptions;
-use nds_g2d_legacy::framed::{BgData, CountedPalette};
-use nds_g2d_legacy::render::{gray_ramp, render_bgdt, render_ncg};
+use nds_g2d_legacy::framed::{BgData, CountedPalette, ObjData, TilePalettes};
+use nds_g2d_legacy::render::{gray_ramp, render_bgdt, render_ncg, render_objd};
 use nds_g2d_legacy::{
     FramedBody, FramedFile, NbfSet, NcBlock, NcFile, NcKind, NtfSet, RawCharacters, RawPalette,
     RawPaletteIndex, RawScreen, RawTexels,
@@ -184,6 +185,7 @@ impl Digest for FramedSubject {
         let mut blocks = Vec::new();
         let mut colors: Option<Vec<u16>> = None;
         let mut bg: Option<BgData> = None;
+        let mut obj: Option<ObjData> = None;
         for b in f.blocks() {
             let k = kind_name(&b.kind.0);
             coverage.insert(format!("block:{sig}/{k}"));
@@ -200,26 +202,56 @@ impl Digest for FramedSubject {
                     let g = BgData::parse(&b.payload).map_err(|e| malformed("BGDT", e))?;
                     roundtrip(&b.payload, &g.to_bytes(), &mut coverage);
                     coverage.insert(format!("bgdt:bpp{}-entry{}", g.bpp_code, g.entry_bytes));
+                    if !g.screen_pad.is_empty() {
+                        coverage.insert("bgdt:screen-padding".into());
+                    }
                     entry["size"] = json!([g.width, g.height]);
                     bg = Some(g);
+                }
+                ("NTBG", "OBJD") => {
+                    let g = ObjData::parse(&b.payload).map_err(|e| malformed("OBJD", e))?;
+                    roundtrip(&b.payload, &g.to_bytes(), &mut coverage);
+                    coverage.insert(format!("objd:format{:#x}", g.format));
+                    entry["size"] = json!([g.cols, g.rows]);
+                    entry["cell"] = json!(g.cell_size());
+                    obj = Some(g);
+                }
+                ("NTBG", "DFPL") => {
+                    let g = TilePalettes::parse(&b.payload).map_err(|e| malformed("DFPL", e))?;
+                    roundtrip(&b.payload, &g.to_bytes(), &mut coverage);
+                    entry["values"] = json!(g.values.len());
                 }
                 _ => {}
             }
             blocks.push(entry);
         }
-        let render = match bg {
-            Some(g) => {
-                let pal = colors.unwrap_or_else(|| gray_ramp(g.bpp()));
-                let r = render_bgdt(&g, &pal, PaletteOptions::default())
-                    .map_err(|e| malformed("render", e))?;
-                json!({
-                    "width": r.image.width,
-                    "height": r.image.height,
-                    "missing_chars": r.missing_chars,
-                    "missing_colors": r.missing_colors,
-                    "rgba_hash": hash_bytes(&r.image.rgba),
-                })
-            }
+        let rendered = match (&bg, &obj) {
+            (Some(g), _) => Some(
+                render_bgdt(
+                    g,
+                    colors.as_deref().unwrap_or(&gray_ramp(g.bpp())),
+                    PaletteOptions::default(),
+                )
+                .map_err(|e| malformed("render", e))?,
+            ),
+            (None, Some(g)) => Some(
+                render_objd(
+                    g,
+                    colors.as_deref().unwrap_or(&gray_ramp(nds_g2d::Bpp::Eight)),
+                    PaletteOptions::default(),
+                )
+                .map_err(|e| malformed("render", e))?,
+            ),
+            _ => None,
+        };
+        let render = match rendered {
+            Some(r) => json!({
+                "width": r.image.width,
+                "height": r.image.height,
+                "missing_chars": r.missing_chars,
+                "missing_colors": r.missing_colors,
+                "rgba_hash": hash_bytes(&r.image.rgba),
+            }),
             None => Value::Null,
         };
         with_file_hash(
@@ -490,6 +522,13 @@ fn legacy_ncmc_matches_spec() {
 #[test]
 fn legacy_framed_matches_spec() {
     formatkit_corpus_test::run_dir("legacy-framed", &FramedSubject);
+}
+
+/// `legacy-ntbg`: the same view over `NTBG` files only (typed palette, BG, OBJ grid and
+/// tile palette blocks).
+#[test]
+fn legacy_ntbg_matches_spec() {
+    formatkit_corpus_test::run_dir("legacy-ntbg", &FramedSubject);
 }
 
 #[test]

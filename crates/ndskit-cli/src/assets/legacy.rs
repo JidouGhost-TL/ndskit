@@ -301,7 +301,64 @@ pub fn framed(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     out.status = "framed";
     verify(&mut out, ctx, data, Ok(f.to_bytes()));
     json_file(ctx, &mut out, ex(&ctx.objs[i], ".json"), &f.to_json());
+    if &f.header.signature.0 == b"NTBG" {
+        ntbg(ctx, i, &f, &mut out);
+    }
     Some(out)
+}
+
+/// An `NTBG` BG screen or OBJ cell grid with its own palette and characters.
+fn ntbg(ctx: &Ctx, i: usize, f: &legacy::FramedFile, out: &mut Outcome) {
+    let colors = match f
+        .block(b"PALT")
+        .map(|p| legacy::CountedPalette::parse(&p.payload))
+    {
+        Some(Ok(p)) => Some(p.colors),
+        Some(Err(e)) => {
+            out.errors.push(format!("PALT: {e}"));
+            return;
+        }
+        None => None,
+    };
+    let opts = PaletteOptions::default();
+    let rendered = if let Some(b) = f.block(b"BGDT") {
+        let bg = match legacy::BgData::parse(&b.payload) {
+            Ok(b) => b,
+            Err(e) => {
+                out.errors.push(format!("BGDT: {e}"));
+                return;
+            }
+        };
+        out.info = json!({"block": "BGDT", "width": bg.width, "height": bg.height,
+                          "mode": bg.bpp_code, "entry_bytes": bg.entry_bytes});
+        let pal = colors.unwrap_or_else(|| lrender::gray_ramp(bg.bpp()));
+        lrender::render_bgdt(&bg, &pal, opts)
+    } else if let Some(b) = f.block(b"OBJD") {
+        let ob = match legacy::ObjData::parse(&b.payload) {
+            Ok(b) => b,
+            Err(e) => {
+                out.errors.push(format!("OBJD: {e}"));
+                return;
+            }
+        };
+        out.info = json!({"block": "OBJD", "cols": ob.cols, "rows": ob.rows,
+                          "cell": ob.cell_size(), "format": ob.format});
+        let pal = colors.unwrap_or_else(|| lrender::gray_ramp(g2d::Bpp::Eight));
+        lrender::render_objd(&ob, &pal, opts)
+    } else {
+        return;
+    };
+    out.status = "decoded";
+    match rendered {
+        Ok(r) => {
+            if r.missing_colors > 0 {
+                // Colors past the file's own palette come from a palette loaded elsewhere.
+                out.info["missing_colors"] = json!(r.missing_colors);
+            }
+            png(ctx, out, ex(&ctx.objs[i], ".png"), &r.image)
+        }
+        Err(e) => out.errors.push(format!("NTBG render: {e}")),
+    }
 }
 
 /// Middleware media: metadata JSON, WAV for the standard codecs.

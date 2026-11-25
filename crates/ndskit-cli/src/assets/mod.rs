@@ -17,6 +17,7 @@
 
 mod decode;
 mod engine;
+mod engine_gfx;
 mod legacy;
 mod nspace;
 mod onyx;

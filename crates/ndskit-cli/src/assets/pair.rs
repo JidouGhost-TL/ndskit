@@ -52,8 +52,8 @@ impl Pick {
     pub fn confidence(&self) -> &'static str {
         match self.how {
             "basename" => "high",
-            "code-high" => "high",
-            "only" | "prefix" | "title-basename" | "code-medium" => "medium",
+            "code-high" | "embedded-path" => "high",
+            "only" | "prefix" | "title-basename" | "code-medium" | "code-name" => "medium",
             _ => "low",
         }
     }
@@ -336,7 +336,7 @@ pub struct CodePairs {
 fn role_sigs(role: &str) -> &'static [&'static str] {
     match role {
         "palette" => &["NCLR", "NCPR", "NCCL"],
-        "characters" => &["NCGR", "NCBR", "NCCG"],
+        "characters" => &["NCGR", "NCBR", "NCCG", "RGCA"],
         "cells" => &["NCER"],
         "model" | "models" => &["BMD0"],
         _ => &[],
