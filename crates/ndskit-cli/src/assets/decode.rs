@@ -193,11 +193,19 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "SWAV" => swav(ctx, i, data),
         "STRM" => strm(ctx, i, data),
         s if super::legacy::NC_SIGS.contains(&s) => super::legacy::nc(ctx, i, data),
-        s if super::engine::claims(s, data) => super::engine::decode(ctx, i, data, s),
+        "BDL0" if super::nspace::is_model(data) => super::nspace::bdl0(ctx, i, data),
+        s if super::onyx::OBJECT_SIGS.contains(&s) && super::onyx::is_object(data) => {
+            super::onyx::object(ctx, i, data)
+        }
+        s if super::engine_gfx::claims(s, data) => super::engine_gfx::decode(ctx, i, data, s),
         _ => match o.ext.as_str() {
             "nbfp" | "nbfc" | "nbfs" => super::legacy::nbf(ctx, i, data),
             "ntft" | "ntfp" | "ntfi" => super::legacy::ntf(ctx, i, data),
-            _ => super::legacy::media(ctx, i, data)
+            _ => (sig == super::onyx::SCENE_SIG)
+                .then(|| super::onyx::scene(ctx, i, data))
+                .flatten()
+                .or_else(|| super::engine::engine(ctx, i, data))
+                .or_else(|| super::legacy::media(ctx, i, data))
                 .or_else(|| super::text::text(ctx, i, data))
                 .or_else(|| {
                     ndskit::nitro::looks_like_nitro(data)
@@ -674,7 +682,7 @@ fn peek_chars(d: &[u8]) -> Option<(Bpp, usize)> {
 fn load_chars(ctx: &Ctx, j: usize) -> Option<CharacterData> {
     let d = ctx.bytes(j);
     if ctx.objs[j].sig == "RGCA" {
-        super::engine::rgca_chars(d)
+        super::engine_gfx::rgca_chars(d)
     } else if ctx.objs[j].sig.starts_with("NC") {
         parse_chars(d).ok().map(|(c, _)| c.characters().clone())
     } else {

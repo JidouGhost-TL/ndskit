@@ -1,0 +1,16 @@
+[package]
+name = "nds-texobj"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Name-tagged texture objects found on Nintendo DS cartridges: TextureObject (GX texels with palettes) and the TexturePack / TextureData containers"
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+formatkit-corpus-test.workspace = true
+formatkit-core.workspace = true
+nds-g3d.workspace = true
