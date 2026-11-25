@@ -38,13 +38,13 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-formatkit-core = "=0.1.10"
-formatkit-codec = "=0.1.10"
-formatkit-pixel = "=0.1.10"
-formatkit-archive = "=0.1.10"
-formatkit-layout = "=0.1.10"
-formatkit-gltf = "=0.1.10"
-formatkit-corpus-test = "=0.1.10"
+formatkit-core = "=0.1.12"
+formatkit-codec = "=0.1.12"
+formatkit-pixel = "=0.1.12"
+formatkit-archive = "=0.1.12"
+formatkit-layout = "=0.1.12"
+formatkit-gltf = "=0.1.12"
+formatkit-corpus-test = "=0.1.12"
 sha2 = "0.10"
 serde_json = "1"
 nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
