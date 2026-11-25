@@ -1,0 +1,15 @@
+[package]
+name = "nds-sad"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Lowercase-`sadl` stream audio (.sad) found on Nintendo DS cartridges: header, data framing and the IMA-ADPCM codecs a decompiled stream player implements"
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+formatkit-corpus-test.workspace = true
+formatkit-core.workspace = true
