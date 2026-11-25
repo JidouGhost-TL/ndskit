@@ -262,7 +262,7 @@ fn span<T>(
     what: &'static str,
     f: impl Fn(&mut Rd) -> Result<T>,
 ) -> Result<Vec<T>> {
-    if a > e || e > b.len() || (e - a) % size != 0 {
+    if a > e || e > b.len() || !(e - a).is_multiple_of(size) {
         return Err(field(what, (e - a) as u32));
     }
     let mut r = Rd::at(&b[..e], a, what);

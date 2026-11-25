@@ -216,7 +216,7 @@ impl Ntex {
         let tb = texel_bytes(fmt, 8 << s, 8 << t).ok_or(field("gx_format", fmt))? as usize;
         let texels = r.take(tb)?.to_vec();
         let palette = r.rest().to_vec();
-        if palette.len() % 2 != 0 || palette.len() > 512 {
+        if !palette.len().is_multiple_of(2) || palette.len() > 512 {
             return Err(field("palette size", palette.len() as u32));
         }
         Ok(Compact {

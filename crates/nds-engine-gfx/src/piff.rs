@@ -136,7 +136,7 @@ impl Piff {
         let mut r = Rd::new(p, "PIFF chunk");
         Ok(match k {
             b"RBHH" => {
-                if p.len() % 12 != 0 {
+                if !p.len().is_multiple_of(12) {
                     return Err(field("RBHH size", p.len() as u32));
                 }
                 Chunk::Sections(
@@ -155,7 +155,7 @@ impl Piff {
             }
             b"BODY" => Chunk::Body(p.to_vec()),
             b"RELC" => {
-                if p.len() < 8 || p.len() % 4 != 0 {
+                if p.len() < 8 || !p.len().is_multiple_of(4) {
                     return Err(field("RELC size", p.len() as u32));
                 }
                 let source = r.u32()?;
@@ -200,7 +200,7 @@ impl Piff {
                 let pad = r.rest().to_vec();
                 if pad.len() > 3
                     || pad.iter().any(|&b| b != 0)
-                    || (!pad.is_empty() && p.len() % 4 != 0)
+                    || (!pad.is_empty() && !p.len().is_multiple_of(4))
                 {
                     return Err(field("packed chunk padding", pad.len() as u32));
                 }
@@ -596,7 +596,7 @@ impl Loaded {
         let bad = || field("FRAMEPOOL", fp.1 as u32);
         let d = self.sections.get(fp.0).ok_or_else(bad)?;
         let first = u32_at(d, fp.1).ok_or_else(bad)? as usize;
-        if first == 0 || first % 4 != 0 {
+        if first == 0 || !first.is_multiple_of(4) {
             return Err(bad());
         }
         let bitmaps = self

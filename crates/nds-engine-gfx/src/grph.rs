@@ -476,7 +476,9 @@ impl Grph {
             o += size;
         }
         let slack = fs - o;
-        if d[o..].iter().any(|&b| b != 0) || (slack > 0 && (slack >= 512 || fs % 512 != 0)) {
+        if d[o..].iter().any(|&b| b != 0)
+            || (slack > 0 && (slack >= 512 || !fs.is_multiple_of(512)))
+        {
             return Err(field("slack", slack as u32));
         }
         Ok(Self {
