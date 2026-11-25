@@ -93,6 +93,41 @@ fn one(kind: &str, d: &[u8]) -> Out {
                 ],
             ))
         }
+        "asba" => {
+            let out = ec::asba::decode(d).map_err(|x| e(&x))?;
+            let re = ec::asba::encode(&out).map_err(|x| e(&x))?;
+            Ok((
+                true,
+                vec![
+                    format!("reencode-identical:{}", re == d),
+                    format!("inner:{}", sig(&out)),
+                ],
+            ))
+        }
+        "kaph" => {
+            let a = ea::kaph::Kaph::parse(d).map_err(|x| e(&x))?;
+            let mut v = vec![format!("layout:{}", a.layout())];
+            for m in a.members() {
+                assert_eq!(&d[m.offset..m.offset + m.stored.len()], &m.stored[..]);
+                v.push(format!("member:{}", sig(&m.stored)));
+            }
+            Ok((a.to_bytes() == d, v))
+        }
+        "xapa" => {
+            let a = ea::xapa::Xapa::parse(d).map_err(|x| e(&x))?;
+            let mut v = vec![format!("named:{}", a.named)];
+            let mut all = true;
+            for (m, x) in a.members().iter().zip(&a.entries) {
+                assert_eq!(&d[m.offset..m.offset + m.stored.len()], &m.stored[..]);
+                let out = ea::xapa::decode_entry(x).unwrap();
+                v.push(format!("member:{}", sig(&out)));
+                if m.codec.is_some() {
+                    all &= ec::xap_lz::encode_member(&out) == m.stored;
+                }
+            }
+            v.push(format!("reencode-identical:{all}"));
+            Ok((a.to_bytes() == d, v))
+        }
         k => panic!("kind {k}"),
     }
 }

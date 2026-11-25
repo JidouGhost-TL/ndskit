@@ -13,6 +13,9 @@
 //!   hash of the decoded payload and its signature; `LMPK` also records whether
 //!   formatkit's zlib encoder decodes back (it is not the shipped encoder).
 //!
+//! - `engine-asba`: one `ASBASEFILE00` file per sample: stream tag, a hash of the
+//!   decoded bytes, and whether the shipped-rules encoder reproduces the file.
+//!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
 use std::collections::BTreeSet;
@@ -223,6 +226,43 @@ impl Digest for Lmp {
         v["coverage"] = json!(coverage);
         with_file_hash(v, bytes)
     }
+}
+
+struct Asba;
+
+impl Digest for Asba {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_codec::asba;
+        let out = asba::decode(bytes).map_err(|e| malformed("decode", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("stream-tag:{:02x}", bytes[12]));
+        coverage.insert(format!(
+            "payload:{}",
+            if inner_sig(&out) == "bin" {
+                "bin"
+            } else {
+                "tagged"
+            }
+        ));
+        let again = asba::encode(&out).map_err(|e| malformed("encode", e))?;
+        let ok = asba::decode(&again).map_err(|e| malformed("re-decode", e))? == out;
+        let re = reencode_atom(&mut coverage, ok, again == bytes);
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "tag": bytes[12],
+                "decoded": hash_bytes(&out),
+                "decoded_signature": inner_sig(&out),
+                "reencode": re,
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_asba() {
+    formatkit_corpus_test::run_dir("engine-asba", &Asba);
 }
 
 #[test]

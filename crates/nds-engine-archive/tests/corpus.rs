@@ -6,6 +6,12 @@
 //!   back byte-identically, and whether a rebuild that grows the first member keeps
 //!   every other member unchanged.
 //!
+//! - `engine-kaph`: one `KAPH` pack per sample: layout, members (slot name, size,
+//!   hash, signature), byte-identical write, and a grown-member rebuild.
+//! - `engine-xapa`: one `XapA` archive per sample: per member tag, name, codec, a hash
+//!   of the decoded bytes, whether the shipped LZSS encoder reproduces the stored
+//!   member, byte-identical write, and a grown-member rebuild.
+//!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
 use std::collections::BTreeSet;
@@ -112,4 +118,133 @@ impl Digest for ArchDigest {
 #[test]
 fn engine_arch() {
     formatkit_corpus_test::run_dir("engine-arch", &ArchDigest);
+}
+
+struct KaphDigest;
+
+impl Digest for KaphDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::kaph::Kaph;
+        let a = Kaph::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("layout:{}", a.layout()));
+        let members = members_json_plain(&a.members(), &mut coverage);
+        let roundtrip_ok = a.to_bytes() == bytes;
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let mut g = a.clone();
+        match &mut g {
+            Kaph::Sized(s) => {
+                if let Some(d) = s.slots.iter_mut().find(|d| !d.is_empty()) {
+                    d.extend_from_slice(&[9; 7]);
+                }
+            }
+            Kaph::Indexed(x) => {
+                if let Some(d) = x.slots.iter_mut().flatten().flatten().next() {
+                    d.extend_from_slice(&[9; 7]);
+                }
+            }
+        }
+        let grow_ok = Kaph::parse(&g.to_bytes()).is_ok_and(|b| {
+            let (o, n) = (a.members(), b.members());
+            o.len() == n.len() && o.iter().zip(&n).skip(1).all(|(x, y)| x.stored == y.stored)
+        });
+        if !grow_ok {
+            coverage.insert("repack:disturbs-members".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "layout": a.layout(), "members": members,
+                   "roundtrip_ok": roundtrip_ok, "grow_keeps_others": grow_ok}),
+            bytes,
+        )
+    }
+}
+
+fn members_json_plain(ms: &[Member], coverage: &mut BTreeSet<String>) -> Vec<Value> {
+    ms.iter()
+        .map(|m| {
+            coverage.insert(format!("member:{}", inner_sig(&m.stored)));
+            json!({"index": m.index, "name": m.name, "stored_len": m.stored.len(),
+                   "hash": hash_bytes(&m.stored)})
+        })
+        .collect()
+}
+
+struct XapaDigest;
+
+impl Digest for XapaDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::xapa::{decode_entry, Xapa};
+        let a = Xapa::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!(
+            "names:{}",
+            if a.named { "present" } else { "absent" }
+        ));
+        let mut members = Vec::new();
+        let mut identical = true;
+        for e in &a.entries {
+            let out = decode_entry(e).map_err(|x| malformed("member", x))?;
+            let codec = if e.tag[3] == b'2' { "xap-lz" } else { "stored" };
+            coverage.insert(format!("codec:{codec}"));
+            if codec == "xap-lz" {
+                let again = nds_engine_codec::xap_lz::encode_member(&out);
+                identical &= again == e.stored;
+            }
+            if inner_sig(&out) == "XapA" {
+                coverage.insert("member:nested-xapa".into());
+            }
+            members.push(
+                json!({"tag": String::from_utf8_lossy(&e.tag), "name": e.name,
+                "stored_len": e.stored.len(), "decoded_size": e.decoded_size,
+                "decoded": hash_bytes(&out), "signature": inner_sig(&out)}),
+            );
+        }
+        coverage.insert(
+            if identical {
+                "reencode:identical"
+            } else {
+                "reencode:equivalent"
+            }
+            .into(),
+        );
+        let roundtrip_ok = a.to_bytes() == bytes;
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let mut g = a.clone();
+        let grown = g.entries.iter().position(|e| e.tag[3] == b'0');
+        if let Some(k) = grown {
+            g.entries[k].stored.extend_from_slice(&[7; 5]);
+            g.entries[k].decoded_size += 5;
+        }
+        let grow_ok = Xapa::parse(&g.to_bytes()).is_ok_and(|b| {
+            b.entries.len() == a.entries.len()
+                && a.entries
+                    .iter()
+                    .zip(&b.entries)
+                    .enumerate()
+                    .all(|(k, (x, y))| Some(k) == grown || x == y)
+        });
+        if !grow_ok {
+            coverage.insert("repack:disturbs-members".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "named": a.named, "members": members,
+                   "reencode_identical": identical, "roundtrip_ok": roundtrip_ok,
+                   "grow_keeps_others": grow_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_kaph() {
+    formatkit_corpus_test::run_dir("engine-kaph", &KaphDigest);
+}
+
+#[test]
+fn engine_xapa() {
+    formatkit_corpus_test::run_dir("engine-xapa", &XapaDigest);
 }

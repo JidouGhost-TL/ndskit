@@ -175,7 +175,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
         "CONCAT" | "TBND" => concat(ctx, i),
-        "ARCH" | "RLE!" if engine_container_parses(data, sig) => {
+        "ARCH" | "KAPH" | "XapA" | "RLE!" if engine_container_parses(data, sig) => {
             engine_container(ctx, i, data, sig)
         }
         "SDAT" => sdat(ctx, i, data),
@@ -407,6 +407,8 @@ fn engine_container_parses(data: &[u8], sig: &str) -> bool {
     use ndskit::{engine_archive as ea, engine_codec as ec};
     match sig {
         "ARCH" => ea::arch::Arch::parse(data).is_ok(),
+        "KAPH" => ea::kaph::Kaph::parse(data).is_ok(),
+        "XapA" => ea::xapa::Xapa::parse(data).is_ok(),
         "RLE!" => ec::rle::RleFile::parse(data).is_ok(),
         _ => false,
     }
@@ -423,6 +425,22 @@ fn engine_container(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
             (
                 "nds-engine-archive",
                 json!({"layout": a.layout()}),
+                a.to_bytes(),
+            )
+        }
+        "KAPH" => {
+            let a = ea::kaph::Kaph::parse(data).expect("checked by engine_container_parses");
+            (
+                "nds-engine-archive",
+                json!({"layout": a.layout()}),
+                a.to_bytes(),
+            )
+        }
+        "XapA" => {
+            let a = ea::xapa::Xapa::parse(data).expect("checked by engine_container_parses");
+            (
+                "nds-engine-archive",
+                json!({"named": a.named}),
                 a.to_bytes(),
             )
         }

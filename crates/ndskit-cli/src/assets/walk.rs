@@ -5,9 +5,10 @@
 //! front of a font is stepped over. NARC and SDAT archives and `TBND` bundles are
 //! recursed into, and a buffer holding several NITRO-System files back to back (each
 //! `fileSize` ending where the next header starts) is split into its files (`CONCAT`).
-//! Engine wrappers (`1OZL`, `PACK`, `LMPK`, `LMP2`, one-block `RLE!`) are expanded like
+//! Engine wrappers (`1OZL`, `ASBASEFILE00`, `PACK`, `LMPK`, `LMP2`, one-block `RLE!`) are
+//! expanded like
 //! compression, `PACK` objects split over `.f2`, `.f3`, … files are joined, and engine
-//! archives (`ARCH`, multi-block `RLE!`) are recursed into (`nds-engine-codec`,
+//! archives (`ARCH`, `KAPH`, `XapA`, multi-block `RLE!`) are recursed into (`nds-engine-codec`,
 //! `nds-engine-archive`).
 //! Each object records the container chain that leads to it, so it can
 //! be re-derived from the ROM bytes alone.
@@ -256,6 +257,9 @@ fn engine_wrapper(data: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     use ndskit::engine_codec as ec;
     if ec::lzo1::is_lzo1(data) {
         return ec::lzo1::decode(data).ok().map(|out| ("1ozl", out));
+    }
+    if ec::asba::is_asba(data) {
+        return ec::asba::decode(data).ok().map(|out| ("asba", out));
     }
     if ec::pack::is_pack(data) {
         // Only a whole object; split objects are joined after the walk.
@@ -595,7 +599,7 @@ impl<'r> Walker<'r> {
             "SDAT" if framed => self.sdat(idx, depth),
             "NARC" | "SDAT" => Ok(()),
             "TBND" => self.tbnd(idx, depth),
-            "ARCH" => self.engine_archive(idx, depth),
+            "ARCH" | "KAPH" | "XapA" => self.engine_archive(idx, depth),
             "RLE!" => self.rle_blocks(idx, depth),
             _ => {
                 self.concat(idx, depth);
@@ -776,7 +780,7 @@ impl<'r> Walker<'r> {
     /// step `{"<kind>": index, "name": .., "offset": o}`; members stored through a codec
     /// arrive decoded, the codec recorded as their compression.
     fn engine_archive(&mut self, idx: usize, depth: usize) -> Result<(), String> {
-        use ndskit::engine_archive::{arch, Member};
+        use ndskit::engine_archive::{arch, kaph, xapa, Member};
         let content = self.objs[idx].content.clone();
         let data = content.bytes(self.rom);
         let sig = self.objs[idx].sig.clone();
@@ -796,6 +800,27 @@ impl<'r> Walker<'r> {
                     })
                     .collect();
                 ("arch", ms)
+            }
+            "KAPH" => {
+                let Ok(a) = kaph::Kaph::parse(data) else {
+                    return Ok(());
+                };
+                ("kaph", a.members().into_iter().map(|m| (m, None)).collect())
+            }
+            "XapA" => {
+                let Ok(a) = xapa::Xapa::parse(data) else {
+                    return Ok(());
+                };
+                let ms = a
+                    .members()
+                    .into_iter()
+                    .zip(&a.entries)
+                    .map(|(m, e)| {
+                        let dec = m.codec.and_then(|_| xapa::decode_entry(e).ok());
+                        (m, dec)
+                    })
+                    .collect();
+                ("xapa", ms)
             }
             _ => return Ok(()),
         };

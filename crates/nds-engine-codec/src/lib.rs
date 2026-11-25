@@ -8,11 +8,13 @@
 
 use std::fmt;
 
+pub mod asba;
 pub mod bpe;
 pub mod lmp;
 pub mod lzo1;
 pub mod pack;
 pub mod rle;
+pub mod xap_lz;
 
 /// Largest decoded size accepted.
 pub const MAX_OUTPUT: usize = 16 * 1024 * 1024;
