@@ -25,8 +25,8 @@
 
 use serde_json::{json, Value};
 
-use crate::stream::{Reader, Writer};
-use crate::{lossy, unlz, ObjError, Result};
+use super::{lossy, unlz, Reader, Writer};
+use crate::{Error, Result};
 
 const MAGIC: &[u8; 4] = b" PMB";
 
@@ -57,15 +57,14 @@ pub struct Bmp {
 }
 
 fn read(data: &[u8], revision: Revision) -> Result<Bmp> {
-    let mut r = Reader::new(data);
-    r.magic(MAGIC)?;
+    let mut r = Reader::new(data, MAGIC, "BMP")?;
     let n = r.u32("payload size")? as usize;
     let payload = r.bytes(n, "payload")?.to_vec();
     let size = match revision {
         Revision::Plain => None,
         Revision::Sized => Some((r.i16("width")?, r.i16("height")?)),
     };
-    let palette = r.string("palette name")?;
+    let palette = r.name("palette name")?;
     r.finish()?;
     Ok(Bmp {
         revision,
@@ -78,7 +77,7 @@ fn read(data: &[u8], revision: Revision) -> Result<Bmp> {
 impl Bmp {
     pub fn parse(data: &[u8]) -> Result<Bmp> {
         match (read(data, Revision::Plain), read(data, Revision::Sized)) {
-            (Ok(_), Ok(_)) => Err(ObjError::Invalid(
+            (Ok(_), Ok(_)) => Err(Error::Layout(
                 "BMP: both revisions read the file; revision is ambiguous".into(),
             )),
             (Ok(b), Err(_)) | (Err(_), Ok(b)) => Ok(b),
@@ -98,22 +97,19 @@ impl Bmp {
     pub fn pixels(&self) -> Result<Vec<u8>> {
         let n = self
             .declared_size()
-            .ok_or_else(|| ObjError::Invalid("BMP: payload is not an LZ77 stream".into()))?;
+            .ok_or_else(|| Error::Layout("BMP: payload is not an LZ77 stream".into()))?;
         if n == 0 {
             // An empty stream: the header and zero padding only.
             if self.payload.len() <= 8 && self.payload[4..].iter().all(|&b| b == 0) {
                 return Ok(Vec::new());
             }
-            return Err(ObjError::Invalid(
-                "BMP: empty stream with data after it".into(),
-            ));
+            return Err(Error::Layout("BMP: empty stream with data after it".into()));
         }
         unlz(&self.payload, n, "BMP payload")
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = Writer::default();
-        w.bytes(MAGIC);
+        let mut w = Writer::new(MAGIC);
         w.len(self.payload.len());
         w.bytes(&self.payload);
         if let Some((x, y)) = self.size {
@@ -121,7 +117,7 @@ impl Bmp {
             w.i16(y);
         }
         w.string(&self.palette);
-        w.0
+        w.finish()
     }
 
     pub fn to_json(&self) -> Value {

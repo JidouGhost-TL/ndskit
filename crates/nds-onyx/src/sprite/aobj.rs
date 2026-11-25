@@ -32,8 +32,8 @@
 
 use serde_json::{json, Value};
 
-use crate::stream::{Reader, Writer};
-use crate::{lossy, ObjError, Result};
+use super::{lossy, Reader, Writer};
+use crate::{Error, Result};
 
 const MAGIC: &[u8; 4] = b"JBOA";
 
@@ -84,8 +84,7 @@ pub struct Aobj {
 }
 
 fn read(data: &[u8], revision: Revision) -> Result<Aobj> {
-    let mut r = Reader::new(data);
-    r.magic(MAGIC)?;
+    let mut r = Reader::new(data, MAGIC, "AOBJ")?;
     let tile_bytes = r.u16("tile_bytes")?;
     let attr_a = r.u8("attr_a")?;
     let attr_b = r.u8("attr_b")?;
@@ -103,7 +102,7 @@ fn read(data: &[u8], revision: Revision) -> Result<Aobj> {
     let n = r.count(4, "palette count")?;
     let mut palettes = Vec::with_capacity(n);
     for _ in 0..n {
-        palettes.push(r.string("palette name")?);
+        palettes.push(r.name("palette name")?);
     }
     let n = r.count(6, "animation count")?;
     let mut animations = Vec::with_capacity(n);
@@ -155,7 +154,7 @@ fn read(data: &[u8], revision: Revision) -> Result<Aobj> {
 impl Aobj {
     pub fn parse(data: &[u8]) -> Result<Aobj> {
         match (read(data, Revision::Base), read(data, Revision::Bounds)) {
-            (Ok(_), Ok(_)) => Err(ObjError::Invalid(
+            (Ok(_), Ok(_)) => Err(Error::Layout(
                 "AOBJ: both revisions read the file; revision is ambiguous".into(),
             )),
             (Ok(o), Err(_)) | (Err(_), Ok(o)) => Ok(o),
@@ -164,8 +163,7 @@ impl Aobj {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = Writer::default();
-        w.bytes(MAGIC);
+        let mut w = Writer::new(MAGIC);
         w.u16(self.tile_bytes);
         w.u8(self.attr_a);
         w.u8(self.attr_b);
@@ -190,7 +188,7 @@ impl Aobj {
                 w.bytes(&f.extra);
             }
         }
-        w.0
+        w.finish()
     }
 
     pub fn frame_count(&self) -> usize {

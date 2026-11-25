@@ -1,5 +1,5 @@
-//! Engine formats without a NITRO-System header: `nds-objstream` (AOBJ sprite
-//! animations, TBLS tile banks, BMP bitmaps), `nds-sad` (`sadl` stream audio),
+//! Engine formats without a NITRO-System header: the Onyx engine's 2D objects
+//! (`nds-onyx::sprite`: AOBJ sprite animations, TBLS tile banks, BMP bitmaps), `nds-sad` (`sadl` stream audio),
 //! `nds-texobj` (TextureObject / TexturePack / TextureData) and `nds-enginetext`
 //! (`<INFO>` tag records, converter label headers, comment-led scripts, keyword
 //! manifests).
@@ -10,13 +10,13 @@ use serde_json::json;
 use super::decode::{ex, file, json_file, png, verify, Ctx, Outcome};
 use ndskit::enginetext::{self as etext, CommentText, LabelDefs, Manifest, TagInfo};
 use ndskit::g3d::tex::{decode_texture, TexParams};
-use ndskit::objstream::{self, Object};
+use ndskit::onyx::sprite::{self, Sprite};
 use ndskit::sad::Sad;
 use ndskit::texobj::{TexFile, TextureObject};
 
 /// The first engine decoder that recognizes `data`.
 pub fn engine(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
-    objstream(ctx, i, data)
+    sprite(ctx, i, data)
         .or_else(|| sad(ctx, i, data))
         .or_else(|| texobj(ctx, i, data))
         .or_else(|| enginetext(ctx, i, data))
@@ -176,16 +176,16 @@ fn texture_image(x: &TextureObject) -> Result<Image, String> {
 }
 
 /// An AOBJ / TBLS / BMP object: typed JSON, the decoded data, and a rewrite check.
-pub fn objstream(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
-    objstream::probe(data)?;
-    let mut out = Outcome::new("nds-objstream");
+pub fn sprite(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    sprite::probe(data)?;
+    let mut out = Outcome::new("nds-onyx");
     let o = &ctx.objs[i];
-    let obj = match Object::parse(data) {
+    let obj = match Sprite::parse(data) {
         Ok(Some(obj)) => obj,
         Ok(None) => return None,
         Err(e) => {
             out.errors
-                .push(format!("{}: {e}", objstream::probe(data)?.name()));
+                .push(format!("{}: {e}", sprite::probe(data)?.name()));
             return Some(out);
         }
     };
@@ -194,15 +194,15 @@ pub fn objstream(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     out.info = json!({"class": obj.kind().name(), "revision": v["revision"]});
     json_file(ctx, &mut out, ex(o, ".json"), &v);
     match &obj {
-        Object::Aobj(a) => {
+        Sprite::Aobj(a) => {
             out.info["animations"] = json!(a.animations.len());
             out.info["frames"] = json!(a.frame_count());
         }
-        Object::Tbls(t) => match t.tile_data() {
+        Sprite::Tbls(t) => match t.tile_data() {
             Ok(d) => file(ctx, &mut out, ex(o, ".tiles.bin"), &d),
             Err(e) => out.errors.push(format!("TBLS data: {e}")),
         },
-        Object::Bmp(b) => match b.pixels() {
+        Sprite::Bmp(b) => match b.pixels() {
             Ok(px) => {
                 file(ctx, &mut out, ex(o, ".pixels.bin"), &px);
                 if let Some((w, h)) = b.size {
@@ -220,8 +220,8 @@ pub fn objstream(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     Some(out)
 }
 
-/// The colors of the palette file a bitmap names (`PLTT`, stored `TTLP`: a `u32` byte
-/// count and that many bytes of BGR555), or a grey ramp when it is not found.
+/// The colors of the palette object (`TTLP`) a bitmap names, or a grey ramp when it is
+/// not found.
 fn palette(ctx: &Ctx, i: usize, name: &[u8]) -> (Vec<u16>, Option<String>) {
     let want = format!("/{}", String::from_utf8_lossy(name).replace('\\', "/"));
     let found = ctx
@@ -229,16 +229,9 @@ fn palette(ctx: &Ctx, i: usize, name: &[u8]) -> (Vec<u16>, Option<String>) {
         .iter()
         .enumerate()
         .find(|(j, p)| *j != i && p.path.eq_ignore_ascii_case(&want))
-        .and_then(|(j, p)| {
-            let d = ctx.bytes(j);
-            let n = u32::from_le_bytes(d.get(4..8)?.try_into().ok()?) as usize;
-            (d.starts_with(b"TTLP") && d.len() == 8 + n && n.is_multiple_of(2)).then(|| {
-                let c = d[8..]
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                    .collect::<Vec<_>>();
-                (c, p.path.clone())
-            })
+        .and_then(|(j, p)| match ndskit::onyx::Object::parse(ctx.bytes(j)) {
+            Ok(ndskit::onyx::Object::Palette(pal)) => Some((pal.colors(), p.path.clone())),
+            _ => None,
         });
     match found {
         Some((c, p)) => (c, Some(p)),

@@ -390,12 +390,24 @@ name = "nds-nitro"
 version = "0.1.0"
 
 [[package]]
-name = "nds-objstream"
+name = "nds-nspace"
 version = "0.1.0"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
+ "nds-g3d",
+ "serde_json",
+]
+
+[[package]]
+name = "nds-onyx"
+version = "0.1.0"
+dependencies = [
+ "formatkit-codec",
+ "formatkit-core",
+ "formatkit-corpus-test",
  "nds-compress",
+ "nds-g3d",
  "serde_json",
 ]
 
@@ -497,7 +509,8 @@ dependencies = [
  "nds-media",
  "nds-narc",
  "nds-nitro",
- "nds-objstream",
+ "nds-nspace",
+ "nds-onyx",
  "nds-rom",
  "nds-sad",
  "nds-save",

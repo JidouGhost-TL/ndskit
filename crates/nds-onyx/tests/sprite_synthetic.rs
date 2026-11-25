@@ -1,6 +1,6 @@
-//! Hand-built objects: parse, fields, byte-identical write, revision choice.
+//! Hand-built 2D objects (`JBOA`, `SLBT`, `" PMB"`): parse, fields, byte-identical write, revision choice.
 
-use nds_objstream::{aobj, bmp, tbls, Aobj, Bmp, Object, Tbls};
+use nds_onyx::sprite::{aobj, bmp, tbls, Aobj, Bmp, Sprite, Tbls};
 
 fn s(v: &mut Vec<u8>, t: &[u8]) {
     v.extend_from_slice(&(t.len() as u32).to_le_bytes());
@@ -67,6 +67,6 @@ fn bmp_sized_and_pixels() {
     assert_eq!(b.revision, bmp::Revision::Sized);
     assert_eq!(b.size, Some((2, 2)));
     assert_eq!(b.pixels().unwrap(), vec![1, 2, 3, 4]);
-    let o = Object::parse(&d).unwrap().unwrap();
+    let o = Sprite::parse(&d).unwrap().unwrap();
     assert_eq!(o.to_bytes(), d);
 }

@@ -18,6 +18,8 @@
 mod decode;
 mod engine;
 mod legacy;
+mod nspace;
+mod onyx;
 mod pair;
 mod png;
 mod text;

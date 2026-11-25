@@ -8,7 +8,7 @@ fn taginfo_with_payload() {
     let pad: Vec<u8> = ((d.len() % 32) as u8..32).collect();
     d.extend_from_slice(&pad);
     d.extend_from_slice(b"RGCN</></IMPORT></INFO>");
-    while d.len() % 32 != 0 {
+    while !d.len().is_multiple_of(32) {
         d.push(b'#');
     }
     let t = TagInfo::parse(&d).unwrap();

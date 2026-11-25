@@ -1,16 +1,19 @@
 [package]
-name = "nds-objstream"
+name = "nds-onyx"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Serialized-stream 2D objects with byte-reversed signatures found on Nintendo DS cartridges: AOBJ sprite animations (`JBOA`, .aap), TBLS tile banks (`SLBT`, .atb) and BMP bitmaps (` PMB`)"
+description = "Onyx engine resource objects (palettes, texels, textures, geometry, meshes, scenes)"
 
 [dependencies]
 formatkit-core.workspace = true
-serde_json.workspace = true
+formatkit-codec.workspace = true
+nds-g3d.workspace = true
 nds-compress.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
+

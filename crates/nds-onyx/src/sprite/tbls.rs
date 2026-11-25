@@ -23,8 +23,8 @@
 
 use serde_json::{json, Value};
 
-use crate::stream::{Reader, Writer};
-use crate::{unlz, ObjError, Result};
+use super::{unlz, Reader, Writer};
+use crate::{Error, Result};
 
 const MAGIC: &[u8; 4] = b"SLBT";
 
@@ -58,14 +58,11 @@ pub struct Tbls {
 }
 
 fn read(data: &[u8], revision: Revision) -> Result<Tbls> {
-    let mut r = Reader::new(data);
-    r.magic(MAGIC)?;
+    let mut r = Reader::new(data, MAGIC, "TBLS")?;
     let data_size = r.u32("data size")?;
     let compressed = r.u8("compressed flag")?;
     if compressed > 1 {
-        return Err(ObjError::Invalid(format!(
-            "TBLS: compressed flag {compressed}"
-        )));
+        return Err(Error::Layout(format!("TBLS: compressed flag {compressed}")));
     }
     let entries = match revision {
         Revision::Plain => None,
@@ -77,7 +74,7 @@ fn read(data: &[u8], revision: Revision) -> Result<Tbls> {
             }
             let sum: u64 = v.iter().map(|&s| u64::from(s)).sum();
             if sum != u64::from(data_size) {
-                return Err(ObjError::Invalid(format!(
+                return Err(Error::Layout(format!(
                     "TBLS: entry sizes sum to {sum}, data size is {data_size}"
                 )));
             }
@@ -104,7 +101,7 @@ impl Tbls {
     pub fn parse(data: &[u8]) -> Result<Tbls> {
         let t = match (read(data, Revision::Plain), read(data, Revision::Sized)) {
             (Ok(_), Ok(_)) => {
-                return Err(ObjError::Invalid(
+                return Err(Error::Layout(
                     "TBLS: both revisions read the file; revision is ambiguous".into(),
                 ))
             }
@@ -127,8 +124,7 @@ impl Tbls {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = Writer::default();
-        w.bytes(MAGIC);
+        let mut w = Writer::new(MAGIC);
         w.u32(self.data_size);
         w.u8(self.compressed);
         if let Some(e) = &self.entries {
@@ -139,7 +135,7 @@ impl Tbls {
             w.len(self.payload.len());
         }
         w.bytes(&self.payload);
-        w.0
+        w.finish()
     }
 
     pub fn to_json(&self) -> Value {
