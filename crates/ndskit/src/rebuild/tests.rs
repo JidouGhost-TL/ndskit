@@ -221,7 +221,10 @@ fn level_two_records_streams_carried_as_stored() {
     let dir = scratch("carried");
     unpack_into(&image, &dir).unwrap();
     let (l2, s2, _) = pack_from(&dir, Level::Two, 1).unwrap();
-    assert!(l2 == image, "level 2 byte-identical with the stream carried");
+    assert!(
+        l2 == image,
+        "level 2 byte-identical with the stream carried"
+    );
     assert_eq!(s2.methods["1ozl"].not_encoded, 1);
     assert_eq!(s2.passed_through.len(), 1);
     let p = &s2.passed_through[0];
@@ -230,4 +233,85 @@ fn level_two_records_streams_carried_as_stored() {
     assert_eq!(p["reason"], "no-encoder");
     assert_eq!(s2.methods["lz10"].exact, 1);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Unpack `image`, pack it at both levels and require both byte-identical; returns the
+/// manifest.
+fn round_trip(image: &[u8], tag: &str) -> Value {
+    let dir = scratch(tag);
+    unpack_into(image, &dir).unwrap();
+    let m: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let (l1, _, _) = pack_from(&dir, Level::One, 1).unwrap();
+    assert!(l1 == image, "{tag}: level 1 byte-identical");
+    let (l2, _, _) = pack_from(&dir, Level::Two, 1).unwrap();
+    assert!(l2 == image, "{tag}: level 2 byte-identical");
+    let _ = std::fs::remove_dir_all(&dir);
+    m
+}
+
+#[test]
+fn image_whose_tables_do_not_parse_rebuilds_without_a_file_system() {
+    // Erased-flash tables: every offset and size 0xFFFFFFFF.
+    let mut image = build();
+    for at in (0x40..0x60).step_by(4) {
+        put32(&mut image, at, 0xFFFF_FFFF);
+    }
+    let crc = ndskit::rom::header_crc16(&image);
+    image[0x15E..0x160].copy_from_slice(&crc.to_le_bytes());
+    assert!(ndskit::fs::FileSystem::parse(&image).is_err());
+    let m = round_trip(&image, "nofs");
+    assert_eq!(m["rom"]["file_system"]["parsed"], false);
+    let kinds: Vec<&str> = m["rom"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"arm9") && kinds.contains(&"banner"));
+    assert!(!kinds.contains(&"fat") && !kinds.contains(&"file"));
+}
+
+#[test]
+fn module_right_after_the_header_is_not_a_header_extension() {
+    // Move the ARM9 module to 0x200, right after the 0x200-byte header.
+    let mut image = build();
+    let h = ndskit::rom::Header::parse(&image).unwrap();
+    let (s, n) = (h.arm9.rom_offset as usize, h.arm9.size as usize);
+    let body = image[s..s + n].to_vec();
+    image[s..s + n].fill(0xFF);
+    image[0x200..0x200 + n].copy_from_slice(&body);
+    put32(&mut image, 0x20, 0x200);
+    let crc = ndskit::rom::header_crc16(&image);
+    image[0x15E..0x160].copy_from_slice(&crc.to_le_bytes());
+    let m = round_trip(&image, "hdr200");
+    assert_eq!(m["rom"]["regions"][0]["len"], 0x200);
+    assert_eq!(m["rom"]["regions"][0]["extended"], false);
+}
+
+#[test]
+fn arm9_size_running_into_the_next_tables_is_cut_there() {
+    // A header ARM9 size that covers the ARM7 module only in part.
+    let mut image = build();
+    let h = ndskit::rom::Header::parse(&image).unwrap();
+    let a7 = h.arm7.rom_offset as usize;
+    put32(
+        &mut image,
+        0x2C,
+        (a7 + 0x10 - h.arm9.rom_offset as usize) as u32,
+    );
+    let crc = ndskit::rom::header_crc16(&image);
+    image[0x15E..0x160].copy_from_slice(&crc.to_le_bytes());
+    let m = round_trip(&image, "cut");
+    let arm9 = m["rom"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "arm9")
+        .unwrap();
+    assert_eq!(
+        arm9["offset"].as_u64().unwrap() + arm9["len"].as_u64().unwrap(),
+        a7 as u64
+    );
+    assert!(arm9["cut_from"].as_u64().is_some());
 }

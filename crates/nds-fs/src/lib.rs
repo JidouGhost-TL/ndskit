@@ -359,6 +359,24 @@ impl FileSystem {
         })
     }
 
+    /// A file system with no files and no overlays over `header`: for images whose
+    /// header points at tables that do not parse (erased flash, stale tool templates),
+    /// so tools that walk the image can still treat its static modules and banner.
+    pub fn without_tables(header: Header) -> Self {
+        Self {
+            header,
+            fat: Fat {
+                entries: Vec::new(),
+            },
+            fnt: Fnt { dirs: Vec::new() },
+            arm9_overlays: Vec::new(),
+            arm7_overlays: Vec::new(),
+            dirs: Vec::new(),
+            files: Vec::new(),
+            by_path: HashMap::new(),
+        }
+    }
+
     /// Every FAT file id, in id order.
     pub fn files(&self) -> &[FileInfo] {
         &self.files

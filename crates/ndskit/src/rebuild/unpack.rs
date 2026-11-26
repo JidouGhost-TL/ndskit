@@ -344,7 +344,16 @@ impl<'p> Unpacker<'p> {
     /// The region list of one cartridge image.
     pub fn rom(&mut self, image: &[u8], path: &str, depth: usize) -> Result<Value, String> {
         let h = Header::parse(image).map_err(|e| e.to_string())?;
-        let fs = FileSystem::parse(image).map_err(|e| e.to_string())?;
+        // A top-level image whose header points at tables that do not parse (erased
+        // flash, a tool template's stale offsets) is modelled without a file system: the
+        // static modules and banner as usual, the table fields kept as stored and every
+        // other byte carried as data.
+        let (fs, fs_error) = match FileSystem::parse(image) {
+            Ok(fs) => (fs, None),
+            Err(e) if depth == 0 => (FileSystem::without_tables(h.clone()), Some(e.to_string())),
+            Err(e) => return Err(e.to_string()),
+        };
+        let tables_ok = fs_error.is_none();
         let twl = h.unit_code & 0x02 != 0;
         let mut regs: Vec<Reg> = Vec::new();
         // NTR images from later SDKs also fill the 0x200..0x1000 extension (digests and
@@ -358,9 +367,9 @@ impl<'p> Unpacker<'p> {
         } else {
             nds_rom_header_len()
         };
-        let hlen = hlen.min(image.len());
+        let mut hlen = hlen.min(image.len());
 
-        // Header with the derived fields zeroed.
+        // Header with the derived fields zeroed (cut to `hlen` once the regions are known).
         let mut hdr = image[..hlen].to_vec();
         let mut derived: Vec<&str> = Vec::new();
         let mut zero = |hdr: &mut Vec<u8>, at: usize, n: usize, what: &'static str| {
@@ -382,7 +391,7 @@ impl<'p> Unpacker<'p> {
             ("ovt7", OVT7_REGION, h.arm7_overlays),
         ];
         for (name, at, t) in tables {
-            if t.size > 0 {
+            if tables_ok && t.size > 0 {
                 zero(&mut hdr, at, 8, name);
             }
         }
@@ -438,7 +447,7 @@ impl<'p> Unpacker<'p> {
         let fnt_slice =
             |t: ndskit::rom::Table| &image[t.offset as usize..(t.offset + t.size) as usize];
         let t = h.file_name_table;
-        if t.size > 0 {
+        if tables_ok && t.size > 0 {
             let raw = fnt_slice(t);
             let canon = fs.fnt.is_canonical() && fs.fnt.to_bytes().ok().as_deref() == Some(raw);
             let v = if canon {
@@ -453,7 +462,7 @@ impl<'p> Unpacker<'p> {
             });
         }
         let t = h.file_allocation_table;
-        if t.size > 0 {
+        if tables_ok && t.size > 0 {
             regs.push(Reg {
                 start: t.offset as usize,
                 end: (t.offset + t.size) as usize,
@@ -464,7 +473,7 @@ impl<'p> Unpacker<'p> {
             (9, h.arm9_overlays, &fs.arm9_overlays),
             (7, h.arm7_overlays, &fs.arm7_overlays),
         ] {
-            if t.size > 0 {
+            if tables_ok && t.size > 0 {
                 regs.push(Reg {
                     start: t.offset as usize,
                     end: (t.offset + t.size) as usize,
@@ -572,13 +581,75 @@ impl<'p> Unpacker<'p> {
         // block) become aliases of that region; any other overlap is not modelled.
         let mut placed: Vec<Reg> = Vec::new();
         let mut aliases: Vec<Value> = Vec::new();
+        let mut nested_tables: Vec<Value> = Vec::new();
         for r in regs {
+            // An uncompressed ARM9 module whose header size runs past the start of a
+            // region that does not fit inside it (files stored after a module size that
+            // covers them only in part): the module region stops where that region
+            // starts, its header fields kept as stored, and what it covered before the
+            // cut stays nested in it.
+            let last = placed.len().wrapping_sub(1);
+            if let Some(prev) = placed.last_mut() {
+                let straddles = r.start < prev.end && r.end > prev.end;
+                let is_arm9 = prev.v["kind"] == "arm9";
+                let keep = r.start - prev.start.min(r.start);
+                let nested_fit = aliases.iter().all(|a| {
+                    a["of"].as_u64() != Some(last as u64)
+                        || a["rel"].as_u64().unwrap_or(0) + a["len"].as_u64().unwrap_or(0)
+                            <= keep as u64
+                }) && nested_tables.iter().all(|t| {
+                    t["offset"].as_u64().unwrap_or(0) + t["len"].as_u64().unwrap_or(0)
+                        <= r.start as u64
+                });
+                // A packed module is cut only where its packed stream has already ended.
+                let packed_end = prev.v["node"]["compressed_end"]
+                    .as_u64()
+                    .map(|e| (e as usize).saturating_sub(h.arm9.ram_address as usize));
+                if straddles
+                    && is_arm9
+                    && nested_fit
+                    && r.start > prev.start
+                    && packed_end.is_none_or(|e| prev.start + e <= r.start)
+                {
+                    let trailer = &image[r.start..(r.start + 12).min(image.len())];
+                    let node = self.arm9(
+                        &image[prev.start..r.start],
+                        trailer,
+                        h.arm9.ram_address,
+                        path,
+                    )?;
+                    let stored_len = prev.end - prev.start;
+                    prev.v["node"] = node;
+                    prev.v["cut_from"] = json!(stored_len);
+                    prev.end = r.start;
+                    hdr[ARM9_ROM_OFFSET..ARM9_ROM_OFFSET + 4]
+                        .copy_from_slice(&image[ARM9_ROM_OFFSET..ARM9_ROM_OFFSET + 4]);
+                    hdr[ARM9_SIZE..ARM9_SIZE + 4].copy_from_slice(&image[ARM9_SIZE..ARM9_SIZE + 4]);
+                    derived.retain(|d| *d != "arm9_rom_offset" && *d != "arm9_size");
+                }
+            }
             if let Some(prev) = placed.last() {
                 if r.start < prev.end {
                     let owner = placed
                         .iter()
                         .rposition(|p| p.start <= r.start && r.end <= p.end);
                     match (owner, r.v["kind"].as_str()) {
+                        // A table stored inside another region (an overlay table within
+                        // the ARM9 module's extent): its bytes come with that region and
+                        // its header fields are kept as stored.
+                        (Some(_), Some(k @ ("fnt" | "fat" | "ovt"))) => {
+                            let (name, at) = match (k, r.v["proc"].as_u64()) {
+                                ("fnt", _) => ("fnt", FNT_REGION),
+                                ("fat", _) => ("fat", FAT_REGION),
+                                (_, Some(9)) => ("ovt9", OVT9_REGION),
+                                _ => ("ovt7", OVT7_REGION),
+                            };
+                            hdr[at..at + 8].copy_from_slice(&image[at..at + 8]);
+                            derived.retain(|d| *d != name);
+                            nested_tables.push(json!({"table": name, "offset": r.start,
+                                "len": r.end - r.start}));
+                            continue;
+                        }
                         (Some(o), Some("file")) => {
                             for id in r.v["ids"].as_array().cloned().unwrap_or_default() {
                                 aliases.push(
@@ -626,6 +697,19 @@ impl<'p> Unpacker<'p> {
                 }
                 Ok(())
             };
+        // An NTR image with data in 0x200..0x1000 that a region starts inside (a module
+        // placed right after the 0x200-byte header) has no header extension.
+        let extended = if extended
+            && placed
+                .first()
+                .is_some_and(|r| r.start >= nds_rom_header_len() && r.start < hlen)
+        {
+            hlen = nds_rom_header_len().min(image.len());
+            hdr.truncate(hlen);
+            false
+        } else {
+            extended
+        };
         out.push(json!({"kind": "header", "offset": 0, "len": hlen, "extended": extended}));
         cursor = cursor.max(hlen);
         let mut region_index_of_start = std::collections::HashMap::new();
@@ -698,13 +782,24 @@ impl<'p> Unpacker<'p> {
         }
         out[0]["part"] = json!(self.parts.put(&hdr)?);
         out[0]["derived"] = json!(derived);
-        Ok(json!({
+        let mut m = json!({
             "image_len": image.len(),
             "twl": twl,
             "regions": out,
             "fat_special": special,
             "rom_size": rom_size,
-        }))
+        });
+        if !nested_tables.is_empty() {
+            m["nested_tables"] = json!(nested_tables);
+        }
+        if let Some(e) = fs_error {
+            self.stats
+                .parse_errors
+                .push(json!({"path": path, "format": "file system", "error": e,
+                    "model": "no file system: tables kept as stored, their bytes carried"}));
+            m["file_system"] = json!({"parsed": false, "error": e});
+        }
+        Ok(m)
     }
 
     fn arm9(&mut self, body: &[u8], trailer: &[u8], ram: u32, path: &str) -> Result<Value, String> {
