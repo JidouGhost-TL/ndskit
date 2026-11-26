@@ -72,7 +72,7 @@ fn build(syms: &[u8]) -> (Vec<Node>, usize) {
         }
     }
     if nodes.len() == 1 {
-        // One distinct symbol: a two-leaf tree (not seen in shipped data).
+        // One distinct symbol: a two-leaf tree holding it twice (as shipped streams do).
         let Node::Leaf(s) = nodes[0] else {
             unreachable!()
         };
@@ -181,7 +181,10 @@ pub fn encode(data: &[u8], width: Width) -> Option<Vec<u8>> {
     let mut stack = vec![(root, Vec::new())];
     while let Some((id, code)) = stack.pop() {
         match nodes[id] {
-            Node::Leaf(s) => codes[usize::from(s)] = code,
+            // A one-symbol stream's tree has the symbol in both leaves; shipped streams
+            // code it with the `0` leaf (every bit zero).
+            Node::Leaf(s) if codes[usize::from(s)].is_empty() => codes[usize::from(s)] = code,
+            Node::Leaf(_) => {}
             Node::Internal(a, b) => {
                 let mut c1 = code.clone();
                 c1.push(true);
@@ -251,6 +254,14 @@ mod tests {
                 assert!((4 + usize::from(enc[4]) * 2 + 2).is_multiple_of(4));
             }
         }
+    }
+
+    #[test]
+    fn one_symbol_stream_codes_the_zero_leaf() {
+        // Table: size byte 1, root with both children leaves, the symbol twice; the 32
+        // codes are all `0` bits.
+        let enc = encode(&[0x99; 32], Width::Bits8).unwrap();
+        assert_eq!(enc, [0x28, 0x20, 0, 0, 1, 0xC0, 0x99, 0x99, 0, 0, 0, 0]);
     }
 
     #[test]

@@ -150,7 +150,33 @@ type Candidate<'a> = (String, Box<dyn Fn() -> Option<Vec<u8>> + 'a>);
 /// Reproduce the stored stream of `method` from its decoded bytes: the first encoder
 /// policy whose output (zero-padded to 4 bytes when the stored stream has a `tail`) is
 /// byte-identical, else a recorded pass-through with the reason.
+///
+/// A zero tail that is not padding to 4 bytes (one or more zero bytes after a stream
+/// whose end is already aligned, or fewer than reach the next multiple) is layout: the
+/// stream before it is reproduced on its own and the same zero bytes appended.
 fn reproduce(method: &str, data: &[u8], stored: &[u8], tail: usize) -> Outcome {
+    let o = reproduce_framed(method, data, stored, tail);
+    let body = stored.len().saturating_sub(tail);
+    if tail == 0
+        || matches!(o, Outcome::Exact { .. })
+        || body.next_multiple_of(4) == stored.len()
+        || stored[body..].iter().any(|&b| b != 0)
+    {
+        return o;
+    }
+    match reproduce_framed(method, data, &stored[..body], 0) {
+        Outcome::Exact { mut bytes, variant } => {
+            bytes.resize(stored.len(), 0);
+            Outcome::Exact {
+                bytes,
+                variant: format!("{variant}, zero tail {tail}"),
+            }
+        }
+        _ => o,
+    }
+}
+
+fn reproduce_framed(method: &str, data: &[u8], stored: &[u8], tail: usize) -> Outcome {
     if let Some(o) = ndskit::engine_codec::layer::reproduce(method, stored, data) {
         return o;
     }
