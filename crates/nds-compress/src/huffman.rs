@@ -23,8 +23,8 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 
-use core::cmp::Reverse;
 use alloc::collections::{BinaryHeap, VecDeque};
+use core::cmp::Reverse;
 
 use formatkit_codec::write_tagged_header;
 
@@ -214,9 +214,9 @@ pub fn encode(data: &[u8], width: Width) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
     use formatkit_codec::decode_tagged_huffman;
 
     fn samples() -> Vec<Vec<u8>> {

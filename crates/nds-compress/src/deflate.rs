@@ -129,9 +129,9 @@ pub fn reproduce(stored: &[u8], data: &[u8]) -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     #[test]
     fn header_classes() {

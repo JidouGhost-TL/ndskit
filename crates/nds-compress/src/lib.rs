@@ -183,9 +183,9 @@ impl Decompressor for TaggedDecompressor {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
     use formatkit_codec::{encode_tagged_lz77, encode_tagged_lz77_extended, encode_tagged_rle};
 
     fn sample() -> Vec<u8> {

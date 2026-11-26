@@ -322,6 +322,16 @@ pub fn find_module_params(arm9: &[u8], trailer: &[u8], ram_address: u32) -> Opti
         .find_map(at_offset)
 }
 
+/// Length of the NITRO module footer that follows the ARM9 static image in the ROM (official ROM layout:
+/// `0xDEC00621`, the module-params offset, a zero word).
+pub const NITRO_FOOTER_LEN: usize = 12;
+
+fn packed_nitro_footer(tail: &[u8]) -> bool {
+    tail.len() == NITRO_FOOTER_LEN
+        && u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]) == MODULE_PARAMS_MAGIC[0]
+        && tail[8..12] == [0, 0, 0, 0]
+}
+
 /// Expand the ARM9 static module as crt0 does. `arm9` is the binary as stored (loaded at
 /// `ram_address`), `params` its module parameters. Returns `Ok(None)` when the module is
 /// not compressed; otherwise the expanded module, whose length must reach the declared
@@ -349,6 +359,15 @@ pub fn decode_arm9(
         })?;
     let out = decode(&arm9[..end], max_output)?;
     let expected = params.static_end.wrapping_sub(ram_address) as usize;
+    // Some builds packed the 12-byte NITRO module footer (magic 0xDEC00621, module-params offset, 0) together
+    // with the module, so the stream expands to exactly static end + that footer. The bytes are kept as
+    // decoded (a re-encode must reproduce the stored stream); only the length check accepts them.
+    if params.static_end != 0
+        && out.len() == expected + NITRO_FOOTER_LEN
+        && packed_nitro_footer(&out[expected..])
+    {
+        return Ok(Some(out));
+    }
     if params.static_end != 0 && out.len() != expected {
         return Err(BackwardError::SizeMismatch {
             decoded: out.len(),
@@ -552,9 +571,9 @@ pub fn encode_with(data: &[u8], rules: EncodeRules) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     const MAX: usize = 1 << 24;
 
@@ -764,6 +783,41 @@ mod tests {
             decode_arm9(&arm9, ram, &params, MAX).unwrap().unwrap(),
             module
         );
+    }
+
+    #[test]
+    fn arm9_with_packed_nitro_footer_is_accepted_as_decoded() {
+        // The module and its 12-byte NITRO footer packed as one stream: the expansion is static end + 12,
+        // kept byte for byte; any other overrun is still a size mismatch.
+        let mut module = vec![0xEAu8; 0x800];
+        module.extend(samples()[0].iter());
+        let ram = 0x0200_0000u32;
+        let static_end = ram + module.len() as u32;
+        let mut packed = module.clone();
+        packed.extend_from_slice(&MODULE_PARAMS_MAGIC[0].to_le_bytes());
+        packed.extend_from_slice(&0x0B64u32.to_le_bytes());
+        packed.extend_from_slice(&[0; 4]);
+        let enc = encode(&packed).unwrap();
+        let params = ModuleParams {
+            offset: 0,
+            static_end,
+            compressed_end: ram + enc.len() as u32,
+        };
+        assert_eq!(
+            decode_arm9(&enc, ram, &params, MAX).unwrap().unwrap(),
+            packed
+        );
+        let mut junk = module.clone();
+        junk.extend_from_slice(&[0x55; 12]);
+        let enc = encode(&junk).unwrap();
+        let params = ModuleParams {
+            compressed_end: ram + enc.len() as u32,
+            ..params
+        };
+        assert!(matches!(
+            decode_arm9(&enc, ram, &params, MAX),
+            Err(BackwardError::SizeMismatch { .. })
+        ));
     }
 
     #[test]
