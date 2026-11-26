@@ -6,9 +6,11 @@ use serde_json::json;
 use super::decode::{atlas, ex, json_file, png, sheet, verify, Ctx, Outcome};
 use super::pair::Pick;
 use ndskit::engine_gfx::bldt::{self, Bldt, Body, Kind};
+use ndskit::engine_gfx::fnt1::Fnt1;
 use ndskit::engine_gfx::ftex::Ftex;
 use ndskit::engine_gfx::gif::Gif;
 use ndskit::engine_gfx::grph::Grph;
+use ndskit::engine_gfx::ngr1::Ngr1;
 use ndskit::engine_gfx::nimg::{Nimg, Pixels};
 use ndskit::engine_gfx::ntex::Ntex;
 use ndskit::engine_gfx::piff::Piff;
@@ -26,6 +28,8 @@ pub fn claims(sig: &str, data: &[u8]) -> bool {
         "GRPH" => Grph::parse(data).is_ok(),
         "BLDT" => Bldt::parse(data).is_ok(),
         "PIFF" => true,
+        "NGR1" => Ngr1::parse(data).is_ok(),
+        "FNT1" => Fnt1::parse(data).is_ok(),
         _ => false,
     }
 }
@@ -41,6 +45,8 @@ pub fn decode(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
         "GRPH" => grph(ctx, i, data),
         "BLDT" => bldt(ctx, i, data),
         "PIFF" => piff(ctx, i, data),
+        "NGR1" => ngr1(ctx, i, data),
+        "FNT1" => fnt1(ctx, i, data),
         _ => unreachable!("claims() admits only the signatures handled here"),
     }
 }
@@ -75,6 +81,44 @@ fn gif(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
             png(ctx, &mut out, ex(o, ".frames.png"), &a);
         }
     }
+    out
+}
+
+fn ngr1(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-engine-gfx");
+    let f = Ngr1::parse(data).expect("checked by claims");
+    verify(&mut out, ctx, data, Ok(f.to_bytes()));
+    out.info = json!({"width": f.width, "height": f.height, "mode": f.mode(),
+                      "map": !f.map.is_empty(), "colors": f.colors(), "frames": f.frame_count()});
+    match f.to_image() {
+        Some(img) => png(ctx, &mut out, ex(&ctx.objs[i], ".png"), &img),
+        None => out.info["pixels"] = json!(format!("mode {} layout not rendered", f.mode())),
+    }
+    out
+}
+
+fn fnt1(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-engine-gfx");
+    let f = Fnt1::parse(data).expect("checked by claims");
+    verify(&mut out, ctx, data, Ok(f.to_bytes()));
+    out.info = json!({"width": f.width, "height": f.height(), "glyphs": f.glyphs.len(),
+                      "colors": f.colors()});
+    let o = &ctx.objs[i];
+    png(ctx, &mut out, ex(o, ".png"), &f.to_image());
+    let glyphs: Vec<_> = f
+        .glyphs
+        .iter()
+        .map(|g| {
+            json!({"code": g.code, "char": g.text(), "x": g.x, "advance": g.advance(),
+                        "ink_width": g.ink_width(), "bearing_y": g.bearing_y()})
+        })
+        .collect();
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".json"),
+        &json!({"format": "FNT1", "width": f.width, "height": f.height(), "glyphs": glyphs}),
+    );
     out
 }
 

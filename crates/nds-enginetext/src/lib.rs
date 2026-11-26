@@ -6,6 +6,7 @@
 //! | [`manifest`] | a keyword and its argument (`Texture "…"`, `Model "…"`) | decompiled lexer and statement handler; corpus (one statement per line) |
 //! | [`labeldefs`] | `//-----` + `g2dcvtr` banner (`*_LBLDEFS.h`) | converter output text; corpus (line shapes) |
 //! | [`script`] | `//--` | corpus only (lines, `Name(…);` calls) |
+//! | [`loch`] | `LOCH` + `LOCL` (`.loc`) | decompiled string lookup (flags, selected section, counted offsets); corpus (one section) |
 //!
 //! Every model writes back byte-identically. Text is exported as UTF-8 through `nds-text`
 //! codecs in the code page detected per file, with undecodable bytes escaped losslessly.
@@ -34,6 +35,7 @@ use nds_text::{Codec, TagStyle, TextEncoding};
 
 pub mod catalog;
 pub mod labeldefs;
+pub mod loch;
 pub mod manifest;
 pub mod script;
 pub mod taginfo;

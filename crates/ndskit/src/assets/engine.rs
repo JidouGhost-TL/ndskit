@@ -24,6 +24,77 @@ pub fn engine(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         .or_else(|| rev(ctx, i, data))
         .or_else(|| soundlist(ctx, i, data))
         .or_else(|| spotdata(ctx, i, data))
+        .or_else(|| swdl(ctx, i, data))
+        .or_else(|| loch(ctx, i, data))
+}
+
+/// `swdl` sound bank: JSON of the header fields and chunk table, and every chunk payload.
+pub fn swdl(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::swdl::Swdl;
+    if !Swdl::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-engine-archive");
+    let o = &ctx.objs[i];
+    let s = match Swdl::parse(data) {
+        Ok(s) => s,
+        Err(e) => {
+            out.errors.push(format!("swdl: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+    let tag = |t: &[u8; 4]| String::from_utf8_lossy(t).into_owned();
+    out.info = json!({"id": s.id, "mode": s.mode(), "waves": s.wave_slots(),
+                      "programs": s.program_slots(), "chunks": s.chunks.len()});
+    let table: Vec<_> = s
+        .chunks
+        .iter()
+        .map(|c| json!({"tag": tag(&c.tag), "size": c.payload.len()}))
+        .collect();
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".json"),
+        &json!({"format": "swdl", "id": s.id, "name": s.name(), "mode": s.mode(),
+                "wave_slots": s.wave_slots(), "program_slots": s.program_slots(), "chunks": table}),
+    );
+    for (n, c) in s.chunks.iter().enumerate() {
+        let t = super::walk::safe_component(tag(&c.tag).trim());
+        file(
+            ctx,
+            &mut out,
+            ex(o, &format!(".chunks/{n:02}_{t}.bin")),
+            &c.payload,
+        );
+    }
+    Some(out)
+}
+
+/// `LOCH` string table: the selected section's strings as JSON.
+pub fn loch(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::enginetext::loch::Loch;
+    if !Loch::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-enginetext");
+    let l = match Loch::parse(data) {
+        Ok(l) => l,
+        Err(e) => {
+            out.errors.push(format!("LOCH: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, l.to_bytes().map_err(|e| e.to_string()));
+    let texts = l.texts();
+    out.info = json!({"kind": "loch", "sections": l.sections.len(), "strings": texts.len()});
+    json_file(
+        ctx,
+        &mut out,
+        ex(&ctx.objs[i], ".json"),
+        &json!({"format": "LOCH", "selected": l.selected, "strings": texts}),
+    );
+    Some(out)
 }
 
 /// `SDAT`-signed record pack (no NITRO header): the index as JSON and every record payload.

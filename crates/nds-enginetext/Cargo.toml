@@ -12,10 +12,11 @@ default = ["std"]
 std = ["nds-catalog/std", "nds-text/std"]
 
 [dependencies]
+formatkit-core.workspace = true
+formatkit-layout.workspace = true
 nds-catalog.workspace = true
 serde_json.workspace = true
 nds-text.workspace = true
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-formatkit-core.workspace = true

@@ -172,6 +172,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     let collision = nitro_signature(sig) && !nitro_byte_order(data);
     let sig = if collision { "" } else { sig };
     let mut out = match sig {
+        _ if o.meta.get("cartridge").is_some() => cartridge(ctx, i),
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
         "CONCAT" | "TBND" => concat(ctx, i),
@@ -398,6 +399,17 @@ fn banner(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         }
         Err(e) => err(&mut out, "banner", e),
     }
+    out
+}
+
+/// A cartridge image inside a file (download-play child): its files are their own rows.
+fn cartridge(ctx: &Ctx, i: usize) -> Outcome {
+    let mut out = Outcome::new("nds-rom");
+    out.status = "container";
+    let members = ctx.objs.iter().filter(|o| o.parent == Some(i)).count();
+    let mut info = ctx.objs[i].meta["cartridge"].clone();
+    info["members"] = json!(members);
+    out.info = info;
     out
 }
 

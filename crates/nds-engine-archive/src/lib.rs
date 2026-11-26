@@ -32,6 +32,7 @@ pub mod kaph;
 pub mod rev;
 pub mod soundlist;
 pub mod spotdata;
+pub mod swdl;
 pub mod xapa;
 
 /// A file that is not a well-formed instance of its archive layout.

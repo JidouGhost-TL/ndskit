@@ -489,6 +489,23 @@
     {
       "capabilities": [
         "parse",
+        "reproduce"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "engine-swdl"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "audio.swdl",
+      "notes": "Engine swdl sound bank (layout from the engine's bank loader): header (version 0x0415, bank id, slot counts, mode) and a chunk stream (wavi, prgi, kgrp, pcmd) stepped by each chunk's own alignment to 'eod ', alignment gaps kept as stored; payloads opaque, kept byte-identical.",
+      "signatures": [
+        "swdl"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
         "decode",
         "reproduce",
         "author"
@@ -800,6 +817,24 @@
       "notes": "Engine sound bind list (WAVE / BANK / SEQ chunks of u32 resource ids, layout from the engine's three bind passes): id tables kept byte-identical and buildable from id lists.",
       "signatures": [
         "WAVE"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "font",
+      "corpus_keys": [
+        "engine-fnt1"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "font.fnt1",
+      "notes": "Engine FNT1 bitmap font (layout from the engine's font loader): one byte-per-pixel glyph strip, 12-byte glyph records ending in 0x0D, BGR555 palette; strip rendered to RGBA and glyph metrics to JSON, kept byte-identical.",
+      "signatures": [
+        "FNT1"
       ],
       "tier": 2
     },
@@ -1228,6 +1263,24 @@
       "notes": "NITRO-CHARACTER screen data files (.nsc), including the affine screen variant.",
       "signatures": [
         "NCSC"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-ngr1"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.ngr1",
+      "notes": "Engine NGR1 graphic (layout from the engine's graphic loader): 8-bit characters, optional screen map, BGR555 palette and 12-byte frame records; screen-mapped and stacked-canvas layouts rendered to RGBA, kept byte-identical.",
+      "signatures": [
+        "NGR1"
       ],
       "tier": 2
     },
@@ -1954,6 +2007,24 @@
       ],
       "category": "text",
       "corpus_keys": [
+        "enginetext-loch"
+      ],
+      "crate": "nds-enginetext",
+      "id": "text.loch",
+      "notes": "Engine LOCH localized string table (layout from the engine's string lookup): flags, selected LOCL section, counted string offsets from the section start, UTF-16LE strings decoded to JSON, kept byte-identical.",
+      "signatures": [
+        "LOCH"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "text",
+      "corpus_keys": [
         "enginetext-manifest"
       ],
       "crate": "nds-enginetext",
@@ -2120,18 +2191,18 @@
   "summary": {
     "by_capability": {
       "author": 46,
-      "decode": 85,
+      "decode": 88,
       "edit": 24,
-      "parse": 116,
-      "reproduce": 108
+      "parse": 120,
+      "reproduce": 112
     },
     "by_tier": {
       "0": 0,
       "1": 5,
-      "2": 114,
+      "2": 118,
       "3": 0
     },
-    "formats": 119
+    "formats": 123
   },
   "tool": "ndskit",
   "verified_patches": [

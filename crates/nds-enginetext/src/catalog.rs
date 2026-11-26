@@ -44,4 +44,14 @@ pub const FORMATS: &[FormatEntry] = &[
         corpus_keys: &["enginetext-manifest"],
         notes: "Engine keyword-statement manifest text (`Texture \"...\"`, `Model \"...\"`, ...): lexed statements decoded to JSON, kept byte-identical.",
     },
+    FormatEntry {
+        id: "text.loch",
+        category: Category::Text,
+        crate_name: "nds-enginetext",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &["LOCH"],
+        corpus_keys: &["enginetext-loch"],
+        notes: "Engine LOCH localized string table (layout from the engine's string lookup): flags, selected LOCL section, counted string offsets from the section start, UTF-16LE strings decoded to JSON, kept byte-identical.",
+    },
 ];

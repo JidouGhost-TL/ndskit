@@ -279,6 +279,22 @@ fn engine_wrapper(data: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     None
 }
 
+/// A cartridge image inside a file (a download-play child, a nested `.srl`): a header
+/// whose CRC checks, the logo CRC as well unless the name says `.srl` / `.nds`, and a
+/// filesystem that parses. The rebuild's unpacker uses the same test, so both walk the
+/// same children.
+pub(crate) fn is_child_rom(data: &[u8], name: &str) -> bool {
+    if data.len() < 0x8000 {
+        return false;
+    }
+    let Ok(h) = ndskit::rom::Header::parse(data) else {
+        return false;
+    };
+    let ext = ext_of(name);
+    (h.header_crc16_ok && (h.logo_crc16_ok || ext == "srl" || ext == "nds"))
+        && FileSystem::parse(data).is_ok()
+}
+
 /// Layer name of a 4-byte `nftr` prefix in front of an `RTFN` font.
 pub const NFTR_PREFIX: &str = "nftr-prefix";
 
@@ -620,6 +636,15 @@ impl<'r> Walker<'r> {
         // An archive signature without a NITRO-System file header is an engine file that
         // shares the four characters; it is not recursed into.
         let framed = super::decode::nitro_byte_order(self.objs[idx].content.bytes(self.rom));
+        // A cartridge image inside a file (a download-play child, a nested `.srl`) is an
+        // image: its filesystem is walked like the top-level one.
+        if is_child_rom(self.objs[idx].content.bytes(self.rom), &self.objs[idx].name) {
+            if let Err(e) = self.child_rom(idx, depth) {
+                walk_errors.push(e);
+            }
+            self.objs[idx].walk_errors.extend(walk_errors);
+            return;
+        }
         let r = match sig.as_str() {
             "NARC" if framed => self.narc(idx, depth),
             "SDAT" if framed => self.sdat(idx, depth),
@@ -636,6 +661,83 @@ impl<'r> Walker<'r> {
             walk_errors.push(e);
         }
         self.objs[idx].walk_errors.extend(walk_errors);
+    }
+
+    /// The files and banner of a cartridge image held by object `idx`: `#rom:<path>`
+    /// (unreferenced files `#rom:/<unreferenced>/file_<id>`), chain step
+    /// `{"rom_file": id, "path": ..}`, and `#rom:/<banner>`; overlays are code (see
+    /// `ndskit unpack-code`). The object records the image's header facts as
+    /// `container_meta.cartridge`.
+    fn child_rom(&mut self, idx: usize, depth: usize) -> Result<(), String> {
+        let content = self.objs[idx].content.clone();
+        let data = content.bytes(self.rom);
+        let header = ndskit::rom::Header::parse(data).map_err(|e| format!("ROM: header: {e}"))?;
+        let fs = FileSystem::parse(data).map_err(|e| format!("ROM: filesystem: {e}"))?;
+        let chain = self.member_chain(idx);
+        let (ppath, pkey) = (self.objs[idx].path.clone(), self.objs[idx].key.clone());
+        let mut files = 0usize;
+        // The banner, as the top-level walk reads it.
+        let boff = header.banner_offset as usize;
+        if boff != 0 && boff < data.len() {
+            if let Some(kind) = ndskit::banner::Kind::sniff(&data[boff..]) {
+                let len = kind.size().min(data.len() - boff);
+                let mut ch = chain.clone();
+                ch.push(json!({"rom_banner": boff}));
+                self.objs.push(Obj {
+                    path: format!("{ppath}#rom:/<banner>"),
+                    key: format!("{pkey}/_banner"),
+                    chain: ch,
+                    stored: content.slice(boff, len),
+                    compression: None,
+                    content: content.slice(boff, len),
+                    group: format!("obj:{idx}:banner"),
+                    order: 0,
+                    name: "banner".into(),
+                    ext: "bnr".into(),
+                    sig: "BANNER".into(),
+                    parent: Some(idx),
+                    meta: Value::Null,
+                    walk_errors: Vec::new(),
+                });
+            }
+        }
+        for f in fs.files() {
+            let (path, name) = match (&f.kind, &f.path) {
+                (FileKind::Named, Some(p)) => {
+                    (p.clone(), p.rsplit('/').next().unwrap_or(p).to_string())
+                }
+                (FileKind::Unreferenced, _) => (
+                    format!("/<unreferenced>/file_{:04}", f.id),
+                    format!("file_{:04}", f.id),
+                ),
+                _ => continue,
+            };
+            let (s, e) = (f.start as usize, f.end as usize);
+            if e < s || e > data.len() {
+                continue;
+            }
+            let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let mut ch = chain.clone();
+            ch.push(json!({"rom_file": f.id, "path": path}));
+            let place = Place {
+                key: format!("{pkey}/{}", safe_path(&path)),
+                path: format!("{ppath}#rom:{path}"),
+                chain: ch,
+                group: format!("obj:{idx}:dir:{dir}"),
+                order: f.id as usize,
+                name,
+                parent: Some(idx),
+                meta: Value::Null,
+                decoded: None,
+            };
+            self.add(content.slice(s, e - s), place, depth + 1);
+            files += 1;
+        }
+        self.objs[idx].meta = json!({"cartridge": {
+            "title": header.title, "game_code": header.game_code, "maker_code": header.maker_code,
+            "revision": header.revision, "files": files,
+        }});
+        Ok(())
     }
 
     /// The chain prefix for members of object `idx`.

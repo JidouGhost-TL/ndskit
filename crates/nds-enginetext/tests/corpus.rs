@@ -160,3 +160,38 @@ fn enginetext_comment_text_matches_spec() {
 fn enginetext_manifest_matches_spec() {
     formatkit_corpus_test::run_dir("enginetext-manifest", &Subject(Kind::Manifest));
 }
+
+/// `enginetext-loch`: one `LOCH` string table per sample: sections, string count, a hash
+/// of the decoded strings, byte-identical write.
+struct LochSubject;
+
+impl Digest for LochSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_enginetext::loch::Loch;
+        let l = Loch::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut c = BTreeSet::new();
+        c.insert(format!("sections:{}", l.sections.len()));
+        let texts = l.texts();
+        if texts.iter().any(|t| !t.is_ascii()) {
+            c.insert("text:non-ascii".into());
+        }
+        if texts.iter().any(String::is_empty) {
+            c.insert("text:empty-string".into());
+        }
+        let roundtrip_ok = l.to_bytes().is_ok_and(|w| w == bytes);
+        if !roundtrip_ok {
+            c.insert("roundtrip:differs".into());
+        }
+        let tv = json!(texts);
+        with_file_hash(
+            json!({"coverage": c, "strings": texts.len(), "texts_hash": json_hash(&tv),
+                   "roundtrip_ok": roundtrip_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn enginetext_loch_matches_spec() {
+    formatkit_corpus_test::run_dir("enginetext-loch", &LochSubject);
+}

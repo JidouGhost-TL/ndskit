@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 119 | 114 | 5 | 0 |
+| all | 123 | 118 | 5 | 0 |
 
 ## rom
 
@@ -79,6 +79,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `gfx.ncob` | nds-g2d-legacy | parse, reproduce | 2 | `NCOB` | `legacy-ncob` | NITRO-CHARACTER cell data files (.nce). |
 | `gfx.ncpr` | nds-g2d | parse, decode, reproduce, author | 2 | `NCPR` | `nitro-ncpr` | NCLR-compatible palettes stored under the older NCPR signature. |
 | `gfx.ncsc` | nds-g2d-legacy | parse, reproduce | 2 | `NCSC` | `legacy-ncsc` | NITRO-CHARACTER screen data files (.nsc), including the affine screen variant. |
+| `gfx.ngr1` | nds-engine-gfx | parse, decode, reproduce | 2 | `NGR1` | `engine-ngr1` | Engine NGR1 graphic (layout from the engine's graphic loader): 8-bit characters, optional screen map, BGR555 palette and 12-byte frame records; screen-mapped and stacked-canvas layouts rendered to RGBA, kept byte-identical. |
 | `gfx.nimg` | nds-engine-gfx | parse, decode, reproduce | 2 | `NIMG` | `engine-nimg` | Engine NIMG chunked direct-color image: BGR555-with-alpha, RGBA8888 and 8-bit luminance pixel types, optionally SDK LZ77-compressed, decoded to RGBA and kept byte-identical. |
 | `gfx.nmcr` | nds-g2d-cell | parse, decode, reproduce, author | 2 | `NMCR` | `nitro-nmcr` | NITRO-System NMCR multi-cell banks: node trees combining cell-animation sequences with position and play-mode attributes, exported to JSON and built from an authored node list. |
 | `gfx.nscr` | nds-g2d | parse, decode, reproduce, author | 2 | `NSCR` | `nitro-nscr` `nitro-bg-render` | NITRO-System NSCR screens: text, affine, affine-extended and bitmap screen formats, composed with character and palette data into an RGBA image and built from entry data. |
@@ -130,6 +131,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | id | crate | capabilities | tier | signatures | corpus keys | notes |
 |---|---|---|---:|---|---|---|
+| `font.fnt1` | nds-engine-gfx | parse, decode, reproduce | 2 | `FNT1` | `engine-fnt1` | Engine FNT1 bitmap font (layout from the engine's font loader): one byte-per-pixel glyph strip, 12-byte glyph records ending in 0x0D, BGR555 palette; strip rendered to RGBA and glyph metrics to JSON, kept byte-identical. |
 | `font.nftr` | nds-font | parse, decode, reproduce, edit | 2 | `NFTR` | `nitro-nftr` | NITRO-System NFTR font: glyph bitmaps (1 to 8 bpp), width and code-map blocks over resource versions 0.1 through 1.2, decoded to a PNG glyph sheet, BDF and JSON metrics, and edited by replacing glyph pixels. |
 
 ## audio
@@ -147,6 +149,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `audio.strm` | nds-snd-wave | parse, decode, reproduce, edit | 2 | `STRM` | `snd-strm` | NITRO-Composer STRM stream: multi-channel PCM8, PCM16 and IMA-ADPCM blocks decoded to PCM and WAV, re-encoded from PCM into the same block layout. |
 | `audio.swar` | nds-snd-wave | parse, decode, reproduce, edit, author | 2 | `SWAR` | `snd-swar` | NITRO-Composer SWAR wave archive: an offset table of embedded waves decoded to PCM and WAV, members replaced and the table rebuilt, and archives built fresh from a wave list. |
 | `audio.swav` | nds-snd-wave | parse, decode, reproduce, edit, author | 2 | `SWAV` | `snd-swav` | NITRO-Composer SWAV single wave: PCM8, PCM16 and IMA-ADPCM sample data decoded to PCM and WAV, re-encoded from PCM and built fresh from parameters and samples. |
+| `audio.swdl` | nds-engine-archive | parse, reproduce | 2 | `swdl` | `engine-swdl` | Engine swdl sound bank (layout from the engine's bank loader): header (version 0x0415, bank id, slot counts, mode) and a chunk stream (wavi, prgi, kgrp, pcmd) stepped by each chunk's own alignment to 'eod ', alignment gaps kept as stored; payloads opaque, kept byte-identical. |
 
 ## video
 
@@ -165,6 +168,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `text.comment-text` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-comment-text` | Comment-led engine script/table text: lines and `Name(...)` calls decoded to escaped text and JSON, kept byte-identical including line endings. |
 | `text.gnal` | nds-text | parse, decode, reproduce, edit, author | 2 | `GNAL` | `text-gnal` | Engine GNAL localisation file: wide or compact entry headers over UTF-16LE or CP1252 lines, decoded to escaped text, edited and built fresh from entries. |
 | `text.labeldefs` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-labeldefs` | NITRO-SDK 2D converter label-definition header (*_LBLDEFS.h): numbered animation labels and the converter banner decoded to JSON, kept byte-identical. |
+| `text.loch` | nds-enginetext | parse, decode, reproduce | 2 | `LOCH` | `enginetext-loch` | Engine LOCH localized string table (layout from the engine's string lookup): flags, selected LOCL section, counted string offsets from the section start, UTF-16LE strings decoded to JSON, kept byte-identical. |
 | `text.manifest` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-manifest` | Engine keyword-statement manifest text (`Texture "..."`, `Model "..."`, ...): lexed statements decoded to JSON, kept byte-identical. |
 | `text.mesg-table` | nds-text | parse, decode, reproduce | 2 | `MESG` | `text-mesg-table` | Engine MESG message table (a file-size word where MESGbmg1 has its type; corpus-derived): ID/flag/offset entries over NUL-terminated UTF-16LE messages with 0xFFFF control codes of corpus-derived arity, decoded to escaped text and JSON and written back byte-identically. |
 | `text.offset-table` | nds-text | parse, decode, reproduce, edit | 2 |  | `text-offset-table` | Detected offset-table string container (header, offset table and string pool over several addressing and header-field conventions), decoded to escaped text, relaid out after edits and written back byte-identically. |

@@ -586,3 +586,91 @@ fn engine_bldt_matches_spec() {
 fn engine_piff_matches_spec() {
     formatkit_corpus_test::run_dir("engine-piff", &PiffSubject);
 }
+
+/// `engine-ngr1`: one `NGR1` graphic per sample: canvas, mode, section sizes, frame
+/// count, byte-identical write and the rendered pixels (modes 1 and 2).
+struct Ngr1Subject;
+
+impl Digest for Ngr1Subject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_gfx::ngr1::Ngr1;
+        let f = Ngr1::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let roundtrip_ok = roundtrip(bytes, &f.to_bytes(), &mut coverage);
+        coverage.insert(format!("mode:{}", f.mode()));
+        coverage.insert(
+            if f.map.is_empty() {
+                "map:none"
+            } else {
+                "map:screen"
+            }
+            .into(),
+        );
+        if !f.gap.is_empty() {
+            coverage.insert(format!("gap:{}", f.gap.len()));
+        }
+        coverage.insert(format!("frames:{}", f.frame_count().min(2)));
+        let img = f.to_image();
+        if img.is_some() {
+            coverage.insert("rendered".into());
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage, "roundtrip_ok": roundtrip_ok,
+                "width": f.width, "height": f.height, "mode": f.mode(),
+                "chars": f.chars.len(), "map": f.map.len(), "colors": f.colors(),
+                "frames": f.frame_count(), "frames_hash": hash_bytes(&f.frames),
+                "image": img.as_ref().map(img_hash),
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_ngr1_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-ngr1", &Ngr1Subject);
+}
+
+/// `engine-fnt1`: one `FNT1` font per sample: strip size, glyph count, a hash of the
+/// glyph metrics, palette size, byte-identical write and the rendered strip.
+struct Fnt1Subject;
+
+impl Digest for Fnt1Subject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_gfx::fnt1::Fnt1;
+        let f = Fnt1::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let roundtrip_ok = roundtrip(bytes, &f.to_bytes(), &mut coverage);
+        coverage.insert(format!("colors:{}", f.colors()));
+        coverage.insert(format!("height:{}", f.height()));
+        if f.glyphs.iter().any(|g| g.code > 0x7F) {
+            coverage.insert("codes:utf-8".into());
+        }
+        let metrics: Vec<u8> = f
+            .glyphs
+            .iter()
+            .flat_map(|g| {
+                let mut v = g.code.to_le_bytes().to_vec();
+                v.extend(g.x.to_le_bytes());
+                v.extend(g.bytes);
+                v
+            })
+            .collect();
+        let img = f.to_image();
+        with_file_hash(
+            json!({
+                "coverage": coverage, "roundtrip_ok": roundtrip_ok,
+                "width": f.width, "height": f.height(), "glyphs": f.glyphs.len(),
+                "metrics_hash": hash_bytes(&metrics), "colors": f.colors(),
+                "image": img_hash(&img),
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_fnt1_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-fnt1", &Fnt1Subject);
+}

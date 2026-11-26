@@ -64,4 +64,14 @@ pub const FORMATS: &[FormatEntry] = &[
         corpus_keys: &["engine-sdat-record-pack"],
         notes: "Engine record pack signed SDAT without a NITRO-System header (corpus-derived): id/kind/offset index, zero padding and self-sized records kept byte-identical and buildable from a record list; payloads stay opaque.",
     },
+    FormatEntry {
+        id: "audio.swdl",
+        category: Category::Audio,
+        crate_name: "nds-engine-archive",
+        capabilities: caps::PR,
+        tier: 2,
+        signatures: &["swdl"],
+        corpus_keys: &["engine-swdl"],
+        notes: "Engine swdl sound bank (layout from the engine's bank loader): header (version 0x0415, bank id, slot counts, mode) and a chunk stream (wavi, prgi, kgrp, pcmd) stepped by each chunk's own alignment to 'eod ', alignment gaps kept as stored; payloads opaque, kept byte-identical.",
+    },
 ];

@@ -89,17 +89,10 @@ fn decompress(data: &[u8], ext: &str) -> Option<(String, Vec<u8>, usize)> {
     Some((m.to_string(), out, tail))
 }
 
-/// A cartridge image inside a file (a download-play child, a nested `.srl`).
+/// A cartridge image inside a file (a download-play child, a nested `.srl`); the asset
+/// walker recurses into the same ones.
 fn is_child_rom(data: &[u8], name: &str) -> bool {
-    if data.len() < 0x8000 {
-        return false;
-    }
-    let Ok(h) = Header::parse(data) else {
-        return false;
-    };
-    let ext = ext_of(name);
-    (h.header_crc16_ok && (h.logo_crc16_ok || ext == "srl" || ext == "nds"))
-        && FileSystem::parse(data).is_ok()
+    walk::is_child_rom(data, name)
 }
 
 /// Back-to-back NITRO-System files (as `assets` splits them).

@@ -385,3 +385,56 @@ impl Digest for SpotDataDigest {
 fn engine_sdat_record_pack() {
     formatkit_corpus_test::run_dir("engine-sdat-record-pack", &SpotDataDigest);
 }
+
+/// `engine-swdl`: one `swdl` sound bank per sample: bank id, mode, slot counts, every
+/// chunk's tag, size and payload hash, byte-identical write, and a rebuild that grows the
+/// first chunk and keeps every other chunk unchanged.
+struct SwdlDigest;
+
+impl Digest for SwdlDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::swdl::Swdl;
+        let s = Swdl::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("mode:{}", s.mode()));
+        let mut tags = Vec::new();
+        let chunks: Vec<Value> = s
+            .chunks
+            .iter()
+            .map(|c| {
+                tags.push(inner_sig(&c.tag));
+                if c.pad.iter().any(|&b| b != 0) {
+                    coverage.insert("pad:stale".into());
+                }
+                json!({"tag": inner_sig(&c.tag), "size": c.payload.len(), "hash": hash_bytes(&c.payload)})
+            })
+            .collect();
+        coverage.insert(format!("chunks:{}", tags.join("+")));
+        let written = s.to_bytes().map_err(|e| malformed("write", e))?;
+        let roundtrip_ok = written == bytes;
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let mut g = s.clone();
+        g.chunks[0].payload.extend_from_slice(&[0; 16]);
+        let grow_ok = g
+            .to_bytes()
+            .ok()
+            .and_then(|b| Swdl::parse(&b).ok())
+            .is_some_and(|n| n.chunks.iter().zip(&s.chunks).skip(1).all(|(x, y)| x == y));
+        if !grow_ok {
+            coverage.insert("repack:disturbs-chunks".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "id": s.id, "mode": s.mode(), "waves": s.wave_slots(),
+                   "programs": s.program_slots(), "name": s.name(), "chunks": chunks,
+                   "roundtrip_ok": roundtrip_ok, "grow_keeps_others": grow_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_swdl() {
+    formatkit_corpus_test::run_dir("engine-swdl", &SwdlDigest);
+}

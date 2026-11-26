@@ -455,6 +455,7 @@ version = "0.1.0"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-layout",
  "nds-catalog",
  "nds-text",
  "serde_json",
