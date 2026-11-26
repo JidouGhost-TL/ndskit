@@ -11,7 +11,7 @@
 //! | `pack` | tagged `0x10` LZ       | greedy, distance >= 2, farthest on ties          |
 //! | `rle!` | run-length blocks      | [`crate::rle::encode_block`]                     |
 //! | `lmpk` | zlib                   | a zlib deflate (`nds_compress::deflate` hook)    |
-//! | `lmp2` | LZMA-alone, no end mark| an LZMA encoder not reproduced here ([`LzmaEngine`] hook) |
+//! | `lmp2` | LZMA-alone, no end mark| the LZMA SDK reference encoder, `fb=128`, `bt4` ([`nds_lzma`]) |
 //! | `1ozl` | LZO1X grammar          | an optimal-parse LZO1X encoder not reproduced here ([`Lzo1xEngine`] hook) |
 //!
 //! The decoders in each wrapper's module stay the independent oracle: a stream counts
@@ -37,7 +37,12 @@ pub trait Lzo1xEngine: Send + Sync {
     fn lzo1x(&self, data: &[u8]) -> Option<Vec<u8>>;
 }
 
-/// An encoder for the `LMP2` stream family (LZMA without an end marker).
+/// The variant name of the built-in `LMP2` encoder (LZMA SDK reference encoder, its
+/// tools' defaults: 128 fast bytes, `bt4`, the header's properties and dictionary).
+pub const LZMA_SDK_VARIANT: &str = "lzma-sdk-fb128-bt4";
+
+/// An extra encoder for the `LMP2` stream family (LZMA without an end marker), tried
+/// after the built-in one.
 pub trait LzmaEngine: Send + Sync {
     fn name(&self) -> &str;
     /// The range-coded stream (after the 13-byte LZMA-alone header) for `data` with
@@ -164,19 +169,18 @@ fn lmp_layer(stored: &[u8], decoded: &[u8]) -> Outcome {
             p => p,
         },
         lmp::Kind::Lzma => {
-            let Some(e) = lzma_engine() else {
-                return Outcome::pass(
-                    Reason::NoEncoder,
-                    format!(
-                        "no LZMA engine registered; properties {:#04x}, dictionary {:#x}",
-                        f.props, f.dictionary
-                    ),
-                );
-            };
-            match Outcome::first_exact(
-                &f.stream,
-                [(e.name().to_string(), e.lzma(decoded, f.props, f.dictionary))],
-            ) {
+            // The shipped streams come from the LZMA SDK reference encoder at the
+            // properties the header carries and its tools' other defaults; a
+            // registered engine is tried after it.
+            let mut candidates = vec![(
+                LZMA_SDK_VARIANT.to_string(),
+                nds_lzma::Params::from_props(f.props, f.dictionary)
+                    .and_then(|p| nds_lzma::encode(decoded, &p)),
+            )];
+            if let Some(e) = lzma_engine() {
+                candidates.push((e.name().to_string(), e.lzma(decoded, f.props, f.dictionary)));
+            }
+            match Outcome::first_exact(&f.stream, candidates) {
                 Outcome::Exact { bytes, variant } => wrap(bytes, variant),
                 p => p,
             }
@@ -216,9 +220,9 @@ fn lzo1_layer(stored: &[u8], decoded: &[u8]) -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     fn exact(o: Option<Outcome>, stored: &[u8]) {
         match o {

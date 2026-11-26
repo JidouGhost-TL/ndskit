@@ -21,6 +21,7 @@ members = [
     "crates/nds-save",
     "crates/nds-engine-gfx",
     "crates/nds-engine-codec",
+    "crates/nds-lzma",
     "crates/nds-engine-archive",
     "crates/nds-texobj",
     "crates/nds-enginetext",
@@ -72,6 +73,7 @@ nds-text = { path = "crates/nds-text", version = "=0.1.0", default-features = fa
 nds-save = { path = "crates/nds-save", version = "=0.1.0", default-features = false }
 nds-engine-gfx = { path = "crates/nds-engine-gfx", version = "=0.1.0", default-features = false }
 nds-engine-codec = { path = "crates/nds-engine-codec", version = "=0.1.0", default-features = false }
+nds-lzma = { path = "crates/nds-lzma", version = "=0.1.0" }
 nds-engine-archive = { path = "crates/nds-engine-archive", version = "=0.1.0", default-features = false }
 nds-texobj = { path = "crates/nds-texobj", version = "=0.1.0", default-features = false }
 nds-enginetext = { path = "crates/nds-enginetext", version = "=0.1.0", default-features = false }

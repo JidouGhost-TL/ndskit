@@ -34,6 +34,7 @@ nds-text = { workspace = true, features = ["std"] }
 nds-save = { workspace = true, features = ["std"] }
 nds-engine-gfx = { workspace = true, features = ["std"] }
 nds-engine-codec = { workspace = true, features = ["std"] }
+nds-lzma.workspace = true
 nds-engine-archive = { workspace = true, features = ["std"] }
 nds-texobj = { workspace = true, features = ["std"] }
 nds-enginetext = { workspace = true, features = ["std"] }

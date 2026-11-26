@@ -55,8 +55,9 @@ impl Kind {
 }
 
 /// A parsed wrapper. The stored stream is kept as is: the zlib streams come from
-/// zlib's own deflate at levels 7–9 and the LZMA streams from an encoder this crate
-/// does not reproduce, so [`LmpFile::to_bytes`] rewrites the stored stream.
+/// zlib's own deflate at levels 7–9 and the LZMA streams from the LZMA SDK reference
+/// encoder (reproduced by `layer::reproduce` through `nds-lzma`), so [`LmpFile::to_bytes`]
+/// rewrites the stored stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LmpFile {
     pub kind: Kind,
@@ -178,9 +179,9 @@ pub fn decode(data: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     #[test]
     fn zlib_round_trip_and_trailing() {

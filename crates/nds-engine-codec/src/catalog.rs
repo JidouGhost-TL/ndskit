@@ -56,7 +56,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["LMP2"],
         corpus_keys: &["engine-lmp2"],
-        notes: "Engine LMP2 header in front of one LZMA-alone stream: decoded and kept byte-identical; no encoder is provided (a rebuild carries the stream as stored unless one is registered with layer::set_lzma_engine).",
+        notes: "Engine LMP2 header in front of one LZMA-alone stream: decoded and kept byte-identical; re-encoded byte for byte by the LZMA SDK reference encoder at its tools' defaults (nds-lzma: 128 fast bytes, bt4 match finder, the header's properties and dictionary).",
     },
     FormatEntry {
         id: "compression.asba",

@@ -21,7 +21,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Library crates whose dependency graph has no std-only crate.
-BARE_METAL=(nds-catalog ndskit-patches nds-nitro nds-sad)
+BARE_METAL=(nds-catalog ndskit-patches nds-nitro nds-sad nds-lzma)
 BARE_TARGET=thumbv7em-none-eabi
 
 if (($# > 0)); then

@@ -30,6 +30,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-save` | Backup-memory saves: container families (block journal, slot records, copy-pair records, CRC-chained blocks, flash directory file system), explicit checksum sites, typed fields from data-file field maps; verify, get/set, fix, byte-identical rewrite |
 | `nds-engine-gfx` | Engine-specific image and data files (character, palette, screen, texture and resource containers, wrapped 2D bodies) typed from the retail readers, plus GIF87a/89a; byte-identical write; PNG export |
 | `nds-engine-codec` | Engine compression wrappers in front of game files: strict parse, decode and re-encode, with corpus-measured shipped-byte exactness |
+| `nds-lzma` | `no_std` LZMA-alone encoder that reproduces the public-domain LZMA SDK reference encoder byte for byte (optimal parse, `bt2`/`bt4`, any `lc`/`lp`/`pb`, dictionary and fast-byte setting) |
 | `nds-engine-archive` | Engine archive containers (ARCH, KAPH, XapA), `.REV` chunk files and sound bind lists: strict parse, extract, byte-identical repack and build from members |
 | `nds-texobj` | Name-tagged texture objects (GX texels with palettes) and their texture-pack containers; layout inferred from the corpus and checked on every file |
 | `nds-enginetext` | Engine text formats: tag-record files with embedded binaries, keyword/string statement manifests, converter label-definition headers, comment-led script text; byte-identical write; UTF-8 export |
@@ -38,7 +39,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-nspace` | `BDL0` model files of one 3D engine: header, model set, name bindings and the standard `TEX0` texture block |
 | `nds-catalog` | Capability records each format crate contributes (`catalog::FORMATS`), composed into the `formatkit.capabilities.v1` manifest |
 | `ndskit-patches` | Generated registry of verified micro-patches (debug-menu enablements, each with base/patch/target SHA-256 and the embedded IPS bytes); `no_std`, no dependencies; used by `ndskit patch apply --verified` |
-| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, g2d_legacy, font, g3d, g3d_anim, snd, snd_wave, media, text, save, engine_gfx, engine_codec, engine_archive, texobj, enginetext, sad, onyx, nspace}`) plus the whole-image operations the CLI drives (`ndskit::{assets, rebuild, dump, code, rom_tool, text_edit, save_tool, patch_tool, detect, catalog}`) |
+| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, g2d_legacy, font, g3d, g3d_anim, snd, snd_wave, media, text, save, engine_gfx, engine_codec, lzma, engine_archive, texobj, enginetext, sad, onyx, nspace}`) plus the whole-image operations the CLI drives (`ndskit::{assets, rebuild, dump, code, rom_tool, text_edit, save_tool, patch_tool, detect, catalog}`) |
 | `ndskit-cli` | `ndskit` command-line tool: a thin clap front end over the `ndskit` library operations |
 
 ## Usage
@@ -145,9 +146,11 @@ wrappers' shipped policies) and places regions again, deriving the allocation an
 tables and header fields from the new layout. A re-encoded stream is used only when it is
 byte-identical to the stored one; a stream no policy reproduces is carried as stored and
 listed with its reason (`level2.stats.passed_through`), so `identical_reencoded` tells a
-fully re-encoded image from one that carried streams. Encoders whose engine is still to be
-chosen are hooks: zlib (`nds_compress::deflate::set_engine`), LZMA and LZO1X
-(`nds_engine_codec::layer::set_lzma_engine`, `set_lzo1x_engine`). TWL digests and
+fully re-encoded image from one that carried streams. LZMA layers are re-encoded by
+`nds-lzma`, a port of the public-domain LZMA SDK reference encoder. Encoders whose engine is
+still to be chosen are hooks: zlib (`nds_compress::deflate::set_engine`) and LZO1X
+(`nds_engine_codec::layer::set_lzo1x_engine`); `set_lzma_engine` adds an LZMA encoder tried
+after the built-in one. TWL digests and
 signatures are carried, not recomputed. `rom rebuild` runs both levels and logs, per level,
 the SHA-256, the first differing offset and the region that owns it, and the re-encoding
 statistics.

@@ -430,6 +430,7 @@ dependencies = [
  "formatkit-corpus-test",
  "nds-catalog",
  "nds-compress",
+ "nds-lzma",
  "serde_json",
 ]
 
@@ -567,6 +568,10 @@ dependencies = [
  "serde_json",
  "sha2",
 ]
+
+[[package]]
+name = "nds-lzma"
+version = "0.1.0"
 
 [[package]]
 name = "nds-media"
@@ -743,6 +748,7 @@ dependencies = [
  "nds-g2d-legacy",
  "nds-g3d",
  "nds-g3d-anim",
+ "nds-lzma",
  "nds-media",
  "nds-narc",
  "nds-nitro",

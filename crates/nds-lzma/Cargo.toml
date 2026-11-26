@@ -1,0 +1,10 @@
+[package]
+name = "nds-lzma"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "LZMA-alone encoder reproducing the public-domain LZMA SDK 4.x reference encoder byte for byte (no_std + alloc)"
+
+[dependencies]
