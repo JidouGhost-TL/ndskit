@@ -3,7 +3,7 @@
 //! (encoding detected, exported as UTF-8 with the lossless escaped form).
 
 use ndskit::text::{
-    self, bmg, detect, export, gnal, mesgtab, offtab::OffsetTable, strl, Codec, TagStyle, TextEncoding,
+    self, bmg, detect, export, fixrec, gnal, mesgtab, offtab::OffsetTable, strl, Codec, TagStyle, TextEncoding,
 };
 use serde_json::json;
 
@@ -99,6 +99,14 @@ pub fn text(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
                 "strings": t.strings().iter().map(|m| m.to_escaped()).collect::<Vec<_>>(),
             });
             json_file(ctx, &mut out, ex(&ctx.objs[i], ".text.json"), &v);
+            return Some(out);
+        }
+        if let Some(t) = fixrec::FixedRecords::detect(data) {
+            let mut out = Outcome::new("nds-text");
+            out.info = json!({"kind": "fixed-records", "width": t.width,
+                              "records": t.records.len()});
+            verify(&mut out, ctx, data, t.to_bytes().map_err(|e| e.to_string()));
+            json_file(ctx, &mut out, ex(&ctx.objs[i], ".text.json"), &t.to_json());
             return Some(out);
         }
     }

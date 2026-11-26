@@ -24,13 +24,13 @@ extern crate std;
 mod prelude {
     pub(crate) use alloc::borrow::ToOwned;
     pub(crate) use alloc::boxed::Box;
+    #[cfg(not(feature = "std"))]
+    pub(crate) use alloc::collections::{BTreeMap as HashMap, BTreeSet as HashSet};
     pub(crate) use alloc::string::{String, ToString};
     pub(crate) use alloc::vec::Vec;
     pub(crate) use alloc::{format, vec};
     #[cfg(feature = "std")]
     pub(crate) use std::collections::{HashMap, HashSet};
-    #[cfg(not(feature = "std"))]
-    pub(crate) use alloc::collections::{BTreeMap as HashMap, BTreeSet as HashSet};
 }
 #[allow(unused_imports)]
 use prelude::*;
@@ -40,6 +40,7 @@ pub mod catalog;
 pub mod detect;
 pub mod encoding;
 pub mod export;
+pub mod fixrec;
 pub mod gnal;
 pub mod mesgtab;
 pub mod message;

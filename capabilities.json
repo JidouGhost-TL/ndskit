@@ -1987,6 +1987,23 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "text-fixed-records"
+      ],
+      "crate": "nds-text",
+      "id": "text.fixed-records",
+      "notes": "Detected fixed-width string records (printable ASCII, zero-padded to one record width; corpus-derived): strings decoded to JSON and written back byte-identically.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit",
         "author"
       ],
@@ -2228,19 +2245,19 @@
   "schema": "formatkit.capabilities.v1",
   "summary": {
     "by_capability": {
-      "author": 48,
-      "decode": 90,
+      "author": 49,
+      "decode": 91,
       "edit": 24,
-      "parse": 122,
-      "reproduce": 114
+      "parse": 123,
+      "reproduce": 115
     },
     "by_tier": {
       "0": 0,
       "1": 5,
-      "2": 120,
+      "2": 121,
       "3": 0
     },
-    "formats": 125
+    "formats": 126
   },
   "tool": "ndskit",
   "verified_patches": [

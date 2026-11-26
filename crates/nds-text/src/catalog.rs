@@ -25,6 +25,16 @@ pub const FORMATS: &[FormatEntry] = &[
         notes: "Engine MESG message table (a file-size word where MESGbmg1 has its type; corpus-derived): ID/flag/offset entries over NUL-terminated UTF-16LE messages with 0xFFFF control codes of corpus-derived arity, decoded to escaped text and JSON and written back byte-identically.",
     },
     FormatEntry {
+        id: "text.fixed-records",
+        category: Category::Text,
+        crate_name: "nds-text",
+        capabilities: caps::PDRA,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["text-fixed-records"],
+        notes: "Detected fixed-width string records (printable ASCII, zero-padded to one record width; corpus-derived): strings decoded to JSON and written back byte-identically.",
+    },
+    FormatEntry {
         id: "text.strl",
         category: Category::Text,
         crate_name: "nds-text",

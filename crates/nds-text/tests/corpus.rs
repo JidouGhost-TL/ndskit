@@ -495,6 +495,39 @@ fn text_mesg_table_matches_spec() {
     formatkit_corpus_test::run_dir("text-mesg-table", &MesgTableSubject);
 }
 
+/// `text-fixed-records`: one fixed-width string-record file per sample: width, record
+/// count, string hash, byte-identical write.
+struct FixedRecordsSubject;
+
+impl Digest for FixedRecordsSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        use nds_text::fixrec::FixedRecords;
+        let t = FixedRecords::detect(bytes)
+            .ok_or_else(|| malformed("detect", "not fixed-width string records"))?;
+        let roundtrip_ok = t.to_bytes().map_err(|e| malformed("write", e))? == bytes;
+        let mut h = HashStream::new();
+        for r in &t.records {
+            h.update(r.as_bytes());
+            h.update(b"\0");
+        }
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("width:{}", t.width));
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "roundtrip_ok": roundtrip_ok, "width": t.width,
+                   "records": t.records.len(), "strings_hash": h.finish()}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn text_fixed_records_matches_spec() {
+    formatkit_corpus_test::run_dir("text-fixed-records", &FixedRecordsSubject);
+}
+
 #[test]
 fn text_mesgbmg1_matches_spec() {
     formatkit_corpus_test::run_dir("text-mesgbmg1", &BmgSubject);

@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 125 | 120 | 5 | 0 |
+| all | 126 | 121 | 5 | 0 |
 
 ## rom
 
@@ -167,6 +167,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 |---|---|---|---:|---|---|---|
 | `text.bmg` | nds-text | parse, decode, reproduce, edit, author | 2 | `MESG` | `text-mesgbmg1` | MessageEditor MESGbmg1 message resource: INF1/DAT1/STR1/MID1/FLW1/FLI1 blocks, messages decoded to escaped text and exported to JSON and PO, edited and relaid out, and built fresh from parts. |
 | `text.comment-text` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-comment-text` | Comment-led engine script/table text: lines and `Name(...)` calls decoded to escaped text and JSON, kept byte-identical including line endings. |
+| `text.fixed-records` | nds-text | parse, decode, reproduce, author | 2 |  | `text-fixed-records` | Detected fixed-width string records (printable ASCII, zero-padded to one record width; corpus-derived): strings decoded to JSON and written back byte-identically. |
 | `text.gnal` | nds-text | parse, decode, reproduce, edit, author | 2 | `GNAL` | `text-gnal` | Engine GNAL localisation file: wide or compact entry headers over UTF-16LE or CP1252 lines, decoded to escaped text, edited and built fresh from entries. |
 | `text.labeldefs` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-labeldefs` | NITRO-SDK 2D converter label-definition header (*_LBLDEFS.h): numbered animation labels and the converter banner decoded to JSON, kept byte-identical. |
 | `text.loch` | nds-enginetext | parse, decode, reproduce | 2 | `LOCH` | `enginetext-loch` | Engine LOCH localized string table (layout from the engine's string lookup): flags, selected LOCL section, counted string offsets from the section start, UTF-16LE strings decoded to JSON, kept byte-identical. |
