@@ -1,4 +1,6 @@
-//! `ndskit patch`: apply and create IPS, BPS and UPS patches (`formatkit-patch`).
+//! `ndskit patch`: apply and create IPS, BPS and UPS patches (`formatkit-patch`), and apply the
+//! verified micro-patches of the generated `ndskit-patches` registry (debug-menu enablements proven in
+//! an emulator against the retail image; each is bound to its base and target SHA-256).
 
 use formatkit_patch::{bps, ips, ups};
 use serde_json::json;
@@ -95,4 +97,71 @@ pub fn create(source_path: &str, target_path: &str, format: &str) -> R<(Vec<u8>,
     let doc = json!({"format": format, "source_bytes": source.len(), "target_bytes": target.len(),
         "patch_bytes": patch.len()});
     Ok((patch, Report::new(text, doc)))
+}
+
+/// The verified micro-patch registry (generated `ndskit-patches` crate), sorted by id.
+pub fn verified() -> &'static [ndskit_patches::PatchEntry] {
+    ndskit_patches::PATCHES
+}
+
+/// Registry entries as JSON (no payload bytes): for `capabilities` and listings.
+pub fn verified_json() -> serde_json::Value {
+    serde_json::Value::Array(
+        verified()
+            .iter()
+            .map(|e| {
+                json!({"id": e.id, "title": e.title, "category": e.category,
+                    "base_sha256": e.base_sha256, "target_sha256": e.target_sha256,
+                    "ips_sha256": e.ips_sha256, "ips_bytes": e.ips_bytes.len(), "tags": e.tags})
+            })
+            .collect(),
+    )
+}
+
+/// Apply a verified micro-patch to `source_path`: the entry named `id`, or the one whose base SHA-256 is
+/// the source's. Refuses a source whose SHA-256 is not the entry's base, and checks the result against the
+/// entry's target SHA-256.
+pub fn apply_verified(source_path: &str, id: Option<&str>) -> R<(Vec<u8>, Report)> {
+    let source = read(source_path)?;
+    let sha = hex(&Sha256::digest(&source));
+    let entry = match id {
+        Some(i) => {
+            ndskit_patches::find_by_id(i).ok_or_else(|| format!("no verified patch {i:?}"))?
+        }
+        None => ndskit_patches::find_by_base_sha256(&sha)
+            .ok_or_else(|| format!("{source_path}: no verified patch for sha256 {sha}"))?,
+    };
+    if !entry.base_sha256.eq_ignore_ascii_case(&sha) {
+        return Err(format!(
+            "{source_path}: sha256 {sha} is not the base of {} ({})",
+            entry.id, entry.base_sha256
+        ));
+    }
+    let p = ips::Patch::parse(entry.ips_bytes).map_err(|e| format!("{}: ips: {e}", entry.id))?;
+    let out = p
+        .apply(
+            &source,
+            ips::ApplyOptions {
+                overlaps: ips::OverlapPolicy::LastWriteWins,
+                growth: ips::GrowthPolicy::ZeroFill,
+                max_output_size: MAX_OUTPUT,
+            },
+        )
+        .map_err(|e| format!("{}: ips: {e}", entry.id))?;
+    let out_sha = hex(&Sha256::digest(&out));
+    if !entry.target_sha256.is_empty() && !entry.target_sha256.eq_ignore_ascii_case(&out_sha) {
+        return Err(format!(
+            "{}: result sha256 {out_sha} is not the recorded target",
+            entry.id
+        ));
+    }
+    let text = format!(
+        "{}: {} ({} patch bytes), sha256 {out_sha}\n",
+        entry.id,
+        entry.title,
+        entry.ips_bytes.len()
+    );
+    let doc = json!({"id": entry.id, "title": entry.title, "category": entry.category,
+        "source_sha256": sha, "output_sha256": out_sha, "output_bytes": out.len()});
+    Ok((out, Report::new(text, doc)))
 }

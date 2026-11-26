@@ -293,10 +293,18 @@ impl PatchFormat {
 
 #[derive(Subcommand)]
 pub enum PatchCmd {
-    /// Apply a patch (format from its magic unless --format).
+    /// Apply a patch (format from its magic unless --format), or with --verified a micro-patch of the
+    /// verified registry (chosen by --id or by the source's SHA-256).
     Apply {
         source: PathBuf,
-        patch: PathBuf,
+        #[arg(required_unless_present = "verified")]
+        patch: Option<PathBuf>,
+        /// Apply a verified registry micro-patch instead of a patch file.
+        #[arg(long, conflicts_with_all = ["patch", "format"])]
+        verified: bool,
+        /// Registry id (with --verified); default: the entry whose base is the source's SHA-256.
+        #[arg(long, requires = "verified")]
+        id: Option<String>,
         #[arg(short, long)]
         output: PathBuf,
         #[arg(long, value_enum)]

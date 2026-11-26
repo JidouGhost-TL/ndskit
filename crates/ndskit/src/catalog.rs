@@ -98,6 +98,7 @@ pub fn manifest(tool: &str, version: &str) -> Value {
         "formats": all.iter().map(|e| entry_json(e)).collect::<Vec<_>>(),
         "save_engines": saves,
         "patch_formats": crate::patch_tool::FORMATS,
+        "verified_patches": crate::patch_tool::verified_json(),
         "summary": summary(&all),
     })
 }

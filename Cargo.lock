@@ -755,6 +755,7 @@ dependencies = [
  "nds-snd-wave",
  "nds-texobj",
  "nds-text",
+ "ndskit-patches",
  "serde_json",
  "sha2",
 ]
@@ -768,6 +769,10 @@ dependencies = [
  "ndskit",
  "serde_json",
 ]
+
+[[package]]
+name = "ndskit-patches"
+version = "0.1.0"
 
 [[package]]
 name = "nix"

@@ -600,14 +600,28 @@ fn patch(cmd: PatchCmd, r: Render) -> R<()> {
         PatchCmd::Apply {
             source,
             patch,
+            verified,
+            id,
             output,
             format,
             verify,
             force,
         } => {
             guard(&output, force)?;
-            let (bytes, rep) =
-                ndskit::patch_tool::apply(&s(&source), &s(&patch), format.map(PatchFormat::name))?;
+            let (bytes, rep) = match (verified, patch) {
+                (true, _) => ndskit::patch_tool::apply_verified(&s(&source), id.as_deref())?,
+                (false, Some(patch)) => ndskit::patch_tool::apply(
+                    &s(&source),
+                    &s(&patch),
+                    format.map(PatchFormat::name),
+                )?,
+                (false, None) => {
+                    return Err(Failure::with_code(
+                        "usage",
+                        "a PATCH file or --verified is required",
+                    ))
+                }
+            };
             write_out(&output, &bytes)?;
             if verify && read(&output)? != bytes {
                 return Err(Failure::with_code(

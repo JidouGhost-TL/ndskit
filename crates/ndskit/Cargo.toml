@@ -9,6 +9,7 @@ description = "Nintendo DS format toolkit facade"
 
 [dependencies]
 nds-catalog.workspace = true
+ndskit-patches.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 formatkit-core.workspace = true

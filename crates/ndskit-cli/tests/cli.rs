@@ -209,6 +209,45 @@ fn patch_create_and_apply_round_trip() {
 }
 
 #[test]
+fn patch_apply_verified_refuses_an_unregistered_source() {
+    let d = scratch("patch-verified");
+    let src = d.join("not-a-registered-rom.bin");
+    std::fs::write(&src, b"not a registered image").unwrap();
+    let out = d.join("out.bin");
+    let s = |p: &Path| p.to_str().unwrap().to_string();
+    let o = run(&["patch", "apply", &s(&src), "--verified", "-o", &s(&out)]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no verified patch"));
+    assert!(!out.exists());
+    let o = run(&[
+        "patch",
+        "apply",
+        &s(&src),
+        "--verified",
+        "--id",
+        "__nope__",
+        "-o",
+        &s(&out),
+    ]);
+    assert!(!o.status.success());
+}
+
+#[test]
+fn capabilities_lists_verified_patches() {
+    let o = run(&["capabilities", "--json"]);
+    assert!(o.status.success());
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let list = v["verified_patches"]
+        .as_array()
+        .expect("verified_patches array");
+    assert_eq!(list.len(), ndskit::patch_tool::verified().len());
+    for e in list {
+        assert_eq!(e["base_sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(e["category"], "debug-menu");
+    }
+}
+
+#[test]
 fn capabilities_lists_formats() {
     let o = run(&["capabilities", "--jsonl"]);
     assert!(o.status.success());
