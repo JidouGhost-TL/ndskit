@@ -13,6 +13,11 @@
 //! - `backward-arm9`: an ARM9 static module as stored; `args` carry its `ram_address`,
 //!   the `trailer` bytes that follow it in the image (hex) and optionally `capture`.
 //!
+//! - `tagged-lz-reproduce`: one tagged `0x10` or `0x11` stream per sample, as a rebuild
+//!   re-encodes it: a hash of the decoded bytes and the encoder policy
+//!   (`lz::reproduce`: greedy rule sets, the stream's own minimum distance, the tree
+//!   match finder) that gives the stored bytes back, or `no-policy-match`.
+//!
 //! Tagged LZ and Huffman digests also record which shipped-rule encoder (if any)
 //! reproduces the stream byte for byte (`shipped`), and overlay digests whether
 //! [`backward::EncodeRules::SHIPPED`] does.
@@ -200,6 +205,67 @@ impl Digest for Tagged {
                 "decoded_hash": hash_bytes(&out.bytes),
                 "reencode_ok": reencode_ok,
                 "reencode_identical": reencode_identical,
+            }),
+            bytes,
+        )
+    }
+}
+
+/// A tagged LZ stream as a rebuild layer (see the module notes).
+struct LzReproduce;
+
+impl Digest for LzReproduce {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        use nds_compress::reproduce::Outcome;
+        let tag = *bytes.first().ok_or_else(|| malformed("stream", "empty"))?;
+        if tag != 0x10 && tag != 0x11 {
+            return Err(malformed("tag", format!("{tag:#04x} is outside this key")));
+        }
+        let out =
+            nds_compress::decode(bytes, DEFAULT_MAX_OUTPUT).map_err(|e| malformed("decode", e))?;
+        let tail = &bytes[out.consumed.min(bytes.len())..];
+        // Zero padding to a multiple of 4 is the only tail a rebuild re-creates.
+        let pad4 = !tail.is_empty();
+        if pad4 && (tail.len() > 3 || tail.iter().any(|&b| b != 0) || bytes.len() % 4 != 0) {
+            return Err(malformed("tail", "not zero padding to 4 bytes"));
+        }
+        let framing = lz::Framing {
+            extended: tag == 0x11,
+            prefix: b"",
+            pad4,
+        };
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("variant:{}", Tagged::variant(tag)));
+        coverage.insert(if pad4 { "tail:align-4" } else { "tail:none" }.to_owned());
+        let policy = match lz::reproduce(bytes, &out.bytes, framing) {
+            Outcome::Exact { bytes: b, variant } => {
+                if b != bytes {
+                    return Err(malformed("reproduce", "exact outcome differs from the input"));
+                }
+                // The family, not the measured distance (`min4-near`, `tree-fill00`).
+                let family = if variant.starts_with("tree") {
+                    variant.clone()
+                } else if lz::Rules::ALL.iter().any(|r| r.name() == variant) {
+                    format!("greedy-{variant}")
+                } else {
+                    "greedy-own-minimum".to_owned()
+                };
+                coverage.insert(format!("policy:{family}"));
+                Some(variant)
+            }
+            Outcome::PassThrough(p) => {
+                coverage.insert(format!("outcome:{}", p.reason));
+                None
+            }
+        };
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "policy": policy,
+                "tag": tag,
+                "consumed": out.consumed,
+                "decoded_len": out.bytes.len(),
+                "decoded_hash": hash_bytes(&out.bytes),
             }),
             bytes,
         )
@@ -400,6 +466,11 @@ impl Digest for BackwardArm9 {
 #[test]
 fn tagged_lz10_matches_spec() {
     formatkit_corpus_test::run_dir("tagged-lz10", &Tagged { tags: &[0x10] });
+}
+
+#[test]
+fn tagged_lz_reproduce_matches_spec() {
+    formatkit_corpus_test::run_dir("tagged-lz-reproduce", &LzReproduce);
 }
 
 #[test]

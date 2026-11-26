@@ -16,6 +16,12 @@
 //! - `engine-asba`: one `ASBASEFILE00` file per sample: stream tag, a hash of the
 //!   decoded bytes, and whether the shipped-rules encoder reproduces the file.
 //!
+//! - `engine-1ozl-reencode`, `engine-asba-reencode`, `engine-pack-reencode`,
+//!   `engine-rle-reencode`, `engine-lmpk-reencode`, `engine-lmp2-reencode`: one stored
+//!   file per sample as a rebuild layer: a hash of the wrapper's own decoding, and what
+//!   `layer::reproduce` makes of it: the shipped policy that re-encodes it byte for
+//!   byte, or why it is carried as stored.
+//!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
 use std::collections::BTreeSet;
@@ -258,6 +264,115 @@ impl Digest for Asba {
             bytes,
         )
     }
+}
+
+/// One wrapper as a rebuild layer (see the module notes).
+struct Reencode(&'static str);
+
+impl Digest for Reencode {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_compress::reproduce::Outcome;
+        use nds_engine_codec::layer;
+        let out = layer::decode(self.0, bytes)
+            .ok_or_else(|| malformed("layer", self.0))?
+            .map_err(|e| malformed("decode", e))?;
+        let mut coverage = BTreeSet::new();
+        let (outcome, variant) = match layer::reproduce(self.0, bytes, &out) {
+            Some(Outcome::Exact { bytes: b, variant }) => {
+                if b != bytes {
+                    return Err(malformed(
+                        "reproduce",
+                        "exact outcome differs from the input",
+                    ));
+                }
+                coverage.insert(format!("policy:{variant}"));
+                ("exact".to_string(), Some(variant))
+            }
+            Some(Outcome::PassThrough(p)) => (p.reason.name().to_string(), None),
+            None => return Err(malformed("layer", self.0)),
+        };
+        coverage.insert(format!("outcome:{outcome}"));
+        // The layout the re-encode keeps.
+        match self.0 {
+            "rle!" => {
+                let f = nds_engine_codec::rle::RleFile::parse(bytes)
+                    .map_err(|e| malformed("parse", e))?;
+                coverage.insert(
+                    if f.blocks.len() == 1 {
+                        "blocks:one"
+                    } else {
+                        "blocks:several"
+                    }
+                    .into(),
+                );
+                for b in &f.blocks {
+                    coverage.insert(format!("mode:{}", if b.mode == 0 { "byte" } else { "u16" }));
+                }
+                coverage.insert(format!("final-pad:{}", f.final_pad));
+            }
+            "pack" => {
+                let f = nds_engine_codec::pack::PackFile::parse(bytes)
+                    .map_err(|e| malformed("parse", e))?;
+                coverage.insert(
+                    match (f.more, f.part == f.total) {
+                        (true, _) => "part:continued",
+                        (false, true) => "part:whole",
+                        (false, false) => "part:last",
+                    }
+                    .into(),
+                );
+            }
+            _ => {}
+        }
+        coverage.insert(format!(
+            "payload:{}",
+            if inner_sig(&out) == "bin" {
+                "bin"
+            } else {
+                "tagged"
+            }
+        ));
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "decoded": hash_bytes(&out),
+                "decoded_len": out.len(),
+                "outcome": outcome,
+                "variant": variant,
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_1ozl_reencode() {
+    formatkit_corpus_test::run_dir("engine-1ozl-reencode", &Reencode("1ozl"));
+}
+
+#[test]
+fn engine_asba_reencode() {
+    formatkit_corpus_test::run_dir("engine-asba-reencode", &Reencode("asba"));
+}
+
+#[test]
+fn engine_pack_reencode() {
+    formatkit_corpus_test::run_dir("engine-pack-reencode", &Reencode("pack"));
+}
+
+#[test]
+fn engine_rle_reencode() {
+    formatkit_corpus_test::run_dir("engine-rle-reencode", &Reencode("rle!"));
+}
+
+#[test]
+fn engine_lmpk_reencode() {
+    formatkit_corpus_test::run_dir("engine-lmpk-reencode", &Reencode("lmpk"));
+}
+
+#[test]
+fn engine_lmp2_reencode() {
+    formatkit_corpus_test::run_dir("engine-lmp2-reencode", &Reencode("lmp2"));
 }
 
 #[test]
