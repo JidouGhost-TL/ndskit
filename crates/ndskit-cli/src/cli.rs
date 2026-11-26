@@ -70,9 +70,9 @@ pub enum Command {
     /// Executable modules: expand the ARM9/ARM7 modules and overlays as loaded.
     #[command(subcommand)]
     Code(CodeCmd),
-    /// Sound data: inspect and decode (WAV, MIDI, JSON).
+    /// Sound data: inspect and decode (WAV, MIDI, JSON); render sequences to WAV.
     #[command(subcommand)]
-    Audio(MediaCmd),
+    Audio(AudioCmd),
     /// Palettes, characters, screens, cells, textures, models, fonts: inspect and export.
     #[command(subcommand)]
     Gfx(MediaCmd),
@@ -172,6 +172,53 @@ pub enum MediaCmd {
     /// Decode one file (and everything inside it) to neutral exports.
     #[command(visible_alias = "decode")]
     Export(ExportArgs),
+}
+
+#[derive(Subcommand)]
+pub enum AudioCmd {
+    /// Identify and decode one file without writing anything.
+    Info { path: PathBuf },
+    /// Decode one file (and everything inside it) to neutral exports.
+    #[command(visible_alias = "decode")]
+    Export(ExportArgs),
+    /// Play one sequence of an SDAT through the NitroSDK SND driver emulation and write WAV.
+    Render(RenderArgs),
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "The sequencer is byte-exact against the retail ARM7 driver (per-tick \
+                  register state); the PCM mix is a model of the DS sound hardware, not a \
+                  capture.\n\nExamples:\n  ndskit audio render game.nds -o bgm.wav\n  \
+                  ndskit audio render sound_data.sdat --seq SEQ_BGM_TITLE -o title.wav\n  \
+                  ndskit audio render game.nds --sdat 1 --seq 3:0 -o se.wav --seconds 10"
+)]
+pub struct RenderArgs {
+    /// A cartridge image or an SDAT file.
+    pub path: PathBuf,
+    /// Output WAV (stereo, 16-bit, 32728 Hz).
+    #[arg(short, long)]
+    pub output: PathBuf,
+    /// SEQ index or symbol name, or SEQARC:INDEX (default: the first SEQ with a bank).
+    #[arg(long)]
+    pub seq: Option<String>,
+    /// Which SDAT of a cartridge image (filesystem order, from 0).
+    #[arg(long, default_value_t = 0)]
+    pub sdat: usize,
+    /// Stop after this many seconds if the sequence has not ended (loops never end).
+    #[arg(long, default_value_t = 60.0)]
+    pub seconds: f64,
+    /// Driver generation: auto (from the image's ARM7 module), nitro2 or nitro4.
+    #[arg(long, default_value = "auto", value_parser = ["auto", "nitro2", "nitro4"])]
+    pub driver: String,
+    /// Scale the output to a -1 dBFS peak (the raw mix is at hardware level).
+    #[arg(long)]
+    pub normalize: bool,
+    /// Also write the per-tick sound-register states (0x120 bytes per tick).
+    #[arg(long, value_name = "FILE")]
+    pub registers: Option<PathBuf>,
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Subcommand)]

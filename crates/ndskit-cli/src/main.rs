@@ -358,6 +358,26 @@ fn media(noun: &'static str, cmd: MediaCmd, r: Render) -> R<()> {
     }
 }
 
+fn audio_render(a: RenderArgs, r: Render) -> R<()> {
+    guard(&a.output, a.force)?;
+    if let Some(p) = &a.registers {
+        guard(p, a.force)?;
+    }
+    let opts = ndskit::snd_render::RenderOpts {
+        seq: a.seq.as_deref().map_or(
+            ndskit::snd_render::SeqSel::First,
+            ndskit::snd_render::SeqSel::parse,
+        ),
+        sdat: a.sdat,
+        seconds: a.seconds,
+        driver: a.driver.clone(),
+        normalize: a.normalize,
+        registers: a.registers.as_ref().map(|p| s(p)),
+    };
+    let rep = ndskit::snd_render::render(&s(&a.path), &s(&a.output), &opts)?;
+    show(rep, r, None, true)
+}
+
 /// Exit status of a one-file `audio`/`gfx`/`video export`: a format failure (exit 1) when
 /// no object decoded and at least one failed, or a verification failure when `--verify`
 /// found an object that does not re-encode byte-identically. (A whole-image `assets
@@ -367,12 +387,18 @@ fn single_file_failure(summary: &Value) -> Option<Failure> {
     if n("decoded") == 0 && n("failed") > 0 {
         Some(Failure::with_code(
             "decode_failed",
-            format!("no object decoded ({} failed; see assets.jsonl)", n("failed")),
+            format!(
+                "no object decoded ({} failed; see assets.jsonl)",
+                n("failed")
+            ),
         ))
     } else if n("verify_failed") > 0 {
         Some(Failure::with_code(
             "verification_failed",
-            format!("{} objects do not re-encode byte-identically", n("verify_failed")),
+            format!(
+                "{} objects do not re-encode byte-identically",
+                n("verify_failed")
+            ),
         ))
     } else {
         None
@@ -823,7 +849,11 @@ fn run(cli: Cli) -> R<()> {
         Command::Text(c) => text(c, r),
         Command::Patch(c) => patch(c, r),
         Command::Code(c) => code(c, r),
-        Command::Audio(c) => media("audio", c, r),
+        Command::Audio(c) => match c {
+            AudioCmd::Info { path } => media("audio", MediaCmd::Info { path }, r),
+            AudioCmd::Export(e) => media("audio", MediaCmd::Export(e), r),
+            AudioCmd::Render(a) => audio_render(a, r),
+        },
         Command::Gfx(c) => media("gfx", c, r),
         Command::Video(c) => media("video", c, r),
         Command::Rom(c) => rom(c, r),

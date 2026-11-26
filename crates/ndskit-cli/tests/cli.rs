@@ -280,3 +280,16 @@ fn single_file_export_with_nothing_decoded_exits_1() {
     let err: Value = serde_json::from_slice(&o.stderr).unwrap();
     assert_eq!(err["error"]["code"], "decode_failed");
 }
+
+#[test]
+fn audio_render_reports_missing_sdat_and_guards_output() {
+    let d = scratch("audio-render");
+    let rom = synthetic_rom(&d);
+    let out = d.join("o.wav");
+    let args = ["audio", "render", rom.to_str().unwrap(), "-o", out.to_str().unwrap()];
+    let o = run(&args);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no SDAT"));
+    std::fs::write(&out, b"x").unwrap();
+    assert_eq!(run(&args).status.code(), Some(2));
+}

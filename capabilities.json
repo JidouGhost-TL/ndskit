@@ -392,6 +392,21 @@
     {
       "capabilities": [
         "parse",
+        "decode"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-synth-render"
+      ],
+      "crate": "nitro-snd",
+      "id": "audio.snd-sequence-render",
+      "notes": "SSEQ/SSAR sequences played through a port of the retail ARM7 NitroSDK SND driver (NitroSDK 2.x and 3.x+/TwlSDK generations, detected from the ARM7 module) and the DS sound-hardware model, written as WAV: the per-tick sound-register state is byte-exact against the retail drivers; the PCM mix is modelled from the NITRO Programming Manual, not verified against hardware.",
+      "signatures": [],
+      "tier": 1
+    },
+    {
+      "capabilities": [
+        "parse",
         "decode",
         "reproduce",
         "edit"
@@ -2264,18 +2279,18 @@
   "summary": {
     "by_capability": {
       "author": 49,
-      "decode": 92,
+      "decode": 93,
       "edit": 24,
-      "parse": 124,
+      "parse": 125,
       "reproduce": 116
     },
     "by_tier": {
       "0": 0,
-      "1": 5,
+      "1": 6,
       "2": 122,
       "3": 0
     },
-    "formats": 127
+    "formats": 128
   },
   "tool": "ndskit",
   "verified_patches": [

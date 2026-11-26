@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 127 | 122 | 5 | 0 |
+| all | 128 | 122 | 6 | 0 |
 
 ## rom
 
@@ -145,6 +145,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `audio.sad` | nds-sad | parse, decode, reproduce | 2 | `sadl` | `sad-stream` | Engine sadl-signature stream audio (.sad, unrelated to the NITRO-Composer .sadl label files): header fields decoded to JSON, the IMA-ADPCM and half-rate IMA-ADPCM codecs decoded to PCM and WAV, kept byte-identical. |
 | `audio.sbnk` | nds-snd | parse, decode, reproduce | 2 | `SBNK` | `snd-sbnk` | NITRO-Composer SBNK instrument bank: PCM, PSG, noise, drum-set and key-split instrument records decoded to JSON. |
 | `audio.sdat` | nds-snd | parse, decode, reproduce, edit | 2 | `SDAT` | `snd-sdat` | NITRO-Composer SDAT sound archive: SYMB/INFO/FAT/FILE sections decoded to JSON, members looked up by name, replaced and the archive repacked with aligned or explicit file layout. |
+| `audio.snd-sequence-render` | nitro-snd | parse, decode | 1 |  | `snd-synth-render` | SSEQ/SSAR sequences played through a port of the retail ARM7 NitroSDK SND driver (NitroSDK 2.x and 3.x+/TwlSDK generations, detected from the ARM7 module) and the DS sound-hardware model, written as WAV: the per-tick sound-register state is byte-exact against the retail drivers; the PCM mix is modelled from the NITRO Programming Manual, not verified against hardware. |
 | `audio.ssar` | nds-snd | parse, decode, reproduce, edit | 2 | `SSAR` | `snd-ssar` | NITRO-Composer SSAR sequence archive: per-entry playback parameters over one shared command stream, each sequence decoded and exported as a Standard MIDI File, items edited and relaid out. |
 | `audio.sseq` | nds-snd | parse, decode, reproduce, edit | 2 | `SSEQ` | `snd-sseq` | NITRO-Composer SSEQ binary sequence: the command stream decoded and exported as a Standard MIDI File, items edited and relaid out. |
 | `audio.strm` | nds-snd-wave | parse, decode, reproduce, edit | 2 | `STRM` | `snd-strm` | NITRO-Composer STRM stream: multi-channel PCM8, PCM16 and IMA-ADPCM blocks decoded to PCM and WAV, re-encoded from PCM into the same block layout. |

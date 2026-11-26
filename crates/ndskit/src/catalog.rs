@@ -40,7 +40,20 @@ pub const SOURCES: &[&[FormatEntry]] = &[
     nds_engine_codec::catalog::FORMATS,
     nds_engine_archive::catalog::FORMATS,
     nds_save::catalog::FORMATS,
+    SYNTH,
 ];
+
+/// Sequence rendering through the standalone `nitro-snd` crate (`ndskit audio render`).
+pub const SYNTH: &[FormatEntry] = &[FormatEntry {
+    id: "audio.snd-sequence-render",
+    category: nds_catalog::Category::Audio,
+    crate_name: "nitro-snd",
+    capabilities: nds_catalog::caps::PD,
+    tier: 1,
+    signatures: &[],
+    corpus_keys: &["snd-synth-render"],
+    notes: "SSEQ/SSAR sequences played through a port of the retail ARM7 NitroSDK SND driver (NitroSDK 2.x and 3.x+/TwlSDK generations, detected from the ARM7 module) and the DS sound-hardware model, written as WAV: the per-tick sound-register state is byte-exact against the retail drivers; the PCM mix is modelled from the NITRO Programming Manual, not verified against hardware.",
+}];
 
 /// Every record, sorted by id.
 pub fn formats() -> Vec<&'static FormatEntry> {

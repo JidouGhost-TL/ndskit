@@ -790,6 +790,7 @@ dependencies = [
  "nds-texobj",
  "nds-text",
  "ndskit-patches",
+ "nitro-snd",
  "serde_json",
  "sha2",
 ]
@@ -809,6 +810,13 @@ name = "ndskit-patches"
 version = "0.1.0"
 
 [[package]]
+name = "nitro-snd"
+version = "0.1.0"
+dependencies = [
+ "ntr-sound",
+]
+
+[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -819,6 +827,10 @@ dependencies = [
  "cfg_aliases",
  "libc",
 ]
+
+[[package]]
+name = "ntr-sound"
+version = "0.1.0"
 
 [[package]]
 name = "objc2"
