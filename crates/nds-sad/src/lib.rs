@@ -39,11 +39,28 @@
 //! holds samples at half that rate and the player doubles them by interpolation. Only
 //! sub-revisions 0x10 (the decompiled players) and 0x20 decode; other revisions and
 //! codecs are kept opaque.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 
-use std::fmt;
+use core::fmt;
 
 use serde_json::{json, Value};
 
@@ -56,9 +73,9 @@ impl fmt::Display for SadError {
     }
 }
 
-impl std::error::Error for SadError {}
+impl core::error::Error for SadError {}
 
-pub type Result<T> = std::result::Result<T, SadError>;
+pub type Result<T> = core::result::Result<T, SadError>;
 
 fn bad(s: impl Into<String>) -> SadError {
     SadError(s.into())

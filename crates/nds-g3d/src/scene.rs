@@ -16,6 +16,8 @@
 //!
 //! Matrices here are column-vector (`v' = M v`); NITRO matrices are row-vector
 //! (`v' = v M`, translation in the last row) and are transposed on the way in.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::gx::{GeCmd, Primitive};
 use crate::model::Model;
 use crate::sbc::SbcCmd;
@@ -220,7 +222,7 @@ fn bgr555(c: u16) -> [f64; 3] {
 
 impl Gx<'_> {
     fn flush(&mut self) {
-        let v = std::mem::take(&mut self.strip);
+        let v = core::mem::take(&mut self.strip);
         match self.prim {
             Some(Primitive::Triangles) => {
                 for t in v.chunks_exact(3) {
@@ -547,7 +549,7 @@ pub fn evaluate(model: &Model) -> Result<Scene> {
                 if gx.prim.is_some() {
                     gx.flush();
                 }
-                let tris = std::mem::take(&mut gx.out);
+                let tris = core::mem::take(&mut gx.out);
                 cur = gx.cur;
                 draws.push(Draw {
                     node,

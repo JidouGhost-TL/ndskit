@@ -15,6 +15,8 @@
 //! Every item is parsed from the bytes between its offset and the next item's offset.
 //! Bytes left over after an item's typed content are kept as its `pad`, so writes are
 //! exact while the layout stays sequential.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::dict::ResDict;
 use crate::gx::DisplayList;
 use crate::sbc::Sbc;

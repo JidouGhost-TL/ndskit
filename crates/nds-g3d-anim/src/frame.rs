@@ -5,6 +5,8 @@
 //! (`*_STEP_1/2/4`, `*_LAST_INTERP_MASK`). With frame step 2 or 4 the data holds every
 //! n-th frame up to `iframe_last_interp = ((numFrame - 1) >> shift) << shift` and then
 //! every remaining frame; culled frames are linearly interpolated from their neighbours.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 
@@ -143,6 +145,8 @@ pub fn fx(v: i32) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

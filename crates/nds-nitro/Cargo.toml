@@ -7,5 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "NITRO-System binary file framing: the common file header and data blocks"
 
+[features]
+default = ["std"]
+std = ["nds-catalog/std"]
+
 [dependencies]
 nds-catalog.workspace = true

@@ -1,6 +1,8 @@
 //! OAM attributes as stored in a cell (`NNSG2dCellOAMAttrData`: `attr0`, `attr1`,
 //! `attr2`, no affine parameter word). Bit layout from NitroSDK `nitro/gx/g2_oam.h`
 //! (`GX_OAM_ATTR01_*`, `GX_OAM_ATTR2_*`, `GXOamShape`, `GXOamEffect`, `GXOamMode`).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{Error, Result};
 

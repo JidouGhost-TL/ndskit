@@ -15,6 +15,8 @@
 //! translation; for rotation `cos` in the high and `sin` in the low 16 bits, both fx16);
 //! otherwise `ex` is the offset of the data from the TexSRTAnm start: fx16 or fx32 values
 //! for scale/translation, and one packed `cos:sin` word per stored frame for rotation.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::{json, Value};

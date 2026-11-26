@@ -23,7 +23,24 @@
 //! `headerSize` is 16, so the table sits outside the declared header; it is read with
 //! [`nds_nitro::ParseOptions::offset_table`] and written with
 //! [`nds_nitro::write_offset_table_file`].
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 pub mod dict;
@@ -34,7 +51,7 @@ pub mod sbc;
 pub mod scene;
 pub mod tex;
 
-use std::fmt;
+use core::fmt;
 
 pub use dict::{DictEntry, ResDict, ResName, TreeNode};
 pub use model::{Model, ModelSet};
@@ -91,7 +108,7 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 impl From<NitroError> for Error {
     fn from(e: NitroError) -> Self {
@@ -99,7 +116,7 @@ impl From<NitroError> for Error {
     }
 }
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T> = core::result::Result<T, Error>;
 
 /// Bounds-checked little-endian reads over a byte slice.
 #[derive(Clone, Copy)]

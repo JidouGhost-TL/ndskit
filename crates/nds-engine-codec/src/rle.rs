@@ -24,6 +24,8 @@
 //! units: a run of three or more is a run token; a run of exactly two joins a pending
 //! literal when it fits (literal length + 2 <= 128) and is a run token otherwise; a
 //! single unit extends the literal; literals flush at 128 units and before a run.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, u32le, Result, MAX_OUTPUT};
 
@@ -278,6 +280,8 @@ pub fn decode_single(data: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

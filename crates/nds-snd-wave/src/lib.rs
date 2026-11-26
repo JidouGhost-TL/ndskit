@@ -24,9 +24,26 @@
 //! The STRM `HEAD` block layout is not given in the official documents; its fields
 //! (see [`strm::StrmHead`]) were established from the corpus and are cross-checked by
 //! internal identities (sample count, block sizes, timer/rate) on every parse.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
-use std::fmt;
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
+
+use core::fmt;
 
 pub mod adpcm;
 pub mod catalog;
@@ -88,7 +105,7 @@ impl fmt::Display for WaveError {
     }
 }
 
-impl std::error::Error for WaveError {}
+impl core::error::Error for WaveError {}
 
 impl From<nds_nitro::NitroError> for WaveError {
     fn from(e: nds_nitro::NitroError) -> Self {

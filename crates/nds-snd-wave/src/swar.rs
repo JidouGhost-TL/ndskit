@@ -8,6 +8,8 @@
 //! Every archive in the corpus stores its waves in table order, back to back from the end
 //! of the offset table to `fileSize`; [`Swar::parse`] requires that layout so that
 //! [`Swar::to_bytes`] can rebuild the table exactly.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Endian;
 use formatkit_layout::{
@@ -139,6 +141,8 @@ impl Swar {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
     use crate::wave::{WaveFormat, WaveParam};
 

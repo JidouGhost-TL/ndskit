@@ -19,6 +19,8 @@
 //! Bitmap-layout (NCBR) data with no 2D size is read as one `w × h` bitmap per OBJ, rows
 //! of pixels starting at the OBJ's character address (the form g2dcvtr `-bmp` describes).
 //! That reading is an inference checked against the corpus, not a documented rule.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::cell::MappingMode;
 use nds_g2d::{Bpp, CharacterData, CharacterLayout};
@@ -106,6 +108,8 @@ pub fn read_bitmap_1d(chars: &CharacterData, start: usize, w: usize, h: usize) -
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

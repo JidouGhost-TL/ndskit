@@ -33,8 +33,10 @@
 //! of the first gap between two files (`Padding`, makerom reference); the tail fill
 //! is the last image byte past the used area (`RomFootPadding`). With no evidence the
 //! makerom default `Padding` of 0x00 is used.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 use crate::fat::FatEntry;
 use crate::overlay::{self, OverlayEntry, Processor};

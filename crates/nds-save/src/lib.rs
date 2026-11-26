@@ -29,7 +29,24 @@
 //!
 //! Checksums are explicit [`checksum::Site`]s — algorithm, stored-field location and
 //! covered range — built on `formatkit_core::checksum`.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 pub mod checksum;
@@ -298,7 +315,7 @@ pub fn device_classes(size: usize) -> &'static [&'static str] {
     CLASSES
         .iter()
         .position(|&(n, _)| n == size)
-        .map_or(&[], |i| std::slice::from_ref(&CLASSES[i].1))
+        .map_or(&[], |i| core::slice::from_ref(&CLASSES[i].1))
 }
 
 /// Open a save layout from a field map.

@@ -25,6 +25,8 @@
 //!
 //! Members follow in slot then index order, each at a 32-byte boundary (zero fill); the
 //! file ends zero-filled to 32 bytes.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{align, err, u32le, Member, Result};
 use formatkit_layout::{
@@ -245,6 +247,8 @@ impl IndexedPack {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

@@ -8,35 +8,35 @@ publish.workspace = true
 description = "Nintendo DS format toolkit facade"
 
 [dependencies]
-nds-catalog.workspace = true
+nds-catalog = { workspace = true, features = ["std"] }
 ndskit-patches.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
 formatkit-patch.workspace = true
-nds-rom.workspace = true
-nds-compress.workspace = true
-nds-fs.workspace = true
-nds-nitro.workspace = true
-nds-narc.workspace = true
-nds-banner.workspace = true
-nds-g2d.workspace = true
-nds-g2d-cell.workspace = true
-nds-font.workspace = true
-nds-g3d.workspace = true
-nds-g3d-anim.workspace = true
-nds-snd.workspace = true
-nds-snd-wave.workspace = true
-nds-g2d-legacy.workspace = true
-nds-media.workspace = true
-nds-text.workspace = true
-nds-save.workspace = true
-nds-engine-gfx.workspace = true
-nds-engine-codec.workspace = true
-nds-engine-archive.workspace = true
-nds-texobj.workspace = true
-nds-enginetext.workspace = true
-nds-sad.workspace = true
-nds-onyx.workspace = true
-nds-nspace.workspace = true
+nds-rom = { workspace = true, features = ["std"] }
+nds-compress = { workspace = true, features = ["std"] }
+nds-fs = { workspace = true, features = ["std"] }
+nds-nitro = { workspace = true, features = ["std"] }
+nds-narc = { workspace = true, features = ["std"] }
+nds-banner = { workspace = true, features = ["std"] }
+nds-g2d = { workspace = true, features = ["std"] }
+nds-g2d-cell = { workspace = true, features = ["std"] }
+nds-font = { workspace = true, features = ["std"] }
+nds-g3d = { workspace = true, features = ["std"] }
+nds-g3d-anim = { workspace = true, features = ["std"] }
+nds-snd = { workspace = true, features = ["std"] }
+nds-snd-wave = { workspace = true, features = ["std"] }
+nds-g2d-legacy = { workspace = true, features = ["std"] }
+nds-media = { workspace = true, features = ["std"] }
+nds-text = { workspace = true, features = ["std"] }
+nds-save = { workspace = true, features = ["std"] }
+nds-engine-gfx = { workspace = true, features = ["std"] }
+nds-engine-codec = { workspace = true, features = ["std"] }
+nds-engine-archive = { workspace = true, features = ["std"] }
+nds-texobj = { workspace = true, features = ["std"] }
+nds-enginetext = { workspace = true, features = ["std"] }
+nds-sad = { workspace = true, features = ["std"] }
+nds-onyx = { workspace = true, features = ["std"] }
+nds-nspace = { workspace = true, features = ["std"] }

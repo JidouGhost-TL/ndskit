@@ -12,7 +12,10 @@
 //! The header gives the window (`CINFO + 8` bits) and a compression-level class
 //! (`FLEVEL`, RFC 1950 section 2.2: zlib writes 0 for levels 0–1, 1 for 2–5, 2 for 6,
 //! 3 for 7–9); the memory level is not recorded.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
+#[cfg(feature = "std")]
 use std::sync::OnceLock;
 
 use crate::reproduce::{Outcome, Reason};
@@ -45,16 +48,24 @@ pub trait DeflateEngine: Send + Sync {
     fn zlib(&self, data: &[u8], params: ZlibParams) -> Option<Vec<u8>>;
 }
 
+#[cfg(feature = "std")]
 static ENGINE: OnceLock<Box<dyn DeflateEngine>> = OnceLock::new();
 
 /// Register the process-wide deflate engine; fails (returning it) when one is set.
+///
+/// Needs the `std` feature (the registry is a `std::sync::OnceLock`); without it no
+/// engine is registered and [`engine`] is always `None`.
+#[cfg(feature = "std")]
 pub fn set_engine(engine: Box<dyn DeflateEngine>) -> Result<(), Box<dyn DeflateEngine>> {
     ENGINE.set(engine)
 }
 
 /// The registered engine, if any.
 pub fn engine() -> Option<&'static dyn DeflateEngine> {
-    ENGINE.get().map(|b| b.as_ref())
+    #[cfg(feature = "std")]
+    return ENGINE.get().map(|b| b.as_ref());
+    #[cfg(not(feature = "std"))]
+    None
 }
 
 /// The window bits and the levels a zlib header allows, most likely level first, or
@@ -118,6 +129,8 @@ pub fn reproduce(stored: &[u8], data: &[u8]) -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

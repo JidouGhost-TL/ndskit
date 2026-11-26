@@ -6,6 +6,8 @@
 //! Offsets inside an attribute bank (`pCellAttrArray`, `pAttr`, `pAnmSeqAttrArray`,
 //! `pAnmFrmAttrArray`) are relative to the attribute bank, i.e. just after the 8-byte
 //! extension block header.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::layout::{at, elem, Canvas, Reader};
 use crate::{Error, Result, MAX_COUNT};

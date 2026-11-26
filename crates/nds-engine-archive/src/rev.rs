@@ -14,6 +14,8 @@
 //! ```
 //!
 //! Payloads (sphere tables, string tables, nested archives) stay opaque.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, u16le, u32le, ArchiveError, Result};
 use formatkit_layout::{
@@ -167,6 +169,8 @@ impl Rev {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn sample(tail: &[u8]) -> Vec<u8> {

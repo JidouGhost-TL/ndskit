@@ -11,12 +11,14 @@
 //! Textures are bound by name through the material set's texture→material and
 //! palette→material dictionaries, looked up in the file's own `TEX0` or a separate
 //! `.nsbtx`. Texture matrices are not applied.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::model::Model;
 use crate::scene::{self, Draw, Mat4};
 use crate::tex::{TexFormat, TexSet};
 use crate::{Error, G3dFile, Result};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 /// A decoded texture in the glTF document: (texture index, width, height, has alpha,
 /// translucent).

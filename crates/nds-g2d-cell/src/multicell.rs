@@ -3,6 +3,8 @@
 //! `NNSG2dMultiCellDataBank` (20 bytes) points at the `NNSG2dMultiCellData` array and the
 //! `NNSG2dMultiCellHierarchyData` (node) array, both relative to the bank; each
 //! multi-cell's `pHierDataArray` is relative to the node array head.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::layout::{at, elem, Canvas, Gap, Reader};
 use crate::userex::{check_count, UserExBlock};

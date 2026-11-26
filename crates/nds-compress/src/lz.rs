@@ -10,6 +10,8 @@
 //! which distance they keep when several give the same longest length. The `0x11` form
 //! takes lengths 3..=16 in two bytes, 17..=272 in three and 273..=65808 in four, always
 //! the shortest form for the length.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_codec::write_tagged_header;
 
@@ -563,6 +565,8 @@ pub fn min_distance_used(stream: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
     use formatkit_codec::{
         decode_tagged_lz77, decode_tagged_lz77_extended, encode_tagged_lz77,

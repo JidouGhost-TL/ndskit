@@ -9,6 +9,8 @@
 //! (lowest byte first, unused bytes 0), then the parameter words of those commands in
 //! order. When the highest valid command of a packet takes no parameters, one zero word
 //! follows (figure 6-12); that word is kept as [`Packet::pad`].
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{Error, Reader, Result};
 
 /// Number of parameter words of a geometry command code, or `None` when undefined.
@@ -267,6 +269,8 @@ impl DisplayList {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

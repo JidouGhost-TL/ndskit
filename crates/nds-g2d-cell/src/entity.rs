@@ -6,6 +6,8 @@
 //! both relative to the bank. Each entity's `pAnimSequenceIdxArray` is read relative to
 //! the bank's sequence-number array head, the same convention as the multi-cell node
 //! array. No corpus sample exists, so that base is not yet confirmed by data.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::layout::{align4, at, elem, pad_gap, Canvas, Gap, Reader};
 use crate::userex::{check_count, UserExBlock};

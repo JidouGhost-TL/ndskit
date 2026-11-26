@@ -7,6 +7,8 @@
 //! `NNSG3dTexImageParamEx`); NITRO Programming Manual §6.3.5.2 "Texture Formats"
 //! (table 6-16, texel layouts 6.3.5.2.1.1–.7, palette index data and table 6-17 for 4×4
 //! compression, figure 6-40 slot mapping) and `NITRO_4x4tex_manual`.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::dict::ResDict;
 use crate::{put16, put32, Error, Reader, Result};
 use formatkit_core::Image;
@@ -738,6 +740,8 @@ pub fn decode_texture(
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn params(fmt: u32, w: u32, h: u32, off: u32, tr: bool) -> TexParams {

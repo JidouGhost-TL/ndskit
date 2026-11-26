@@ -13,6 +13,8 @@
 //! `NNSG3dMatCElem`: bits 31–30 frame step, bit 29 CONST, bits 28–16 LAST_INTERP,
 //! bits 15–0 the constant (GXRgb or 5-bit alpha) or the offset of the data from the
 //! MatColAnm start. Colors are GXRgb (`R 4..0, G 9..5, B 14..10`); alpha is 0–31.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::{json, Value};

@@ -4,6 +4,8 @@
 //! string splits into codes (G2D `Font_Overview`, `NNS_G2dFontInitXXX`). The CP1252
 //! 0x80-0x9F assignments come from the NITRO-System fontcvtr letter-order file
 //! `tools/win/fontcvtr/xlor/cp1252.xlor` (0xA0-0xFF equal their Unicode values there).
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::Encoding;
 use formatkit_core::{Error, Result};
 
@@ -47,7 +49,7 @@ fn sjis_lead(b: u8) -> bool {
 pub fn split_codes(encoding: Encoding, bytes: &[u8]) -> Result<Vec<u16>> {
     match encoding {
         Encoding::Utf8 => {
-            let s = std::str::from_utf8(bytes)
+            let s = core::str::from_utf8(bytes)
                 .map_err(|e| Error::Malformed(format!("invalid UTF-8: {e}")))?;
             s.chars().map(bmp_code).collect()
         }

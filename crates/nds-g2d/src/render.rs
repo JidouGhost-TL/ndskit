@@ -1,5 +1,7 @@
 //! Neutral exports: palette swatches, character sheets and composed screens as RGBA
 //! images, plus PNG encoding.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 use formatkit_pixel::tilemap::{blit_indexed_tile_8x8, IndexedTileBlit};

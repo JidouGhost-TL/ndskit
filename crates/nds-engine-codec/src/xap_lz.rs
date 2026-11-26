@@ -12,6 +12,8 @@
 //! the tree path, no pre-filled history); it opens a new flag byte after every eighth
 //! token, so a stream of a multiple of eight tokens ends with one unused `0x00` flag
 //! byte, which the stored size counts.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, Result};
 
@@ -296,6 +298,8 @@ pub fn encode_member(data: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

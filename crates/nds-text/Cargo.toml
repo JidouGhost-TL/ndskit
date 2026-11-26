@@ -7,18 +7,22 @@ license.workspace = true
 publish.workspace = true
 description = "Message resources (MESGbmg1), control tags, text encodings, encoding detection and string-table finding"
 
+[features]
+default = ["std"]
+std = ["nds-catalog/std", "nds-font/std"]
+
 [dependencies]
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
 nds-catalog.workspace = true
-nds-font = { path = "../nds-font", version = "=0.1.0" }
+nds-font = { path = "../nds-font", version = "=0.1.0", default-features = false }
 serde_json.workspace = true
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-nds-fs.workspace = true
-nds-compress.workspace = true
-nds-narc.workspace = true
-nds-rom.workspace = true
+nds-fs = { workspace = true, features = ["std"] }
+nds-compress = { workspace = true, features = ["std"] }
+nds-narc = { workspace = true, features = ["std"] }
+nds-rom = { workspace = true, features = ["std"] }
 sha2.workspace = true
 formatkit-codec.workspace = true

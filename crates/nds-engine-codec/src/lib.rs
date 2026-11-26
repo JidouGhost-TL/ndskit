@@ -4,9 +4,26 @@
 //! Every wrapper has a strict `parse` that refuses anything but one complete stream of
 //! the declared size, a `decode`, and an encoder; `encode` is the canonical re-wrap,
 //! and the corpus tests record how often it reproduces the shipped bytes.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
-use std::fmt;
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
+
+use core::fmt;
 
 pub mod asba;
 pub mod bpe;
@@ -31,9 +48,9 @@ impl fmt::Display for CodecError {
     }
 }
 
-impl std::error::Error for CodecError {}
+impl core::error::Error for CodecError {}
 
-pub type Result<T> = std::result::Result<T, CodecError>;
+pub type Result<T> = core::result::Result<T, CodecError>;
 
 pub(crate) fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(CodecError(msg.into()))

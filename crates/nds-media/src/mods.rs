@@ -28,6 +28,8 @@
 //! 3 IMA-ADPCM, 4 PCM (2 and 3 match the documented demo movies; 1 is the only codec with a
 //! codebook; 4 holds 16 bits per sample). Every frame stores its audio packets inside the
 //! payload; where they sit in the payload and how the video bitstream is coded is unknown.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;

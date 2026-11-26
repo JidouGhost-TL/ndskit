@@ -1,4 +1,6 @@
 //! Shared by the survey example: parse, write back and decode one file of a group.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::gif::Gif;
 

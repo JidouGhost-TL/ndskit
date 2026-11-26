@@ -1,6 +1,8 @@
 //! Errors and bounded little-endian reads shared by every format in the crate.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::fmt;
+use core::fmt;
 
 /// Data that does not follow the format rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +45,7 @@ impl fmt::Display for SndError {
     }
 }
 
-impl std::error::Error for SndError {}
+impl core::error::Error for SndError {}
 
 impl From<nds_nitro::NitroError> for SndError {
     fn from(e: nds_nitro::NitroError) -> Self {
@@ -51,7 +53,7 @@ impl From<nds_nitro::NitroError> for SndError {
     }
 }
 
-pub type Result<T> = std::result::Result<T, SndError>;
+pub type Result<T> = core::result::Result<T, SndError>;
 
 /// Ceiling on any table count read from a file.
 pub const MAX_COUNT: u32 = 1 << 20;

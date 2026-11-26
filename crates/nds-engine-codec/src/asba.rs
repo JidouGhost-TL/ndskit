@@ -8,6 +8,8 @@
 //! The shipped streams are the extended (`0x11`) form from a greedy encoder: longest
 //! match, distance at least 2, the farthest distance on ties (`nds_compress::lz`
 //! rules `min2-far`).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, Result, MAX_OUTPUT};
 
@@ -56,6 +58,8 @@ pub fn encode(data: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     #[test]
     fn round_trip() {
         let d: Vec<u8> = (0..4000u32).map(|i| (i % 91) as u8).collect();

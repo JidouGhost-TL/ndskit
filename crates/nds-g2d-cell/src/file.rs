@@ -1,5 +1,7 @@
 //! The file: common NITRO-System framing around one bank block plus the optional
 //! common `LABL` and `UEXT` blocks (BinaryFormat tables 3-1, 4-1, 7-1, 8-1).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::label::LabelBlock;
 use crate::{Error, Result};

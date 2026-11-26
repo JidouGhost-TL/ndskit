@@ -1,5 +1,7 @@
 //! PNG-ready renders of NITRO-CHARACTER files and the corpus-derived NTBG/NTPL blocks.
 //! Pixel decoding, palette lookup and blitting are `nds-g2d`'s.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 use nds_g2d::{

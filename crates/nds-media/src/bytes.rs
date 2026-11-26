@@ -1,4 +1,6 @@
 //! Bounds-checked little/big-endian readers shared by the parsers.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::MediaError;
 

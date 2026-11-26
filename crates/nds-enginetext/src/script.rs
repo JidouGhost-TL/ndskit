@@ -9,6 +9,8 @@
 //! detected per file. Lines that hold a `Name(…);` call, optionally commented out with
 //! `//`, are listed with their arguments split at top-level commas (*inferred* from the
 //! corpus; strings are `"…"` and protect commas).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 

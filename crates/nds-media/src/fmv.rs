@@ -21,6 +21,8 @@
 //! track byte). The parser keeps every chunk verbatim, whatever its tag, and requires
 //! the stream to end exactly at the end of the file. The audio and video codecs are not
 //! decoded.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;

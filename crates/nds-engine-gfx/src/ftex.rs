@@ -32,6 +32,8 @@
 //! ```
 //! Member 0 is a `BIT@` index (`u32 n`, `TEXTURES`, n x {u16 w, u16 h, u32 palettes,
 //! `PALETTES`, palettes x 16 BGR555}); the other n members are 4bpp linear texels.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

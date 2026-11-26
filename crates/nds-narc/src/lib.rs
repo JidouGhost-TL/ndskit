@@ -27,12 +27,30 @@
 //! inter-file gaps, block slack, bytes past `fileSize`), so [`Narc::to_bytes`] is
 //! byte-identical to its input. [`Repacker`] rewrites an archive with replaced files
 //! in the canonical `nnsarc` layout ([`Layout`]); [`NarcBuilder`] makes new archives.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 
-use std::collections::BTreeMap;
-use std::fmt;
+use alloc::collections::BTreeMap;
+use core::fmt;
+#[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 
 use nds_fs::fnt::{NamedDir, DIR_RECORD_LEN, MAX_DIRS, MAX_NAME_LEN};
@@ -150,6 +168,7 @@ pub enum NarcError {
     /// The requested archive cannot be built.
     Build(String),
     /// Host I/O failed.
+    #[cfg(feature = "std")]
     Io {
         path: PathBuf,
         source: std::io::Error,
@@ -166,12 +185,13 @@ impl fmt::Display for NarcError {
             Self::NoSuchFile(id) => write!(f, "no file with id {id}"),
             Self::NoSuchPath(p) => write!(f, "no such path: {p}"),
             Self::Build(m) => write!(f, "NARC build: {m}"),
+            #[cfg(feature = "std")]
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
         }
     }
 }
 
-impl std::error::Error for NarcError {}
+impl core::error::Error for NarcError {}
 
 impl From<NitroError> for NarcError {
     fn from(e: NitroError) -> Self {
@@ -508,6 +528,7 @@ impl Narc {
 
     /// Write every file under `out_dir`: named files at their archive path, unnamed
     /// ones as `file_NNNNN.bin`. Returns the number of files written.
+    #[cfg(feature = "std")]
     pub fn extract(&self, out_dir: &Path) -> Result<usize, NarcError> {
         let mut written = 0;
         for m in self.members() {
@@ -523,6 +544,7 @@ impl Narc {
     /// Each stored name component becomes one host component via [`host_component`]
     /// (names the format forbids, such as a drive prefix `C:` some archivers stored, are
     /// escaped rather than refused).
+    #[cfg(feature = "std")]
     pub fn extract_path(&self, id: u16) -> Result<PathBuf, NarcError> {
         Ok(match self.path(id) {
             Some(p) => {
@@ -1008,6 +1030,7 @@ fn entries_in_order(node: &DirNode, sorted: bool) -> Vec<&(Vec<u8>, Node)> {
     v
 }
 
+#[cfg(feature = "std")]
 fn write_file(dest: &Path, data: &[u8]) -> Result<(), NarcError> {
     let io = |path: &Path| {
         let path = path.to_path_buf();

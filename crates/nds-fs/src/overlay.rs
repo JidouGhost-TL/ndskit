@@ -19,6 +19,8 @@
 //!   24-31 (byte +0x1F). The technical note's prose places `flag` at byte +0 of the
 //!   word instead; no corpus overlay is compressed, so this is not yet confirmed
 //!   either way. Re-serialization is lossless regardless of which reading is right.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::FsError;
 use formatkit_core::u32_at;

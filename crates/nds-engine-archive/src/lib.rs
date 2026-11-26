@@ -5,9 +5,26 @@
 //! produces (offsets, alignment and padding included), so `to_bytes` of a parsed
 //! archive reproduces the file byte for byte, and a `build` from members gives the same
 //! layout.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
-use std::fmt;
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
+
+use core::fmt;
 
 pub mod arch;
 pub mod catalog;
@@ -26,9 +43,9 @@ impl fmt::Display for ArchiveError {
     }
 }
 
-impl std::error::Error for ArchiveError {}
+impl core::error::Error for ArchiveError {}
 
-pub type Result<T> = std::result::Result<T, ArchiveError>;
+pub type Result<T> = core::result::Result<T, ArchiveError>;
 
 pub(crate) fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(ArchiveError(msg.into()))

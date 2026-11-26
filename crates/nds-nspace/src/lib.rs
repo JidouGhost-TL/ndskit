@@ -22,11 +22,28 @@
 //! offset (from the record) of that many `u8` material indices. Version 1 `TEX0`
 //! dictionaries hold the same `u32` hashes, zero-padded, in their 16-byte name slots, so
 //! bindings match texture names in both versions. The rest of a model is kept as bytes.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 
-use std::fmt;
+use core::fmt;
 
 use formatkit_core::Endian;
 use formatkit_layout::{
@@ -47,9 +64,9 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T> = core::result::Result<T, Error>;
 
 fn bad<T>(m: impl Into<String>) -> Result<T> {
     Err(Error(m.into()))

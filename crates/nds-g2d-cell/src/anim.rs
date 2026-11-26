@@ -6,6 +6,8 @@
 //! content area. Content records are `NNSG2dAnimData` (index), `NNSG2dAnimDataSRT` or
 //! `NNSG2dAnimDataT`, chosen per sequence by the low 16 bits of `animType`; each
 //! sequence's content run ends 4-byte aligned. Frames may share content records.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::layout::{align4, at, elem, Canvas, Gap, Reader};
 use crate::userex::{check_count, UserExBlock};

@@ -1,5 +1,7 @@
 //! JSON export of NITRO-CHARACTER files (everything except pixel data, which goes to
 //! PNG).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 

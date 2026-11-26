@@ -5,6 +5,8 @@
 //! decodes each entry's `sizeUnit` bytes into a typed value ([`DictData`]) and adds the
 //! checks the animation formats rely on: `sizeUnit` matches the entry type, names are
 //! zero-filled after their terminator, and the tree resolves every entry to itself.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use nds_g3d::dict::{self as g3d, DictEntry};

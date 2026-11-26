@@ -16,6 +16,8 @@
 //! (offset from the JointAnm start): fx16/fx32 translations, u16 RotIdx values, or
 //! fx16/fx32 `(scale, invScale)` pairs. A RotIdx with bit 15 set indexes the 6-byte
 //! pivot-compressed `rot3` table, otherwise the 10-byte `rot5` table.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::{json, Value};

@@ -7,6 +7,8 @@
 //! (alignment padding, unreferenced records) is kept as [`Gap`]s so the writer can
 //! rebuild the payload byte for byte on a [`Canvas`] backed by
 //! [`formatkit_layout::offset_graph::PlacementCanvas`].
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Error as CoreError;
 use formatkit_layout::offset_graph::{

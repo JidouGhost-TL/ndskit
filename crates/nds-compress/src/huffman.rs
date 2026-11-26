@@ -20,9 +20,11 @@
 //!   and the size byte counts the padding.
 //! - **Bitstream.** Codes are packed most-significant bit first into 32-bit words, the
 //!   last word zero-filled.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use core::cmp::Reverse;
+use alloc::collections::{BinaryHeap, VecDeque};
 
 use formatkit_codec::write_tagged_header;
 
@@ -212,6 +214,8 @@ pub fn encode(data: &[u8], width: Width) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
     use formatkit_codec::decode_tagged_huffman;
 

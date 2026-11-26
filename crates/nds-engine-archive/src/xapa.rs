@@ -17,6 +17,8 @@
 //! Names (when present) follow the entries, `n` NUL-terminated strings; the header is
 //! zero-padded to 4 bytes; members follow contiguously in entry order, each
 //! zero-padded to 4 bytes, and the file ends with the last one's padding.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{align, err, u16le, u32le, Member, Result};
 use formatkit_layout::{
@@ -190,6 +192,8 @@ impl Xapa {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

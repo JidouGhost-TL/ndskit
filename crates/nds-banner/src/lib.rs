@@ -49,11 +49,28 @@
 //! [`Banner::parse`] keeps every stored byte, so [`Banner::to_bytes`] is
 //! byte-identical. CRC mismatches are reported by [`Banner::crc_status`] /
 //! [`Banner::verify`], not by parse, so a damaged banner stays inspectable.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 
-use std::fmt;
+use core::fmt;
 
 use formatkit_core::checksum::Crc16Params;
 use formatkit_core::Image;
@@ -208,7 +225,7 @@ impl CrcSlot {
     pub const ALL: [CrcSlot; 4] = [Self::V1, Self::V2, Self::V3, Self::Anime];
 
     /// The byte range the checksum covers.
-    pub fn range(self) -> std::ops::Range<usize> {
+    pub fn range(self) -> core::ops::Range<usize> {
         match self {
             Self::V1 => HEADER_LEN..V1_LEN,
             Self::V2 => HEADER_LEN..V2_LEN,
@@ -278,7 +295,7 @@ impl fmt::Display for BannerError {
     }
 }
 
-impl std::error::Error for BannerError {}
+impl core::error::Error for BannerError {}
 
 /// One 32×32 16-color picture: character data and palette.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -830,6 +847,7 @@ impl Banner {
 
     /// Write `banner.json`, `icon.png`, and for TWL banners `anim_cellN_palP.png`
     /// for each image/palette pair the key frames use. Returns the files written.
+    #[cfg(feature = "std")]
     pub fn export(&self, out_dir: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
         let io = |e: BannerError| std::io::Error::other(e.to_string());
         std::fs::create_dir_all(out_dir)?;

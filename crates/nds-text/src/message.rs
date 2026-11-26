@@ -23,6 +23,8 @@
 //! `TT_OPEN_CHAR '['`, `TT_PUNCT_CHAR ':'`, `TT_CLOSE_CHAR ']'`, `TT_SOURCE_ESCAPE '\'`).
 //! Bytes that are not a losslessly decodable character are `[raw:hex]`. The form parses
 //! back to the identical segment list, so binary → text → binary is byte-identical.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::encoding::{decode_char, encode_char, push_unit, unit_at, Decoded, TextEncoding};
 use formatkit_core::{Error, Result};
 
@@ -371,6 +373,8 @@ impl Message {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

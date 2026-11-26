@@ -11,6 +11,8 @@
 //! wide 8-bit, compact 8-bit, compact UTF-16. A third shape (a 12-byte header whose
 //! third word counts a first section of entries with an extra field; one family) is
 //! rejected as unsupported.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::encoding::TextEncoding;
 use crate::message::{Codec, Message, TagStyle};
 use formatkit_core::{Error, Result};
@@ -154,6 +156,8 @@ impl Gnal {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

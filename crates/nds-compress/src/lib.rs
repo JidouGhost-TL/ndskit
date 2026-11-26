@@ -10,9 +10,26 @@
 //!
 //! Overlays and the ARM9 static module use a different, backward-running scheme with a
 //! footer at the end of the packed image (`MIi_UncompressBackward`); see [`backward`].
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
-use std::fmt;
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
+
+use core::fmt;
 
 use formatkit_codec::{
     decode_tagged_delta, decode_tagged_huffman, decode_tagged_lz77, decode_tagged_lz77_extended,
@@ -71,7 +88,7 @@ impl fmt::Display for CompressError {
     }
 }
 
-impl std::error::Error for CompressError {}
+impl core::error::Error for CompressError {}
 
 /// Decode one tagged stream from the start of `input`.
 pub fn decode(input: &[u8], max_output: usize) -> Result<DecodeOutcome, CompressError> {
@@ -166,6 +183,8 @@ impl Decompressor for TaggedDecompressor {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
     use formatkit_codec::{encode_tagged_lz77, encode_tagged_lz77_extended, encode_tagged_rle};
 

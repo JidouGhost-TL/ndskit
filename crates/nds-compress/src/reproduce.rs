@@ -4,8 +4,10 @@
 //! stream only when it is byte-identical to the stored one. A stream no encoder policy
 //! reproduces is carried as stored, and the rebuild records it with a [`PassThrough`]
 //! reason so the level-2 figure never counts it as re-encoded.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::fmt;
+use core::fmt;
 
 /// Why a stored stream was carried as stored instead of re-encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -104,6 +106,8 @@ pub fn diff_at(a: &[u8], b: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

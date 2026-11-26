@@ -35,9 +35,11 @@
 //! size), every declared checksum, every field's value constraints and the container's
 //! own report; reads and writes fields (writes respect value constraints unless forced);
 //! recomputes checksums; and synthesizes edited saves that must re-verify.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::collections::BTreeMap;
-use std::ops::Range;
+use alloc::collections::BTreeMap;
+use core::ops::Range;
 
 use formatkit_core::checksum::{FoldChecksum, FoldOp, FoldUnit};
 use formatkit_core::{Crc16Params, Crc32Params, Endian, Error, Result};
@@ -306,8 +308,8 @@ pub struct SaveDef {
     pub checksum_impl: Json,
 }
 
-impl std::fmt::Debug for SaveDef {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for SaveDef {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("SaveDef")
             .field("title_key", &self.title_key)
             .field("byte_size", &self.byte_size)

@@ -1,6 +1,8 @@
 //! Neutral JSON export of every model, with decoded field meanings alongside the stored
 //! values. The export is descriptive; byte-exact round-trips go through the binary
 //! writer.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::anim::{AnimBank, FrameContent};
 use crate::cell::CellBank;

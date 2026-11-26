@@ -1,8 +1,10 @@
 //! Corpus survey shared by the corpus test and the export example: walk a harvest tree
 //! `<root>/<group>/<release key>/<file>` (group = signature for framed files, extension
 //! for raw ones), parse every file strictly, write it back and compare.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -15,7 +17,7 @@ use crate::{
 #[derive(Debug, Default, Clone)]
 pub struct Tally {
     pub files: usize,
-    pub titles: std::collections::BTreeSet<String>,
+    pub titles: alloc::collections::BTreeSet<String>,
     /// Parsed strictly and wrote back byte-identically.
     pub exact: usize,
     /// Rejected by the strict parser (with reasons).

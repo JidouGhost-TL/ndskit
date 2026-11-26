@@ -29,7 +29,24 @@
 //! - Files with header version 1.2 (`0x0102`) carry a 24-byte info body: 4 bytes after
 //!   `pMap` that are kept verbatim as [`FontInfo::extension`] (observed to repeat
 //!   `cellHeight`, usually `maxCharWidth`, `baselinePos`, then 0).
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 mod encoding;
@@ -967,7 +984,7 @@ impl Font {
     /// Every mapped `(code, glyph index)` pair, resolved as the runtime would (earlier
     /// maps shadow later ones), sorted by code.
     pub fn mapping(&self) -> Vec<(u16, u16)> {
-        let mut seen = std::collections::BTreeMap::new();
+        let mut seen = alloc::collections::BTreeMap::new();
         for m in self.code_maps() {
             for (c, i) in m.pairs() {
                 seen.entry(c).or_insert(i);

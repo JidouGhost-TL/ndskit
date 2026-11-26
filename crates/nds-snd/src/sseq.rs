@@ -3,6 +3,8 @@
 //! Layout from `nnsys/snd/seqdata.h` (`NNSSndSeqData`): the NITRO file header
 //! (`'SSEQ'`), one `'DATA'` block whose payload starts with `baseOffset` (the file
 //! offset of the sequence data), then the command stream up to the end of the block.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{put_u32, u32_at, Result, SndError};
 use crate::seq::SeqData;

@@ -17,8 +17,10 @@
 //!   `entry_file_id`; subdirectory entries do not consume ids.
 //!
 //! The spec limits the tree to 4,096 directories and 61,440 files.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::collections::VecDeque;
+use alloc::collections::VecDeque;
 
 use crate::fat::MAX_FILES;
 use crate::FsError;
@@ -293,7 +295,7 @@ impl Fnt {
                                 format!("{path}: file id 0x{next_id:X} is past 0xEFFF"),
                             ));
                         }
-                        if std::mem::replace(&mut seen_file[next_id], true) {
+                        if core::mem::replace(&mut seen_file[next_id], true) {
                             return Err(FsError::malformed(
                                 "FNT",
                                 format!("{path}: file id {next_id} is named twice"),

@@ -13,7 +13,8 @@
 //! by [`crate::detect::text_like`]; empty strings count as valid entries but not as
 //! text. A table is a maximal run of valid entries with at least `min_entries` entries,
 //! at least half of them non-empty and distinct, none pointing into the table itself.
-use std::collections::HashMap;
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::detect::text_like;
 use crate::encoding::{decode_char, unit_at, Decoded, TextEncoding};
@@ -237,7 +238,7 @@ fn scan(
         let n = entries.len();
         if n >= min_entries {
             let nonempty = entries.iter().filter(|e| e.3 > 0).count();
-            let distinct: std::collections::HashSet<u32> = entries.iter().map(|e| e.0).collect();
+            let distinct: HashSet<u32> = entries.iter().map(|e| e.0).collect();
             let chars: usize = entries.iter().map(|e| e.3).sum();
             let overlaps = entries.iter().any(|e| e.1 < q && e.1 + e.2 > start);
             if nonempty * 2 >= n
@@ -291,6 +292,8 @@ pub fn find_strings(data: &[u8], enc: TextEncoding, min_chars: usize) -> Vec<(us
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

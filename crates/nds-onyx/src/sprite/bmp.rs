@@ -22,6 +22,8 @@
 //!
 //! The payload expands to one byte per pixel in most files (`width * height` bytes);
 //! the stream is decoded for export and checked, but kept verbatim for writing.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 

@@ -20,10 +20,11 @@
 //!   `ceil(w*h/8)` bytes rounded up to 4.
 //! - Dimensions in `CHAR`, `ATTR`, `SCRN`, `CLRF` and `ESCR` are in characters.
 //! - `CCMT` in nce files counts either cells or cell animations (both occur).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 pub mod blocks;
 
-use std::collections::HashSet;
 
 use nds_g2d::{G2dError, RawBlock, Result};
 use nds_nitro::Signature;

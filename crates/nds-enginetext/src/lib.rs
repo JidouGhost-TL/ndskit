@@ -9,9 +9,26 @@
 //!
 //! Every model writes back byte-identically. Text is exported as UTF-8 through `nds-text`
 //! codecs in the code page detected per file, with undecodable bytes escaped losslessly.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
-use std::fmt;
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
+
+use core::fmt;
 
 use nds_text::{Codec, TagStyle, TextEncoding};
 
@@ -35,9 +52,9 @@ impl fmt::Display for TextError {
     }
 }
 
-impl std::error::Error for TextError {}
+impl core::error::Error for TextError {}
 
-pub type Result<T> = std::result::Result<T, TextError>;
+pub type Result<T> = core::result::Result<T, TextError>;
 
 pub(crate) fn bad(s: impl Into<String>) -> TextError {
     TextError(s.into())
@@ -50,7 +67,7 @@ pub fn decode_bytes(b: &[u8]) -> (&'static str, String) {
     if b.is_ascii() {
         return ("ascii", String::from_utf8_lossy(b).into_owned());
     }
-    if let Ok(s) = std::str::from_utf8(b) {
+    if let Ok(s) = core::str::from_utf8(b) {
         return ("utf-8", s.to_string());
     }
     let best = [TextEncoding::ShiftJis, TextEncoding::Cp1252]

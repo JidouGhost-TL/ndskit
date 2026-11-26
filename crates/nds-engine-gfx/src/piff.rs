@@ -27,6 +27,8 @@
 //! Images the program draws from a loaded file: the `TexturePool` (GX textures with
 //! their palettes, named through `StringPool`) and sprite frames (`FRAMEPOOL` pieces over
 //! `SPRBMPOOL` 1D characters with `PALETTEPOOL`/`PALETTE256POOL` palettes).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 use formatkit_layout::{iter_chunk_stream, ChunkSizeMode, ChunkStreamSpec, IntFieldSpec};
@@ -306,7 +308,7 @@ impl Piff {
     pub fn load(&self) -> Result<Loaded> {
         let secs = self.sections();
         let mut data = Vec::with_capacity(secs.len());
-        let mut rel = std::collections::HashMap::new();
+        let mut rel = HashMap::new();
         let mut glob = None;
         for c in &self.chunks {
             match c {
@@ -486,7 +488,7 @@ pub fn hash_name(name: &[u8], seed: u32) -> u16 {
 pub struct Loaded {
     pub sections: Vec<Vec<u8>>,
     /// `(source section, offset)` to destination section.
-    pub rel: std::collections::HashMap<(u32, u32), u32>,
+    pub rel: HashMap<(u32, u32), u32>,
     pub seed: u32,
     pub symbols: Vec<Symbol>,
 }

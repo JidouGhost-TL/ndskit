@@ -16,6 +16,8 @@
 //!
 //! There is no palette chunk; each type carries its colors directly. The compressed
 //! payload is kept as stored, so the write is exact.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

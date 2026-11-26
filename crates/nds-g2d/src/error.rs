@@ -1,4 +1,6 @@
-use std::fmt;
+#[allow(unused_imports)]
+use crate::prelude::*;
+use core::fmt;
 
 use nds_nitro::{NitroError, Signature};
 
@@ -41,7 +43,7 @@ impl fmt::Display for G2dError {
     }
 }
 
-impl std::error::Error for G2dError {}
+impl core::error::Error for G2dError {}
 
 impl From<NitroError> for G2dError {
     fn from(e: NitroError) -> Self {
@@ -49,7 +51,7 @@ impl From<NitroError> for G2dError {
     }
 }
 
-pub type Result<T> = std::result::Result<T, G2dError>;
+pub type Result<T> = core::result::Result<T, G2dError>;
 
 pub(crate) fn u16_at(b: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([b[o], b[o + 1]])

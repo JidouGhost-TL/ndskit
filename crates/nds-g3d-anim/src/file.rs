@@ -7,6 +7,8 @@
 //! itself is read with `nds-nitro`; unlike most NITRO-System files, G3D blocks are not
 //! chained after `headerSize` but located through the offset table, and both the file and
 //! block signatures are stored in reading order (`BCA0`, `JNT0`).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use nds_nitro::{FileHeader, Signature, BYTE_ORDER_LITTLE, FILE_HEADER_SIZE};
@@ -177,7 +179,7 @@ impl G3dFrame {
                 self.extra.len() + 1
             )));
         }
-        let blocks: Vec<&[u8]> = std::iter::once(block)
+        let blocks: Vec<&[u8]> = core::iter::once(block)
             .chain(self.extra.iter().map(|b| b.bytes.as_slice()))
             .collect();
         let mut end = FILE_HEADER_SIZE + 4 * self.offsets.len();

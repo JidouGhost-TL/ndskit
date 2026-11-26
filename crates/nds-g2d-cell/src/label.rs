@@ -6,6 +6,8 @@
 //! layout here is what every corpus sample shows: a `u32` offset per label (relative to
 //! the start of the string area), then the NUL-terminated strings packed in order, then
 //! fewer than four bytes of tail. Blocks that do not fit that reading are kept as bytes.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 /// A `LABL` block.
 #[derive(Debug, Clone, PartialEq, Eq)]

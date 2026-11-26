@@ -14,7 +14,28 @@
 //! `nnsys/g2d/fmt/g2d_{Character,Screen,Common}_data.h`, and NitroSDK
 //! `nitro/gx/{struct_2d,gx,g3}.h` for the hardware pixel and screen formats. Framing is
 //! [`nds_nitro`].
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+    #[cfg(feature = "std")]
+    pub(crate) use std::collections::{HashMap, HashSet};
+    #[cfg(not(feature = "std"))]
+    pub(crate) use alloc::collections::{BTreeMap as HashMap, BTreeSet as HashSet};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 pub mod character;

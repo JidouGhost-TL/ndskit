@@ -17,6 +17,8 @@
 //! header fields are read from the files themselves (every file chains exactly to its
 //! end, the count matches, and the root offset lands on its only kind-0 block); the
 //! payload of each kind is kept as bytes.**
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{Error, Result};
 
 pub const SIGNATURE: [u8; 4] = *b"SE3B";

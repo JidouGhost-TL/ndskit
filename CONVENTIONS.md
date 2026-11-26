@@ -132,3 +132,24 @@ The `ndskit` binary follows the GameTL canonical kit CLI standard.
 - **Hooks.** `git config core.hooksPath .githooks` enables the pre-commit privacy gates
   (clean-room scan of the index snapshot, private-path scan); they need a gametl
   checkout (`GAMETL_DIR`).
+
+## no_std library crates
+
+Every library crate except the `ndskit` facade starts with
+`#![cfg_attr(not(feature = "std"), no_std)]` and `extern crate alloc;`, and has
+`default = ["std"]`. The `ndskit` facade and `ndskit-cli` stay `std`.
+
+- Each module file imports `use crate::prelude::*;` (`Vec`, `String`, `Box`, `ToString`,
+  `ToOwned`, `format!`, `vec!`; `HashMap`/`HashSet` where the crate uses them, which are
+  `BTreeMap`/`BTreeSet` without `std`). Use `core::`/`alloc::` paths, not `std::`, outside
+  `std`-only code.
+- Host I/O (`std::fs`, `std::path`, `std::io`), process-wide registries
+  (`std::sync::OnceLock`) and `std`-only dependencies go behind `#[cfg(feature = "std")]`;
+  the default build's API and behaviour are the same as before.
+- A crate's `std` feature enables `std` on the ndskit crates it depends on; workspace
+  dependencies on ndskit crates are `default-features = false`, and the facade, the CLI
+  and dev-dependencies turn `std` on.
+- Floating-point methods (`sqrt`, `floor`, `sin`, ...) come from `std`. They resolve while
+  any dependency links `std` (formatkit does), but not on a bare-metal target.
+- `tools/check-no-std.sh` runs clippy on each crate with and without default features
+  and checks the crates whose whole dependency graph is `no_std` on `thumbv7em-none-eabi`.

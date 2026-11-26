@@ -22,6 +22,8 @@
 //! Formats the program knows: 1/5/0xE 4bpp, 0xD 2bpp, 2/0xA/0xB/0xF/0x11/0x12 8bpp
 //! linear, 6 8bpp in 8×8 characters, 3/7/8/9/0xC/0x10 16-bit, 4/0x13 32-bit, 0x14
 //! composite. The renderer draws the 8bpp ones (the only ones the files use).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

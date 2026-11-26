@@ -5,6 +5,8 @@
 //! then `loopstart + looplen` 32-bit words of samples. `loopstart` and `looplen` are in
 //! words; without a loop `looplen` is the wave length. For IMA-ADPCM the first sample word
 //! is the [`adpcm::Header`](crate::adpcm::Header).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::adpcm;
 use crate::{need, u16_at, u32_at, WaveError};
@@ -301,6 +303,8 @@ impl WaveData {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn param(format: WaveFormat, ls: u16, ll: u32) -> WaveParam {

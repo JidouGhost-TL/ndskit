@@ -7,13 +7,17 @@ license.workspace = true
 publish.workspace = true
 description = "Engine archive containers found in DS cartridges: parse, extract, byte-identical repack"
 
+[features]
+default = ["std"]
+std = ["nds-catalog/std", "nds-engine-codec/std"]
+
 [dependencies]
 nds-catalog.workspace = true
 formatkit-layout.workspace = true
 nds-engine-codec.workspace = true
 
 [dev-dependencies]
-nds-compress.workspace = true
+nds-compress = { workspace = true, features = ["std"] }
 formatkit-core.workspace = true
 formatkit-corpus-test.workspace = true
 serde_json.workspace = true

@@ -1,4 +1,6 @@
 //! Texel decoding through the geometry engine's texture formats (`nds_g3d::tex`).
+#[allow(unused_imports)]
+use crate::prelude::*;
 use formatkit_core::Image;
 use nds_g3d::tex::{decode_texture, Decoded, TexFormat, TexParams};
 

@@ -22,6 +22,8 @@
 //! ```
 //!
 //! The video and audio bitstreams inside a frame are not documented.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;

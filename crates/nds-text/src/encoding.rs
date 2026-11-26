@@ -8,6 +8,8 @@
 //!
 //! Shift_JIS uses the CP932 table from `formatkit-core`; CP1252 uses the NITRO-System
 //! fontcvtr letter-order table via `nds-font`.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use formatkit_core::text::{decode_cp932_pair, encode_cp932_char};
 
 /// A byte encoding for strings.
@@ -165,7 +167,7 @@ fn decode_utf8(rest: &[u8]) -> Decoded {
         0xF0..=0xF4 => 4,
         _ => return Decoded::Invalid(1),
     };
-    match rest.get(..n).map(std::str::from_utf8) {
+    match rest.get(..n).map(core::str::from_utf8) {
         Some(Ok(s)) => Decoded::Char(s.chars().next().unwrap_or('\0'), n),
         _ => Decoded::Invalid(1),
     }
@@ -241,6 +243,8 @@ pub fn push_unit(enc: TextEncoding, v: u16, out: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

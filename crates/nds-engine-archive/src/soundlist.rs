@@ -14,6 +14,8 @@
 //!
 //! Files that start with `WAVE_` are the matching text alias lists and are not this
 //! format.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, u32le, ArchiveError, Result};
 use formatkit_layout::{
@@ -95,6 +97,8 @@ impl SoundList {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

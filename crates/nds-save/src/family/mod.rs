@@ -7,6 +7,8 @@
 //! | [`CopyPairRecords`] | named records, stored in two or more full copies | `1 + Σ payload` per record, "used" flag | first copy unless it fails, then the next |
 //! | [`CrcChainedBlocks`] | a single image: head/tail signatures and a chain of `{crc16, data}` blocks | CRC-16/CCITT with a program-chosen seed per block | none |
 //! | [`FlashDirectory`] | superblocks holding a directory of named files with allocations | CRC-32 per file and per superblock (field zeroed) | identical superblock copies; copy-on-write file allocations |
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 mod block_journal;
 mod copy_pair;
@@ -20,7 +22,7 @@ pub use crc_chain::{CrcChainLayout, CrcChainedBlocks};
 pub use flash_dir::{FlashDirLayout, FlashDirectory};
 pub use slot_records::{SlotLayout, SlotRecords};
 
-use std::ops::Range;
+use core::ops::Range;
 
 use formatkit_core::{bytes_at, Error, Result};
 use serde_json::Value as Json;

@@ -26,6 +26,8 @@
 //! values equal to their offset within the 32-byte block (`.. 1e 1f`), sometimes `#`
 //! bytes, zeros, or a ramp from 0; it is kept verbatim. The last `#` run pads the file to
 //! a multiple of 32 bytes.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 
@@ -125,7 +127,7 @@ impl P<'_> {
                 let e = self.element(size, depth + 1)?;
                 if e.name == b"SIZE" {
                     size = match &e.content {
-                        Content::Text(t) => std::str::from_utf8(t)
+                        Content::Text(t) => core::str::from_utf8(t)
                             .ok()
                             .and_then(|s| s.parse::<usize>().ok()),
                         _ => None,

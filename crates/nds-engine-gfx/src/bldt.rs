@@ -31,6 +31,8 @@
 //!                  {u16 keys, u16 color_bytes, u16 first_color, u16 stride} then keys
 //!                  {u32 duration, colors, zero padding to stride} (from the files only)
 //! ```
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

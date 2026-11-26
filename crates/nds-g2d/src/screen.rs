@@ -8,6 +8,8 @@
 //! (`charName:8`), and the bitmap forms hold `GXScrFmt256Bmp` color numbers or
 //! direct `GXRgb` colors. Text screens wider than 32 characters are stored in
 //! hardware screen-block order; see [`ScreenLayout`].
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_pixel::tilemap::{ScreenBlockLayout, TextTilemapEntry};
 

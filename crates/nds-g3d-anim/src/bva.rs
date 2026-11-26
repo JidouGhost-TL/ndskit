@@ -10,6 +10,8 @@
 //! ```
 //! Bit `frame * numNode + node` (little-endian, LSB first) is node `node`'s visibility at
 //! frame `frame`.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::{json, Value};

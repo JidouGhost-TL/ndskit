@@ -17,7 +17,10 @@
 //! The decoders in each wrapper's module stay the independent oracle: a stream counts
 //! as reproduced only when the re-encoded bytes equal the stored ones, which the
 //! decoder has already accepted.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
+#[cfg(feature = "std")]
 use std::sync::OnceLock;
 
 use nds_compress::reproduce::{Outcome, Reason};
@@ -42,15 +45,37 @@ pub trait LzmaEngine: Send + Sync {
     fn lzma(&self, data: &[u8], props: u8, dictionary: u32) -> Option<Vec<u8>>;
 }
 
+#[cfg(feature = "std")]
 static LZO1X: OnceLock<Box<dyn Lzo1xEngine>> = OnceLock::new();
+#[cfg(feature = "std")]
 static LZMA: OnceLock<Box<dyn LzmaEngine>> = OnceLock::new();
 
+/// The registered `1OZL` encoder (never one without the `std` feature).
+fn lzo1x_engine() -> Option<&'static dyn Lzo1xEngine> {
+    #[cfg(feature = "std")]
+    return LZO1X.get().map(|b| b.as_ref());
+    #[cfg(not(feature = "std"))]
+    None
+}
+
+/// The registered `LMP2` encoder (never one without the `std` feature).
+fn lzma_engine() -> Option<&'static dyn LzmaEngine> {
+    #[cfg(feature = "std")]
+    return LZMA.get().map(|b| b.as_ref());
+    #[cfg(not(feature = "std"))]
+    None
+}
+
 /// Register the process-wide `1OZL` encoder; fails (returning it) when one is set.
+/// Needs the `std` feature.
+#[cfg(feature = "std")]
 pub fn set_lzo1x_engine(e: Box<dyn Lzo1xEngine>) -> Result<(), Box<dyn Lzo1xEngine>> {
     LZO1X.set(e)
 }
 
 /// Register the process-wide `LMP2` encoder; fails (returning it) when one is set.
+/// Needs the `std` feature.
+#[cfg(feature = "std")]
 pub fn set_lzma_engine(e: Box<dyn LzmaEngine>) -> Result<(), Box<dyn LzmaEngine>> {
     LZMA.set(e)
 }
@@ -88,7 +113,7 @@ pub fn decode(layer: &str, stored: &[u8]) -> Option<crate::Result<Vec<u8>>> {
     })
 }
 
-fn unparsed(e: impl std::fmt::Display) -> Outcome {
+fn unparsed(e: impl core::fmt::Display) -> Outcome {
     Outcome::pass(Reason::Unparsed, e.to_string())
 }
 
@@ -139,7 +164,7 @@ fn lmp_layer(stored: &[u8], decoded: &[u8]) -> Outcome {
             p => p,
         },
         lmp::Kind::Lzma => {
-            let Some(e) = LZMA.get() else {
+            let Some(e) = lzma_engine() else {
                 return Outcome::pass(
                     Reason::NoEncoder,
                     format!(
@@ -174,11 +199,11 @@ fn lzo1_layer(stored: &[u8], decoded: &[u8]) -> Outcome {
         "greedy".to_string(),
         Some(wrap(lzo1::encode_stream(decoded))),
     )];
-    if let Some(e) = LZO1X.get() {
+    if let Some(e) = lzo1x_engine() {
         candidates.push((e.name().to_string(), e.lzo1x(decoded).map(wrap)));
     }
     match Outcome::first_exact(stored, candidates) {
-        Outcome::PassThrough(p) if LZO1X.get().is_none() => Outcome::pass(
+        Outcome::PassThrough(p) if lzo1x_engine().is_none() => Outcome::pass(
             Reason::NoEncoder,
             format!(
                 "shipped encoder is an optimal-parse LZO1X encoder; no engine registered ({})",
@@ -191,6 +216,8 @@ fn lzo1_layer(stored: &[u8], decoded: &[u8]) -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn exact(o: Option<Outcome>, stored: &[u8]) {

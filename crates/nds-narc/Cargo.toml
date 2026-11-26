@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 description = "NITRO-System archives (NARC): parse, list, extract, byte-identical repack and build"
 
+[features]
+default = ["std"]
+std = ["nds-nitro/std", "nds-fs/std", "nds-catalog/std"]
+
 [dependencies]
 nds-nitro.workspace = true
 nds-fs.workspace = true
@@ -16,7 +20,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-nds-compress.workspace = true
-nds-banner.workspace = true
-nds-rom.workspace = true
+nds-compress = { workspace = true, features = ["std"] }
+nds-banner = { workspace = true, features = ["std"] }
+nds-rom = { workspace = true, features = ["std"] }
 sha2.workspace = true

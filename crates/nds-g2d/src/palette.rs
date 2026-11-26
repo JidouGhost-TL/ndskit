@@ -5,6 +5,8 @@
 //! `NNSG2dPaletteData` (`fmt:GXTexFmt, bExtendedPlt:BOOL, szByte:u32, pRawData:offset`)
 //! and `NNSG2dPaletteCompressInfo` (`numPalette:u16, pad16:u16, pPlttIdxTbl:offset`).
 //! Offsets are relative to the start of the structure that holds them (the block payload).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};

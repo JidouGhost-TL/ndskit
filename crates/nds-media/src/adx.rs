@@ -29,6 +29,8 @@
 //!
 //! Neither codec is decoded here: the ADX block coding (predictor and scale per 18-byte
 //! block) and the AHX frame coding are not specified by any document we may use.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;

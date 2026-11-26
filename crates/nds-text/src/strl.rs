@@ -11,6 +11,8 @@
 //!   u32 offset into the pool, u32 extra (the record count in most titles, a constant in
 //!   one family; kept verbatim);
 //! - the pool: UTF-16LE strings, each ending in a zero unit, packed in record order.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::encoding::TextEncoding;
 use crate::message::{Codec, Message, TagStyle};
 use formatkit_core::{Error, Result};
@@ -188,6 +190,8 @@ impl Strl {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

@@ -7,6 +7,8 @@
 //! earlier revision is inferred from the corpus. Revisions carry no number in the file,
 //! so a parser keeps the revision whose grammar consumes the file exactly and rejects a
 //! file two revisions would both read.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::Value;
 

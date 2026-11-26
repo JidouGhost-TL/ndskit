@@ -8,6 +8,8 @@
 //!   "signatures": [{"name"?, "offset", "ascii"|"hex"}],
 //!   "checksum": {"algorithm", "init"?, "field": off, "covers": [start, end]}}`
 //! (offsets relative to the record).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::Value as Json;

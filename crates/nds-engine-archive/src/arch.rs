@@ -34,6 +34,8 @@
 //! block, i8 flag, u8 zero. Index (4 bytes each, padded to 16): u16 entry, u16 name
 //! offset, sorted bytewise by name. Data: members in entry order, each zero-padded
 //! to 16.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{align, err, u32le, Member, Result};
 use formatkit_layout::{
@@ -377,6 +379,8 @@ impl IndexedArch {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

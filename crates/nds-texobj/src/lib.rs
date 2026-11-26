@@ -45,11 +45,28 @@
 //!
 //! The plain form (table 0, base `0x20 + 8 * count`) stores a three-member bitmap: an info
 //! block, the texels and a palette.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 
-use std::fmt;
+use core::fmt;
 
 use formatkit_layout::{
     pack_fixed_record_table, parse_fixed_record_table, FixedRecordInput, FixedRecordTableSpec,
@@ -80,9 +97,9 @@ impl fmt::Display for TexError {
     }
 }
 
-impl std::error::Error for TexError {}
+impl core::error::Error for TexError {}
 
-pub type Result<T> = std::result::Result<T, TexError>;
+pub type Result<T> = core::result::Result<T, TexError>;
 
 fn bad(s: impl Into<String>) -> TexError {
     TexError::Invalid(s.into())

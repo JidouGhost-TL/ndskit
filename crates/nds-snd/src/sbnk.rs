@@ -14,6 +14,8 @@
 //! `SND_BANK_DISABLE_RELEASE`. For PCM instruments `wave[0]` is the wave index and
 //! `wave[1]` the bank's wave archive slot (0–3, see `NNSSndArcBankInfo::waveArcNo`); for
 //! PSG `wave[0]` is the duty (0–6 = 1/8–7/8).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{align_up, count_at, put_u16, put_u32, slice, u32_at, Result, SndError};
 use nds_nitro::{NitroFile, Signature, BLOCK_HEADER_SIZE, FILE_HEADER_SIZE};

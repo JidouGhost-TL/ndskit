@@ -14,6 +14,8 @@
 //! The parser keeps every line and its terminator, so the write is exact; a file whose
 //! non-blank lines are not all `#define NAME INT` is rejected (that is some other C
 //! header).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;
@@ -58,7 +60,7 @@ impl LabelFile {
         if !Self::probe(d) {
             return Err(MediaError::BadMagic);
         }
-        let text = std::str::from_utf8(d).map_err(|_| bad("label file: not ASCII/UTF-8"))?;
+        let text = core::str::from_utf8(d).map_err(|_| bad("label file: not ASCII/UTF-8"))?;
         let mut lines = Vec::new();
         let mut rest = text;
         while !rest.is_empty() {

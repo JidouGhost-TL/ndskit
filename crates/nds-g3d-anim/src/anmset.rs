@@ -4,6 +4,8 @@
 //! `*AnmSet` is a block header, a dictionary with 4-byte entries, and the animations);
 //! `res_struct.h` `NNSG3dResAnmSet`, `NNSG3dResDictAnmSetData` (`u32 offset` from the
 //! block header), `NNSG3dResAnmHeader`.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 
@@ -55,6 +57,8 @@ impl AnmHeader {
 }
 
 mod sealed {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use crate::layout::{Bytes, Canvas, Claims};
     use formatkit_core::Result;
 

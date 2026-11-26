@@ -7,6 +7,8 @@
 //! The table is an array of 8-byte records indexed by file id (0x0000..=0xEFFF). Each
 //! record holds the ROM offset of the file's first byte (`top`/`head`) and the ROM
 //! offset one past its last byte (`bottom`/`tail`). Unused file ids carry `{0, 0}`.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::FsError;
 use formatkit_core::u32_at;

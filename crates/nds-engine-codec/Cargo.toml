@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 description = "Engine compression wrappers found in DS cartridges: decode and re-encode"
 
+[features]
+default = ["std"]
+std = ["nds-catalog/std", "nds-compress/std"]
+
 [dependencies]
 nds-catalog.workspace = true
 formatkit-codec.workspace = true

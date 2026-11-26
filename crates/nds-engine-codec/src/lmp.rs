@@ -15,6 +15,8 @@
 //!
 //! The loader allocates the decoded size plus a caller-chosen pad and NUL-terminates
 //! when the pad is non-zero, so text payloads work as C strings.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, u32le, Result, MAX_OUTPUT};
 
@@ -176,6 +178,8 @@ pub fn decode(data: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

@@ -50,32 +50,32 @@ formatkit-corpus-test = "=0.1.16"
 formatkit-patch = "=0.1.16"
 sha2 = "0.10"
 serde_json = "1"
-nds-catalog = { path = "crates/nds-catalog", version = "=0.1.0" }
-ndskit-patches = { path = "crates/ndskit-patches", version = "=0.1.0" }
-nds-rom = { path = "crates/nds-rom", version = "=0.1.0" }
-nds-compress = { path = "crates/nds-compress", version = "=0.1.0" }
-nds-fs = { path = "crates/nds-fs", version = "=0.1.0" }
-nds-nitro = { path = "crates/nds-nitro", version = "=0.1.0" }
-nds-g3d = { path = "crates/nds-g3d", version = "=0.1.0" }
-nds-g3d-anim = { path = "crates/nds-g3d-anim", version = "=0.1.0" }
-nds-snd = { path = "crates/nds-snd", version = "=0.1.0" }
-nds-g2d = { path = "crates/nds-g2d", version = "=0.1.0" }
-nds-narc = { path = "crates/nds-narc", version = "=0.1.0" }
-nds-banner = { path = "crates/nds-banner", version = "=0.1.0" }
+nds-catalog = { path = "crates/nds-catalog", version = "=0.1.0", default-features = false }
+ndskit-patches = { path = "crates/ndskit-patches", version = "=0.1.0", default-features = false }
+nds-rom = { path = "crates/nds-rom", version = "=0.1.0", default-features = false }
+nds-compress = { path = "crates/nds-compress", version = "=0.1.0", default-features = false }
+nds-fs = { path = "crates/nds-fs", version = "=0.1.0", default-features = false }
+nds-nitro = { path = "crates/nds-nitro", version = "=0.1.0", default-features = false }
+nds-g3d = { path = "crates/nds-g3d", version = "=0.1.0", default-features = false }
+nds-g3d-anim = { path = "crates/nds-g3d-anim", version = "=0.1.0", default-features = false }
+nds-snd = { path = "crates/nds-snd", version = "=0.1.0", default-features = false }
+nds-g2d = { path = "crates/nds-g2d", version = "=0.1.0", default-features = false }
+nds-narc = { path = "crates/nds-narc", version = "=0.1.0", default-features = false }
+nds-banner = { path = "crates/nds-banner", version = "=0.1.0", default-features = false }
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }
-nds-snd-wave = { path = "crates/nds-snd-wave", version = "=0.1.0" }
-nds-font = { path = "crates/nds-font", version = "=0.1.0" }
-nds-g2d-cell = { path = "crates/nds-g2d-cell", version = "=0.1.0" }
-nds-g2d-legacy = { path = "crates/nds-g2d-legacy", version = "=0.1.0" }
-nds-media = { path = "crates/nds-media", version = "=0.1.0" }
-nds-text = { path = "crates/nds-text", version = "=0.1.0" }
-nds-save = { path = "crates/nds-save", version = "=0.1.0" }
-nds-engine-gfx = { path = "crates/nds-engine-gfx", version = "=0.1.0" }
-nds-engine-codec = { path = "crates/nds-engine-codec", version = "=0.1.0" }
-nds-engine-archive = { path = "crates/nds-engine-archive", version = "=0.1.0" }
-nds-texobj = { path = "crates/nds-texobj", version = "=0.1.0" }
-nds-enginetext = { path = "crates/nds-enginetext", version = "=0.1.0" }
-nds-sad = { path = "crates/nds-sad", version = "=0.1.0" }
-nds-onyx = { path = "crates/nds-onyx", version = "=0.1.0" }
-nds-nspace = { path = "crates/nds-nspace", version = "=0.1.0" }
+nds-snd-wave = { path = "crates/nds-snd-wave", version = "=0.1.0", default-features = false }
+nds-font = { path = "crates/nds-font", version = "=0.1.0", default-features = false }
+nds-g2d-cell = { path = "crates/nds-g2d-cell", version = "=0.1.0", default-features = false }
+nds-g2d-legacy = { path = "crates/nds-g2d-legacy", version = "=0.1.0", default-features = false }
+nds-media = { path = "crates/nds-media", version = "=0.1.0", default-features = false }
+nds-text = { path = "crates/nds-text", version = "=0.1.0", default-features = false }
+nds-save = { path = "crates/nds-save", version = "=0.1.0", default-features = false }
+nds-engine-gfx = { path = "crates/nds-engine-gfx", version = "=0.1.0", default-features = false }
+nds-engine-codec = { path = "crates/nds-engine-codec", version = "=0.1.0", default-features = false }
+nds-engine-archive = { path = "crates/nds-engine-archive", version = "=0.1.0", default-features = false }
+nds-texobj = { path = "crates/nds-texobj", version = "=0.1.0", default-features = false }
+nds-enginetext = { path = "crates/nds-enginetext", version = "=0.1.0", default-features = false }
+nds-sad = { path = "crates/nds-sad", version = "=0.1.0", default-features = false }
+nds-onyx = { path = "crates/nds-onyx", version = "=0.1.0", default-features = false }
+nds-nspace = { path = "crates/nds-nspace", version = "=0.1.0", default-features = false }
 

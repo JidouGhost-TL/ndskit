@@ -35,6 +35,8 @@
 //!
 //! The file itself is written by `formatkit_codec::smf` (format 1, a conductor track plus
 //! one track per sequence track, no running status).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{Result, SndError};
 use crate::seq::{Command, ParamOp, SeqData, SeqItem, Value, VarOp};
@@ -42,7 +44,6 @@ use crate::{Ssar, Sseq};
 use formatkit_codec::smf::{
     write_smf, SmfDivision, SmfEvent, SmfFormat, SmfTrack, SmfWriteOptions,
 };
-use std::collections::HashMap;
 
 fn note_on(channel: u8, key: u8, velocity: u8) -> SmfEvent {
     SmfEvent::NoteOn {
@@ -463,7 +464,7 @@ pub fn seq_to_smf(data: &SeqData, start: u32, opts: &ExportOptions) -> Result<Ve
     }
     let mut nos: Vec<u8> = m.tracks.keys().copied().collect();
     nos.sort();
-    let mut conductor = std::mem::take(&mut m.conductor);
+    let mut conductor = core::mem::take(&mut m.conductor);
     conductor.push(0, 1, SmfEvent::track_name("Conductor"));
     if !conductor.has_tempo() {
         // Default tempo 120 (Sequence Data Manual table 7-1).

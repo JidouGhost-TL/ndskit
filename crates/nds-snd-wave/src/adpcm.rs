@@ -10,6 +10,8 @@
 //! magnitude, with the predictor clamped to the signed 16-bit range and the index to
 //! `0..=88`. The arithmetic is `formatkit_codec::ima_adpcm` (low nibble first, header
 //! predictor as state only); this module keeps the DS framing and its error types.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::WaveError;
 use formatkit_codec::ima_adpcm::{
@@ -267,6 +269,8 @@ pub fn encode_block(samples: &[i16], index: u8) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

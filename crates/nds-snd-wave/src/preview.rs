@@ -23,8 +23,10 @@
 //! `2^((key − originalKey) / 12)`), and resampling (linear interpolation). Pan is not
 //! applied: the preview is mono. PSG, noise and direct-PCM instruments have no wave in
 //! the bank's archives and are rejected.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::fmt;
+use core::fmt;
 
 use nds_snd::sbnk::{InstParam, Sbnk, DISABLE_RELEASE, INST_PCM};
 use nds_snd::sdat::{Sdat, Section, INVALID_WAVEARC_NO};
@@ -211,7 +213,7 @@ impl fmt::Display for PreviewError {
     }
 }
 
-impl std::error::Error for PreviewError {}
+impl core::error::Error for PreviewError {}
 
 impl From<WaveError> for PreviewError {
     fn from(e: WaveError) -> Self {
@@ -374,6 +376,8 @@ pub fn render_wave(wave: &WaveData, param: &InstParam, note: &Note) -> Result<Ve
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
     use crate::wave::{WaveFormat, WaveParam};
 

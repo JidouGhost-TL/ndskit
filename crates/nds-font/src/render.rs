@@ -16,6 +16,8 @@
 //! of the left-aligned upright cell; 180: rotated, then left-aligned again within the
 //! glyph width); the renderer undoes the rotation per glyph and lays text out upright.
 //! [`RenderOptions::as_stored`] turns the finished image back to the stored orientation.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::encoding::str_to_codes;
 use crate::{Font, GlyphBlock};
 use formatkit_core::{Error, Image, Result};

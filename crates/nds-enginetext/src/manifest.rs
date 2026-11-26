@@ -19,6 +19,8 @@
 //! model here keeps every token and the whitespace between them, so it writes back
 //! byte-identically; statements are grouped per line for export (*inferred*: every corpus
 //! file puts one statement on a line).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 
@@ -205,7 +207,7 @@ impl Manifest {
                 "keyword": s.keyword.map(String::from_utf8_lossy),
                 "args": s.args.iter().filter(|t| t.kind != TokenKind::Punct).map(|t| match t.kind {
                     TokenKind::Str => json!(String::from_utf8_lossy(&t.bytes[1..t.bytes.len() - 1])),
-                    TokenKind::Number => std::str::from_utf8(&t.bytes).ok()
+                    TokenKind::Number => core::str::from_utf8(&t.bytes).ok()
                         .and_then(|s| s.parse::<f64>().ok()).map(|f| json!(f))
                         .unwrap_or_else(|| json!(String::from_utf8_lossy(&t.bytes))),
                     _ => json!({"name": String::from_utf8_lossy(&t.bytes)}),

@@ -12,6 +12,8 @@
 //! ([`GlyphTable`]): 8- or 16-bit units are glyph indices, decoded to the character the
 //! font maps to that glyph. Titles that store text as glyph indices only score under
 //! their own font.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::encoding::{decode_char, Decoded, TextEncoding};
 
 /// Shortest run of printable characters that counts when it ends in a zero unit (a
@@ -410,6 +412,8 @@ pub fn detect(data: &[u8], glyphs: &[(String, GlyphTable)], min_coverage: f32) -
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

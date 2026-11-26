@@ -1,4 +1,6 @@
 //! A bounds-checked little-endian reader.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{Error, Result};
 

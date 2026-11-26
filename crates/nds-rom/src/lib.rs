@@ -8,11 +8,28 @@
 //! Field layout: `CARDRomHeader` in NitroSDK 3.0 `include/nitro/card/rom.h`, and
 //! `ROM_Header` in the NitroSDK technical note "NitroROM File System Specifications"
 //! (NTR-06-0037-002-A1).
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 
-use std::fmt;
+use core::fmt;
 
 use formatkit_core::checksum::Crc16Params;
 use formatkit_core::Reader;
@@ -52,7 +69,7 @@ impl fmt::Display for HeaderError {
     }
 }
 
-impl std::error::Error for HeaderError {}
+impl core::error::Error for HeaderError {}
 
 impl From<formatkit_core::Error> for HeaderError {
     fn from(err: formatkit_core::Error) -> Self {
@@ -194,6 +211,8 @@ pub fn release_key(header: &Header, image: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn synthetic() -> Vec<u8> {

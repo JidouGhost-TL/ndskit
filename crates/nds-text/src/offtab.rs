@@ -10,6 +10,8 @@
 //! [`OffsetTable::set_strings`] rebuilds the pool after edits (unique strings in their
 //! original pool order, the original tail after the last string kept, offsets, count
 //! and size fields rewritten).
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::detect::text_like;
 use crate::encoding::{unit_at, TextEncoding};
 use crate::message::{Codec, Message, TagStyle};
@@ -470,8 +472,8 @@ fn check(
         targets.push(t);
     }
     // Each distinct target is decoded once: `(bytes, raw, chars, text-like)`.
-    let mut memo: std::collections::HashMap<usize, (usize, bool, usize, bool)> =
-        std::collections::HashMap::new();
+    let mut memo: HashMap<usize, (usize, bool, usize, bool)> =
+        HashMap::new();
     let mut cov = 0;
     let (mut text, mut other, mut text_chars) = (0usize, 0usize, 0usize);
     let mut distinct_text = 0usize;
@@ -561,6 +563,8 @@ fn header_fields(d: &[u8], table: usize, width: usize, count: usize) -> Vec<Fiel
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn build(header_magic: bool) -> Vec<u8> {

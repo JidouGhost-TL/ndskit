@@ -19,7 +19,24 @@
 //! external golden corpus (listed in [`FormatEntry::corpus_keys`]) passes in required
 //! mode, `3` an independent native consumer accepts the output. `0` means no recorded
 //! acceptance test yet.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 /// One verb a crate supports for a format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -155,6 +172,8 @@ impl FormatEntry {
 
 /// Shorthand used by the crate catalogs.
 pub mod caps {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::Capability::{self, *};
 
     pub const P: &[Capability] = &[Parse];
@@ -172,6 +191,8 @@ pub mod caps {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

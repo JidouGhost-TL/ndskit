@@ -1,4 +1,6 @@
 //! Shared pixel helpers: BGR555, GX texel formats over linear rows, 8×8 characters.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

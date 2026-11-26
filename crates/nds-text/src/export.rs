@@ -7,7 +7,8 @@
 //! ([`Bmg::set_messages`]). STR1 strings can be edited the same way; STR1 is then rebuilt
 //! (leading zero unit, strings in pool order, padding to 32) and the INF1 attribute
 //! columns detected as STR1 references ([`Bmg::string_ref_columns`]) are remapped.
-use std::collections::HashMap;
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bmg::{Block, Bmg, FlowNode, BLOCK_ALIGN};
 use crate::message::{Codec, Message, Segment, TagStyle};
@@ -375,6 +376,8 @@ pub fn apply_po(b: &mut Bmg, po: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

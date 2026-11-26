@@ -10,6 +10,8 @@
 //! inference checked against the corpus, not a documented rule). Characters are drawn last OBJ first, so OBJ 0 ends on top. Affine
 //! OBJs are drawn unrotated (a double-size OBJ centred in its doubled box) and hidden
 //! OBJs are skipped. Colour 0 is transparent.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::anim::{AnimSequence, FrameContent};
 use crate::cell::{Cell, CellBank};
@@ -215,7 +217,7 @@ fn frame_affine(c: &FrameContent) -> [f64; 6] {
         FrameContent::Srt(s) => {
             let sx = s.sx as f64 / 4096.0;
             let sy = s.sy as f64 / 4096.0;
-            let t = s.rot_z as f64 * std::f64::consts::TAU / 65536.0;
+            let t = s.rot_z as f64 * core::f64::consts::TAU / 65536.0;
             let (sn, cs) = t.sin_cos();
             [
                 cs * sx,

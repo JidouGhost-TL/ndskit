@@ -2,6 +2,8 @@
 //!
 //! A NITRO-System file (`SWAV`) with one `DATA` block whose payload is an `SNDWaveData`
 //! (parameters + sample words).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use nds_nitro::{NitroFile, Signature};
 
@@ -86,6 +88,8 @@ impl Swav {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
     use crate::wave::{WaveFormat, WaveParam};
 

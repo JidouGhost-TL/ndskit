@@ -31,6 +31,8 @@
 //!   1..3 trailing literals it is a 2-byte match at distance `1 + (t >> 2) + (next << 2)`.
 //! - Each match's trailing literal count (0..3) sits in the low two bits of its
 //!   token byte (`t >= 0x40`) or of its first distance byte (the other shapes).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, u32le, Result, MAX_OUTPUT};
 
@@ -407,6 +409,8 @@ pub fn encode_stream(data: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn roundtrip(data: &[u8]) {

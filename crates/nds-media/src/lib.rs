@@ -15,9 +15,30 @@
 //! checked) and every model writes back byte-identically. Only public-standard codecs are
 //! decoded: linear PCM, IMA-ADPCM and MS-ADPCM WAVE, and Ogg Vorbis (via `lewton`). Mobiclip, VX,
 //! ADX/AHX, Bink and Speex audio/video stay opaque.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
-use std::fmt;
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+    #[cfg(feature = "std")]
+    pub(crate) use std::collections::{HashMap, HashSet};
+    #[cfg(not(feature = "std"))]
+    pub(crate) use alloc::collections::{BTreeMap as HashMap, BTreeSet as HashSet};
+}
+#[allow(unused_imports)]
+use prelude::*;
+
+use core::fmt;
 
 pub mod adx;
 pub mod bink;
@@ -62,7 +83,7 @@ impl fmt::Display for MediaError {
     }
 }
 
-impl std::error::Error for MediaError {}
+impl core::error::Error for MediaError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
@@ -207,6 +228,8 @@ impl Media {
                 }
                 Err(e) => return Some(Err(e)),
             },
+            // Vorbis decoding needs `std` (lewton); without it Ogg is not decoded here.
+            #[cfg(feature = "std")]
             Media::Ogg(o) => {
                 let st = o.streams();
                 if st.len() != 1 || !matches!(st[0].codec, ogg::Codec::Vorbis { .. }) {

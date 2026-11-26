@@ -8,6 +8,8 @@
 //!   "checksum": {"algorithm": "crc16-ccitt", "init"},
 //!   "blocks": [{"crc_at", "len"}, ...]}`
 //! (absolute offsets; a block's data follows its CRC).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::Value as Json;

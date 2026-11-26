@@ -20,6 +20,8 @@
 //! `idxEntry` names the candidate entry, which is confirmed by a full name compare.
 //! [`ResDict::build_tree`] rebuilds the tree by inserting the names in entry order and
 //! numbering the nodes in pre-order, which reproduces the converter's node arrays.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{Error, Reader, Result};
 
 /// A 16-byte resource name (`NNSG3dResName`). Unused bytes are zero; a name may use all 16
@@ -61,8 +63,8 @@ impl ResName {
     }
 }
 
-impl std::fmt::Debug for ResName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for ResName {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{:?}", self.as_str_lossy())
     }
 }
@@ -447,6 +449,8 @@ fn preorder(nodes: Vec<TreeNode>) -> Vec<TreeNode> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn dict(names: &[&str]) -> ResDict {

@@ -31,6 +31,8 @@
 //! [`Sdat::to_bytes`] rebuilds that layout from the model, so a parse/write cycle is
 //! byte-identical and replacing files repacks with the same alignment rules. Wave
 //! archives and streams (SWAR, STRM) are carried as opaque file images.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{
     align_up, count_at, put_u16, put_u32, set_u32, slice, to_u32, u16_at, u32_at, u8_at, Result,

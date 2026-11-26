@@ -20,6 +20,8 @@
 //! Layout parameters:
 //! `{"superblocks": [offset, ...], "superblock_bytes", "magic": {"ascii"|"hex"},
 //!   "alloc_unit"}`.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{bytes_at, u32_at, Error, Result};
 use formatkit_layout::{

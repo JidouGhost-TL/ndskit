@@ -203,6 +203,14 @@ cargo clippy --all-targets -- -D warnings
 
 No other setup, environment variables or network access beyond crates.io is needed.
 
+Every library crate except the `ndskit` facade is `no_std` + `alloc`, with a default `std`
+feature for what needs the host: writing extracted files, the process-wide encoder
+registries (`nds_compress::deflate::set_engine`, `nds_engine_codec::layer::set_*_engine`) and
+Ogg Vorbis decoding. Depend on a crate with `default-features = false` to drop it.
+`nds-catalog`, `ndskit-patches`, `nds-nitro` and `nds-sad` build for bare-metal targets
+(`thumbv7em-none-eabi`); the others build on formatkit, which still needs `std`.
+`tools/check-no-std.sh` checks every crate with and without `std`.
+
 ## Local validation (optional)
 
 Unit tests and synthetic fixtures run everywhere with no setup. Real-data

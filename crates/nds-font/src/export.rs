@@ -1,5 +1,7 @@
 //! Neutral exports: PNG glyph sheet, JSON metrics and mapping, BDF 2.1.
-use std::fmt::Write as _;
+#[allow(unused_imports)]
+use crate::prelude::*;
+use core::fmt::Write as _;
 
 use crate::encoding::code_to_char;
 use crate::render::ink_ramp;

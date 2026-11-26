@@ -13,6 +13,8 @@
 //! padding) or a RIFF size that runs past the file (kept as `declared_size`), so the write
 //! is exact. Linear PCM, IMA-ADPCM and Microsoft ADPCM (0x0002, same Microsoft document) WAVE
 //! decode to 16-bit PCM; other WAVE codecs are listed but not decoded.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;

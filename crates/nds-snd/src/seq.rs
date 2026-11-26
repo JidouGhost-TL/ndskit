@@ -30,9 +30,11 @@
 //! can reach are kept as [`SeqItem::Unreachable`] commands when they decode cleanly
 //! (the converter leaves a `fin` after each track's closing loop jump) or as
 //! [`SeqItem::Raw`] bytes (alignment padding), so the stream re-encodes byte-identically.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{Result, SndError};
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 /// Offset to give items inserted by hand before [`SeqData::relayout`]: such items are
 /// never branch targets.
@@ -813,8 +815,8 @@ impl SeqData {
     /// branch targets and `entries`, unreachable commands commented out, raw bytes as
     /// `.byte` lines.
     pub fn to_text(&self, entries: &[u32]) -> String {
-        use std::collections::BTreeSet;
-        use std::fmt::Write;
+        use alloc::collections::BTreeSet;
+        use core::fmt::Write;
         let mut labels: BTreeSet<u32> = entries.iter().copied().collect();
         for item in &self.items {
             if let SeqItem::Command { command, .. } | SeqItem::Unreachable { command, .. } = item {

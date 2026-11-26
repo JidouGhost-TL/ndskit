@@ -5,6 +5,8 @@
 //! exactly as chunked, and any bytes after the trailer. [`Gif::to_bytes`] therefore
 //! reproduces the input. [`Gif::frames`] runs the LZW decoder and composes each image
 //! onto the logical screen with the graphic-control disposal rules.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

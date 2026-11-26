@@ -20,6 +20,8 @@
 //! corpus have no entry list (inferred from the corpus: the remaining bytes match the
 //! data exactly). Files carry no revision number, so the parser keeps the revision whose
 //! grammar consumes the file exactly and rejects a file both grammars would read.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 

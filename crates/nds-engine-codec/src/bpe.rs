@@ -11,6 +11,8 @@
 //!    entries, unless code 256 is reached, the next count byte follows.
 //! 2. A big-endian u16 count of packed bytes, then those bytes, each expanded
 //!    recursively through the table (left first).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, Result, MAX_OUTPUT};
 
@@ -108,6 +110,8 @@ pub fn encode_stored(data: &[u8], block: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

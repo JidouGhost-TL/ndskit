@@ -5,6 +5,8 @@
 //! shared sequence data), `count`, then `count` records of `offset` (relative to
 //! `baseOffset`; `0xFFFFFFFF` = no sequence, `NNS_SND_SEQ_ARC_INVALID_OFFSET`) and an
 //! `NNSSndSeqParam`. The command stream follows up to the end of the block.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{count_at, put_u16, put_u32, slice, u32_at, Result, SndError};
 use crate::seq::SeqData;

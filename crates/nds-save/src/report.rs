@@ -1,6 +1,8 @@
 //! Verification reports.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::ops::Range;
+use core::ops::Range;
 
 use serde_json::{json, Value as Json};
 
@@ -81,7 +83,7 @@ impl Check {
             name: name.into(),
             kind,
             at,
-            covers: std::iter::once(at..at + len).collect(),
+            covers: core::iter::once(at..at + len).collect(),
             stored,
             expected,
             ok,

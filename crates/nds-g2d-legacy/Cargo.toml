@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 description = "NITRO-CHARACTER data files (ncg/ncl/nsc/nce/nmc), headerless ntexconv outputs (NBF/NTF) and other small NITRO-framed 2D files"
 
+[features]
+default = ["std"]
+std = ["nds-catalog/std", "nds-nitro/std", "nds-g2d/std", "nds-g3d/std"]
+
 [dependencies]
 formatkit-core.workspace = true
 formatkit-pixel.workspace = true

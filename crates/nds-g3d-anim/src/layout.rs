@@ -8,6 +8,8 @@
 //! is not zero is extracted via [`formatkit_layout::offset_graph::ClaimedReader`] and
 //! kept verbatim as [`Residue`] so the write stays byte-identical even where the layout
 //! has slack.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use formatkit_layout::offset_graph::{

@@ -25,6 +25,8 @@
 //! A few single-block ADPCM streams count the last block without its header (their last
 //! block is `last_block_len + 4` bytes per channel); [`Strm::last_stride`] records the
 //! actual size so the write stays exact.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use nds_nitro::{NitroFile, Signature};
 
@@ -447,6 +449,8 @@ impl Strm {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn head(format: WaveFormat, channels: u8, nb: u32, bl: u32, lbl: u32) -> StrmHead {

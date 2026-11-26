@@ -21,6 +21,8 @@
 //!
 //! Lines end in CR LF, including the last. The comment is the label's comment from the
 //! source data, in the converter's code page (often Shift_JIS); it is kept as bytes.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 
@@ -91,7 +93,7 @@ impl LabelDefs {
                     .rposition(|w| w == GAP)
                     .ok_or_else(|| bad("label header: #define without a value"))?;
                 let (name, value) = (&head[..g], &head[g + GAP.len()..]);
-                let value: i64 = std::str::from_utf8(value)
+                let value: i64 = core::str::from_utf8(value)
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .filter(|v: &i64| v.to_string().as_bytes() == value)

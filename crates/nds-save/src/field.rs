@@ -1,6 +1,8 @@
 //! Typed fields: definitions, identifiers, values, and region addressing.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::fmt;
+use core::fmt;
 
 use formatkit_core::{bytes_at, bytes_at_mut, Error, Result};
 use serde_json::{json, Value as Json};
@@ -527,6 +529,8 @@ pub(crate) fn encode(
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

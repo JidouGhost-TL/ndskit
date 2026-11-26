@@ -5,6 +5,8 @@
 //! normal, texture coordinates and the vertex commands, with primitives expanded to
 //! triangle lists. Texture coordinates (in texels) are divided by the bound texture's
 //! size.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use formatkit_core::Image;
 use nds_g3d::gx::{GeCmd, Primitive};
 use nds_g3d::scene::{from_rowvec43, mul, transform_dir, transform_point, Mat4, IDENTITY};
@@ -64,7 +66,7 @@ struct Gx {
 
 impl Gx {
     fn flush(&mut self) {
-        let v = std::mem::take(&mut self.strip);
+        let v = core::mem::take(&mut self.strip);
         let out = &mut self.out;
         match self.prim {
             Some(Primitive::Triangles) => {

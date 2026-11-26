@@ -12,6 +12,8 @@
 //! 8×8 character, `BMP`: pixels ordered per line) and the VRAM-transfer flag in bit 8
 //! (`NNS_G2D_VRAMTRANSFERDATA_FLAG_SHIFT`). NCBR files (`-bmp`) carry the `NCGR`
 //! signature with `characterFmt = BMP`.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::error::{need, u16_at, u32_at, G2dError, Result};
 use crate::frame::{parse_frame, stored, write_frame, Frame, RawBlock};
@@ -267,7 +269,10 @@ impl CharacterData {
         {
             return false;
         }
-        let mut seen = std::collections::HashSet::with_capacity(self.data.len() / n);
+        #[cfg(feature = "std")]
+        let mut seen = HashSet::with_capacity(self.data.len() / n);
+        #[cfg(not(feature = "std"))]
+        let mut seen = HashSet::new();
         self.data.chunks_exact(n).all(|c| seen.insert(c))
     }
 

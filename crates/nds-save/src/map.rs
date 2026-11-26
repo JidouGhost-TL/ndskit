@@ -16,6 +16,8 @@
 //!
 //! The `layout` object is documented on each family's `Layout` type in
 //! [`crate::family`]. Offsets may be JSON numbers or `0x` strings throughout.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::{json, Value as Json};

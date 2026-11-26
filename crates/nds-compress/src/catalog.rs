@@ -1,4 +1,6 @@
 //! Capability records for `formatkit.capabilities.v1` (see `nds-catalog`).
+#[allow(unused_imports)]
+use crate::prelude::*;
 use nds_catalog::{Capability, Category, FormatEntry};
 
 /// Decode a tagged stream's declared size into decompressed bytes, and re-encode

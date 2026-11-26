@@ -5,8 +5,10 @@
 //! every family codec declares its integrity checks. The arithmetic delegates to
 //! `formatkit_core::checksum` (CRC-16 with a caller seed, CRC-32/ISO-HDLC with a zeroed
 //! range, wrapping byte sums).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::ops::Range;
+use core::ops::Range;
 
 use formatkit_core::checksum::{sum_bytes_u32, sum_bytes_u8};
 use formatkit_core::{bytes_at, Crc16Params, Crc32Params, Error, Result};
@@ -193,6 +195,8 @@ impl Site {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

@@ -28,10 +28,12 @@
 //! and (with a block map) the map names its file. A block the map marks free is ignored.
 //! Among valid blocks with the same file and chunk the highest write counter is loaded.
 //! Without the map file's chunk 0 the journal has no block map and is rejected.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{bytes_at, Error, Result};
 use serde_json::Value as Json;
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 use super::{hex_u, req, signature_bytes, Gaps};
 use crate::checksum::{Algorithm, Site};
@@ -387,7 +389,7 @@ impl BlockJournal {
         }
         Ok(Model {
             blocks,
-            tail: Gaps::capture(data, std::slice::from_mut(&mut (0..end))),
+            tail: Gaps::capture(data, core::slice::from_mut(&mut (0..end))),
         })
     }
 

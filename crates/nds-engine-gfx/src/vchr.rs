@@ -15,6 +15,8 @@
 //! VSCR: 'VSCR' u16 0x100 char characters_path[0x80] u16 width u16 height u16 reserved;
 //!       width*height u16 text-BG entries
 //! ```
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

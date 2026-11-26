@@ -3,6 +3,8 @@
 //! Layouts are the element tables of NITRO-CHARACTER Data File Format Specifications
 //! 1.0.6 (2005-09-13) / 1.0.7 (2006-06-26); the table numbers are given on each type.
 //! Every type keeps the bytes the tables call padding, so writes are exact.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::framing::{field, Put, Rd};
 use nds_g2d::Result;

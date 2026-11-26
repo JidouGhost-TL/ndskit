@@ -29,6 +29,8 @@
 //! carries four more 16-bit values after `attr_b`; files carry no revision number, so the
 //! parser accepts the revision whose grammar consumes the file exactly and rejects a file
 //! both grammars would read.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 

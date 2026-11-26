@@ -4,6 +4,8 @@
 //!
 //! 1, 2 and 4 bpp go through `formatkit-pixel`'s flat stream unpackers (MSB-first bit
 //! order, high-nibble-first); the other depths use `formatkit-core`'s MSB bit cursor.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Result};
 use formatkit_pixel::{
     pack_1bpp_into, pack_2bpp_into, pack_4bpp_into, unpack_1bpp_into, unpack_2bpp_into,

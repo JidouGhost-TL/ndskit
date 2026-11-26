@@ -21,6 +21,8 @@
 //! NITRO renderers unchanged. Bytes after `fileSize` are kept; a file whose data ends
 //! before `szByte` (cut short by its compressed container) is read by
 //! [`Rgca::parse_lenient`] only.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use nds_g2d::{Bpp, CharacterData, Mapping, TexFmt};
 

@@ -29,6 +29,8 @@
 //!     28–31), zero padding to 4, the characters (each cell's characters in 1D order).
 //!   - `DFPL`: `u32 count`, `count` bytes (0–15), zero padding to 4. No decompiled reader
 //!     uses it; one value per tile (the tile's palette number, from the converter).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use nds_g2d::{G2dError, RawBlock, Result, ScreenEntry};
 use nds_nitro::{NitroFile, Signature, BLOCK_HEADER_SIZE, FILE_HEADER_SIZE};

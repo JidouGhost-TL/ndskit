@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 description = "NITRO-System G2D cells, cell animations, multi-cells and entities (NCER, NANR, NMCR, NMAR, NENR)"
 
+[features]
+default = ["std"]
+std = ["nds-catalog/std", "nds-nitro/std", "nds-g2d/std"]
+
 [dependencies]
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
@@ -19,6 +23,6 @@ serde_json.workspace = true
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-nds-fs.workspace = true
-nds-compress.workspace = true
+nds-fs = { workspace = true, features = ["std"] }
+nds-compress = { workspace = true, features = ["std"] }
 sha2.workspace = true

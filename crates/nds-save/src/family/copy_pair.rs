@@ -14,6 +14,8 @@
 //!   "copies": [{"name": "A", "offset"}, ...], "copy_bytes",
 //!   "records": [{"name", "offset", "payload"}]}`
 //! (record offsets relative to their copy).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{u32_at, Error, Result};
 use serde_json::Value as Json;

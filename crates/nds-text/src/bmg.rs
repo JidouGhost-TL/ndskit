@@ -34,6 +34,8 @@
 //! - A last FLI1 block may declare a size padded to the 32-byte block alignment while
 //!   the file ends after its label table ([`Bmg::missing_tail`]).
 //! - Two-byte (UTF-16) offsets are byte offsets.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::encoding::TextEncoding;
 use crate::message::{Codec, Message, TagStyle};
 use formatkit_core::{Error, Result};
@@ -576,7 +578,7 @@ impl Bmg {
         if pool.is_empty() {
             return Vec::new();
         }
-        let starts: std::collections::HashSet<u32> = pool.iter().map(|p| p.0).chain([0]).collect();
+        let starts: HashSet<u32> = pool.iter().map(|p| p.0).chain([0]).collect();
         let w = info.entry_size as usize - 4;
         (0..w.saturating_sub(3))
             .step_by(4)
@@ -938,6 +940,8 @@ fn write_block(b: &Block, w: &mut Wr) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn sample(be: bool) -> Vec<u8> {

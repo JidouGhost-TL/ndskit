@@ -17,6 +17,8 @@
 //! Because nothing records the format or the dimensions, this module has a typed model
 //! for each file plus **inference rules** (marked *inferred* below) that pick a shape
 //! from a set of files with the same base name.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::framing::field;
 use formatkit_core::Image;

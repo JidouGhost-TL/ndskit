@@ -1,4 +1,6 @@
 //! The NITRO-System framing shared by every G2D file, kept exact for byte-identical writes.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use nds_nitro::{
     NitroError, NitroFile, ParseOptions, Signature, BLOCK_HEADER_SIZE, BYTE_ORDER_LITTLE,

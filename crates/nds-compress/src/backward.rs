@@ -26,8 +26,10 @@
 //! bottom of the packed region (checked before each flag byte and after every token). The
 //! output overwrites the packed bytes in place; in a well-formed image the two cursors meet
 //! exactly at the bottom of the packed region.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
-use std::fmt;
+use core::fmt;
 
 /// Bytes of the footer the decoder reads.
 pub const FOOTER_LEN: usize = 8;
@@ -158,7 +160,7 @@ impl fmt::Display for BackwardError {
     }
 }
 
-impl std::error::Error for BackwardError {}
+impl core::error::Error for BackwardError {}
 
 /// Decode a packed image that ends at its footer (`image.len()` is `bottom`). Returns the
 /// whole decoded image: the raw prefix followed by the expanded region.
@@ -550,6 +552,8 @@ pub fn encode_with(data: &[u8], rules: EncodeRules) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     const MAX: usize = 1 << 24;

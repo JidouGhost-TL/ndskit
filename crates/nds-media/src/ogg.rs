@@ -9,6 +9,8 @@
 //!
 //! The model keeps every page verbatim (header fields, lacing values, body) plus any bytes
 //! after the last page, so the write is exact; every page CRC is verified on parse.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;
@@ -17,25 +19,29 @@ use serde_json::{json, Value};
 /// CRC-32 of RFC 3533: polynomial 0x04C11DB7, initial value 0, no reflection, no final
 /// XOR, computed with the CRC field zeroed.
 pub fn ogg_crc(data: &[u8]) -> u32 {
-    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-    let t = TABLE.get_or_init(|| {
-        let mut t = [0u32; 256];
-        for (i, e) in t.iter_mut().enumerate() {
-            let mut r = (i as u32) << 24;
-            for _ in 0..8 {
-                r = if r & 0x8000_0000 != 0 {
-                    (r << 1) ^ 0x04C1_1DB7
-                } else {
-                    r << 1
-                };
-            }
-            *e = r;
-        }
-        t
-    });
     data.iter()
-        .fold(0u32, |c, &b| (c << 8) ^ t[((c >> 24) as u8 ^ b) as usize])
+        .fold(0u32, |c, &b| (c << 8) ^ OGG_CRC_TABLE[((c >> 24) as u8 ^ b) as usize])
 }
+
+const OGG_CRC_TABLE: [u32; 256] = {
+    let mut t = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut r = (i as u32) << 24;
+        let mut k = 0;
+        while k < 8 {
+            r = if r & 0x8000_0000 != 0 {
+                (r << 1) ^ 0x04C1_1DB7
+            } else {
+                r << 1
+            };
+            k += 1;
+        }
+        t[i] = r;
+        i += 1;
+    }
+    t
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
@@ -216,7 +222,7 @@ impl Ogg {
     }
 
     fn check_sequences(&self) -> Result<(), MediaError> {
-        let mut next: std::collections::HashMap<u32, u32> = Default::default();
+        let mut next: HashMap<u32, u32> = Default::default();
         for (i, p) in self.pages.iter().enumerate() {
             match next.get(&p.serial) {
                 None if !p.is_bos() => {
@@ -261,7 +267,7 @@ impl Ogg {
                 cur.extend_from_slice(&p.body[o..o + l as usize]);
                 o += l as usize;
                 if l < 255 {
-                    out.push(std::mem::take(&mut cur));
+                    out.push(core::mem::take(&mut cur));
                     if out.len() >= limit {
                         return out;
                     }
@@ -340,6 +346,9 @@ impl Ogg {
 
     /// Decode a single-stream Vorbis file to interleaved 16-bit PCM (rate, channels,
     /// samples).
+    ///
+    /// Needs the `std` feature (`lewton` reads through `std::io`).
+    #[cfg(feature = "std")]
     pub fn decode_vorbis(&self) -> Result<(u32, u16, Vec<i16>), MediaError> {
         let mut bytes = Vec::new();
         for p in &self.pages {

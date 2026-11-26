@@ -22,6 +22,8 @@
 //!
 //! The video and audio codecs are proprietary and not decoded; the meaning of the audio
 //! flag bits is not established from the data alone.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;

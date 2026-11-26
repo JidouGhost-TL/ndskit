@@ -6,6 +6,8 @@
 //! and §3.3 Table 3-2), so [`nds_nitro`] parses them. Unlike the runtime formats they
 //! store `FormatID` and `BlockType` in reading order (`NCCG`, `CHAR`), and the
 //! `ByteOrderMark` bytes `FF FE` (0xFEFF read little-endian).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use nds_g2d::{G2dError, RawBlock, Result};
 use nds_nitro::{NitroFile, Signature, BLOCK_HEADER_SIZE, FILE_HEADER_SIZE};

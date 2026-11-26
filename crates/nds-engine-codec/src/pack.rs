@@ -15,6 +15,8 @@
 //! | 0x10   | n    | tag-`0x10` LZ stream                               |
 //!
 //! After the stream only zero bytes may follow (alignment to 4, or zero fill).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::{err, u32le, Result, MAX_OUTPUT};
 
@@ -157,6 +159,8 @@ pub fn join(parts: &[PackFile]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

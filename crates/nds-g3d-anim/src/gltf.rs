@@ -14,6 +14,8 @@
 //! so the glTF (column-vector) rotation is `M` transposed. Frame times are
 //! `frame / fps`; the documents fix no playback rate, so `fps` defaults to 60
 //! (one animation frame per display frame).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use serde_json::{json, Value};
 
@@ -501,6 +503,8 @@ pub fn animate_model_glb(
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]
@@ -511,7 +515,7 @@ mod tests {
         // Row-vector rotation of +90 degrees about Z: x axis maps to y.
         // v * M with M rows (0 1 0), (-1 0 0), (0 0 1).
         let (q, _) = quaternion(&[0, 4096, 0, -4096, 0, 0, 0, 0, 4096]);
-        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let h = core::f64::consts::FRAC_1_SQRT_2;
         assert!((q[2] - h).abs() < 1e-9 && (q[3] - h).abs() < 1e-9, "{q:?}");
     }
 

@@ -41,11 +41,28 @@
 //!   one-block file whose `fileSize` is just `headerSize` and whose block `size` is 0, as
 //!   if the writer never filled them in; the block runs to the end of the buffer
 //!   (corpus-derived: one engine family's animation files).
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 
-use std::fmt;
+use core::fmt;
 
 /// `byteOrder` value of a little-endian file (all DS data).
 pub const BYTE_ORDER_LITTLE: u16 = 0xFEFF;
@@ -156,7 +173,7 @@ impl fmt::Display for NitroError {
     }
 }
 
-impl std::error::Error for NitroError {}
+impl core::error::Error for NitroError {}
 
 /// The common 16-byte file header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

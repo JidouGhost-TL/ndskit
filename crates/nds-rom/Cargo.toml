@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 description = "Checked Nintendo DS cartridge headers, CRCs, and release identity"
 
+[features]
+default = ["std"]
+std = ["nds-catalog/std"]
+
 [dependencies]
 formatkit-core.workspace = true
 nds-catalog.workspace = true

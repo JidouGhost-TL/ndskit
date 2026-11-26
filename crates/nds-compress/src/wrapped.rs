@@ -11,6 +11,8 @@
 //!   `0x10` stream decoding to 0x1000 bytes (the last one to the remainder). Derived
 //!   from the 1,790 English message files of one retail title: every file decodes to
 //!   exactly the declared size and the last cumulative end equals the stored length.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use formatkit_codec::{decode_tagged_lz77, encode_tagged_lz77_with_min_distance};
 use formatkit_core::{Error, Result};
 
@@ -148,6 +150,8 @@ pub fn encode(shape: Wrapper, data: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     fn sample(n: usize) -> Vec<u8> {

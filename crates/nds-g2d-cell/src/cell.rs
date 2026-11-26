@@ -7,6 +7,8 @@
 //! cell's `pOamAttrArray` is relative to the start of that area, which directly follows
 //! the cell array. The OAM area ends 4-byte aligned; `NNSG2dVramTransferData` (with
 //! `pCellTransferDataArray` relative to itself) and the extension data follow.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::layout::{align4, at, elem, pad_gap, Canvas, Gap, Reader};
 use crate::oam::OamAttr;

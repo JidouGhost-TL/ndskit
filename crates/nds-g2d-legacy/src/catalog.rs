@@ -1,4 +1,6 @@
 //! Capability records for `formatkit.capabilities.v1` (see `nds-catalog`).
+#[allow(unused_imports)]
+use crate::prelude::*;
 use nds_catalog::{caps, Category, FormatEntry};
 
 pub const FORMATS: &[FormatEntry] = &[

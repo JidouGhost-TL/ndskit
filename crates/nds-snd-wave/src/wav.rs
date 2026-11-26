@@ -1,6 +1,8 @@
 //! RIFF/WAVE export with an optional `smpl` loop, through
 //! `formatkit_core::audio::wav_bytes_pcm_with_loops` (44-byte PCM header, `data`, then one
 //! forward `smpl` loop with an inclusive end sample).
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use crate::WaveError;
 use formatkit_core::audio::{wav_bytes_pcm_with_loops, WavLoop};
@@ -42,6 +44,8 @@ pub fn write(
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

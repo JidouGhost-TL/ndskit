@@ -13,7 +13,24 @@
 //! offsets, and every byte no structure claims is kept as a [`Gap`], so
 //! [`G2dFile::to_bytes`] reproduces the input exactly; the `relayout` methods recompute
 //! offsets in the converter's packed order for authored data.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 mod anim;
 pub mod catalog;
@@ -42,7 +59,7 @@ pub use nds_nitro::{BlockSizes, ParseOptions};
 pub use oam::{OamAttr, ObjEffect, ObjMode};
 pub use userex::{AnimAttrBank, AnimFrameAttr, AnimSequenceAttr, CellAttrBank, UserExBlock};
 
-use std::fmt;
+use core::fmt;
 
 /// NCER file.
 pub type Ncer = G2dFile<CellBank>;
@@ -99,7 +116,7 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 impl From<nds_nitro::NitroError> for Error {
     fn from(e: nds_nitro::NitroError) -> Self {
@@ -107,7 +124,7 @@ impl From<nds_nitro::NitroError> for Error {
     }
 }
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T> = core::result::Result<T, Error>;
 
 /// Parse an NCER file (strict framing).
 pub fn parse_ncer(data: &[u8]) -> Result<Ncer> {

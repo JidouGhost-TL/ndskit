@@ -23,7 +23,24 @@
 //! padding rules used by repack).
 //!
 //! Decompression is deliberately out of scope: see [`Decompressor`] for the hook.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(all(test, not(feature = "std")))]
+extern crate std;
+
+/// `alloc` names the `std` prelude would otherwise provide.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use alloc::borrow::ToOwned;
+    pub(crate) use alloc::boxed::Box;
+    pub(crate) use alloc::string::{String, ToString};
+    pub(crate) use alloc::vec::Vec;
+    pub(crate) use alloc::{format, vec};
+}
+#[allow(unused_imports)]
+use prelude::*;
 
 pub mod catalog;
 pub mod fat;
@@ -31,9 +48,13 @@ pub mod fnt;
 pub mod overlay;
 pub mod repack;
 
-use std::borrow::Cow;
+use alloc::borrow::Cow;
+#[cfg(feature = "std")]
 use std::collections::HashMap;
-use std::fmt;
+#[cfg(not(feature = "std"))]
+use alloc::collections::BTreeMap as HashMap;
+use core::fmt;
+#[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 
 use nds_rom::{Header, HeaderError, Table};
@@ -77,6 +98,7 @@ pub enum FsError {
     /// A low-level read failed.
     Read(formatkit_core::Error),
     /// Host I/O failed while extracting.
+    #[cfg(feature = "std")]
     Io {
         path: PathBuf,
         source: std::io::Error,
@@ -121,12 +143,13 @@ impl fmt::Display for FsError {
             Self::Decompress(m) => write!(f, "decompression: {m}"),
             Self::Repack(m) => write!(f, "repack: {m}"),
             Self::Read(e) => write!(f, "read failed: {e}"),
+            #[cfg(feature = "std")]
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
         }
     }
 }
 
-impl std::error::Error for FsError {}
+impl core::error::Error for FsError {}
 
 impl From<HeaderError> for FsError {
     fn from(e: HeaderError) -> Self {
@@ -274,7 +297,10 @@ impl FileSystem {
                 kind: FileKind::Unreferenced,
             })
             .collect();
+        #[cfg(feature = "std")]
         let mut by_path = HashMap::with_capacity(tree.files.len());
+        #[cfg(not(feature = "std"))]
+        let mut by_path = HashMap::new();
         for named in tree.files {
             let Some(info) = files.get_mut(named.file_id as usize) else {
                 return Err(FsError::malformed(
@@ -459,6 +485,7 @@ impl FileSystem {
     /// `overlay9/overlay9_NNNN.bin` / `overlay7/overlay7_NNNN.bin` (by table index),
     /// and unreferenced ids under `unreferenced/file_NNNNN.bin`. Every FNT path
     /// component is checked with [`safe_component`].
+    #[cfg(feature = "std")]
     pub fn extract_path(&self, info: &FileInfo) -> Result<PathBuf, FsError> {
         Ok(match (&info.path, info.kind) {
             (Some(p), _) => {
@@ -478,6 +505,7 @@ impl FileSystem {
 
     /// Extract every file (skipping `{0, 0}` unused ids) under `out_dir`, using the
     /// layout of [`FileSystem::extract_path`]. Returns the number of files written.
+    #[cfg(feature = "std")]
     pub fn extract(&self, image: &[u8], out_dir: &Path) -> Result<usize, FsError> {
         let mut written = 0;
         for info in &self.files {
@@ -495,6 +523,7 @@ impl FileSystem {
     ///
     /// The selected file or directory lands directly in `out_dir` under its own name
     /// (a directory keeps its inner structure). Returns the number of files written.
+    #[cfg(feature = "std")]
     pub fn extract_subtree(
         &self,
         image: &[u8],
@@ -554,6 +583,7 @@ pub fn safe_component<'n>(name: &'n str, full: &str) -> Result<&'n str, FsError>
     }
 }
 
+#[cfg(feature = "std")]
 fn write_file(dest: &Path, data: &[u8]) -> Result<(), FsError> {
     let io = |path: &Path| {
         let path = path.to_path_buf();

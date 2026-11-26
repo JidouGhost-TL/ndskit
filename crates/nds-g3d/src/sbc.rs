@@ -4,6 +4,8 @@
 //! Source: G3D_BinaryFormat §3.2.1.7, table 3-18, and `res_struct.h` (`NNS_G3D_SBC_*`,
 //! `NNS_G3D_SBCFLG_*`, `NNSG3dSbcNodeDescFlag`). Each command is one opcode byte whose low
 //! 5 bits are the command and high 3 bits the option (`OPT`), followed by its operands.
+#[allow(unused_imports)]
+use crate::prelude::*;
 use crate::{Error, Reader, Result};
 
 pub const SBC_NOP: u8 = 0x00;
@@ -364,6 +366,8 @@ impl Sbc {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::*;
 
     #[test]

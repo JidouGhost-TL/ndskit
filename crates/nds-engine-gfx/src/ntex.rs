@@ -30,6 +30,8 @@
 //!          8 << s_log texels
 //! Compact: 'NTEX' u32 gx_format, s_log, t_log; (8<<s)x(8<<t) texels; BGR555 palette to the end
 //! ```
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::Image;
 

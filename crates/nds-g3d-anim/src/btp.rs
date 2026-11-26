@@ -14,6 +14,8 @@
 //! ```
 //! FV data is FV-key format (intermediate format §5.1.3): from `idxFrame` on, the
 //! material shows texture `idTex` and palette `idPltt`; frames are not interpolated.
+#[allow(unused_imports)]
+use crate::prelude::*;
 
 use formatkit_core::{Error, Result};
 use serde_json::{json, Value};
