@@ -2,7 +2,8 @@
 //! (`nds-onyx::sprite`: AOBJ sprite animations, TBLS tile banks, BMP bitmaps), `nds-sad` (`sadl` stream audio),
 //! `nds-texobj` (TextureObject / TexturePack / TextureData) and `nds-enginetext`
 //! (`<INFO>` tag records, converter label headers, comment-led scripts, keyword
-//! manifests).
+//! manifests), plus the `nds-engine-archive` chunk files that carry no members of their
+//! own: `.REV` chunk files and sound bind lists.
 
 use formatkit_core::Image;
 use serde_json::json;
@@ -20,6 +21,71 @@ pub fn engine(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         .or_else(|| sad(ctx, i, data))
         .or_else(|| texobj(ctx, i, data))
         .or_else(|| enginetext(ctx, i, data))
+        .or_else(|| rev(ctx, i, data))
+        .or_else(|| soundlist(ctx, i, data))
+}
+
+/// `.REV` chunk file: JSON of the header and chunk table, and every chunk payload.
+pub fn rev(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::rev::Rev;
+    if !Rev::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-engine-archive");
+    let o = &ctx.objs[i];
+    let r = match Rev::parse(data) {
+        Ok(r) => r,
+        Err(e) => {
+            out.errors.push(format!(".REV: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, r.to_bytes().map_err(|e| e.to_string()));
+    let tag = |t: &[u8; 4]| String::from_utf8_lossy(t).into_owned();
+    out.info = json!({"kind": r.kind, "family": r.family, "name": r.name_str(), "chunks": r.chunks.len()});
+    let table: Vec<_> = r
+        .chunks
+        .iter()
+        .map(|c| json!({"tag": tag(&c.tag), "size": c.payload.len()}))
+        .collect();
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".json"),
+        &json!({"format": ".REV", "kind": r.kind, "family": r.family, "name": r.name_str(),
+                "chunks": table, "tail_len": r.tail.len()}),
+    );
+    for (n, c) in r.chunks.iter().enumerate() {
+        let t = super::walk::safe_component(&tag(&c.tag));
+        file(ctx, &mut out, ex(o, &format!(".chunks/{n:04}_{t}.bin")), &c.payload);
+    }
+    Some(out)
+}
+
+/// Sound bind list: the wave, bank and sequence ids as JSON.
+pub fn soundlist(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::soundlist::SoundList;
+    if !SoundList::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-engine-archive");
+    let o = &ctx.objs[i];
+    let s = match SoundList::parse(data) {
+        Ok(s) => s,
+        Err(e) => {
+            out.errors.push(format!("sound bind list: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+    out.info = json!({"waves": s.waves.len(), "banks": s.banks.len(), "seqs": s.seqs.len()});
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".json"),
+        &json!({"format": "sound-bind-list", "waves": s.waves, "banks": s.banks, "seqs": s.seqs}),
+    );
+    Some(out)
 }
 
 /// UTF-8 copy of a text file in its detected code page (the lossless escaped form).

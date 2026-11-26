@@ -25,12 +25,12 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-g3d-anim` | G3D animations: BCA0 joint, BTP0 texture pattern, BTA0 texture SRT, BMA0 material color, BVA0 visibility; byte-identical write; JSON per-frame export; glTF animation |
 | `nds-snd` | NITRO-Composer sound data: SDAT archives (symbols, info records, FAT/FILE; list, extract by name, byte-identical repack), SSEQ/SSAR sequence command streams with SMF export, SBNK instrument banks with JSON export |
 | `nds-snd-wave` | SWAV, SWAR and STRM over PCM8/PCM16/IMA-ADPCM; byte-identical write; WAV export with loop points |
-| `nds-media` | Middleware media containers: Mobiclip MODS, VX, ADX/AHX, Bink, Ogg, RIFF, NITRO-Composer label files; byte-identical write; metadata catalog; Vorbis/RIFF PCM decode |
+| `nds-media` | Middleware media containers: Mobiclip MODS, VX, ADX/AHX, Bink, Ogg, RIFF, NITRO-Composer label files, the engine FMV! movie container; byte-identical write; metadata catalog; Vorbis/RIFF PCM decode |
 | `nds-text` | Text: MessageEditor message data (byte-identical write, escaped/JSON/PO export and import), offset-table and other text containers, lossless encodings, encoding detector, string-table finder |
 | `nds-save` | Backup-memory saves: container families (block journal, slot records, copy-pair records, CRC-chained blocks, flash directory file system), explicit checksum sites, typed fields from data-file field maps; verify, get/set, fix, byte-identical rewrite |
 | `nds-engine-gfx` | Engine-specific image and data files (character, palette, screen, texture and resource containers, wrapped 2D bodies) typed from the retail readers, plus GIF87a/89a; byte-identical write; PNG export |
 | `nds-engine-codec` | Engine compression wrappers in front of game files: strict parse, decode and re-encode, with corpus-measured shipped-byte exactness |
-| `nds-engine-archive` | Engine archive containers: strict parse, extract, byte-identical repack and build from members |
+| `nds-engine-archive` | Engine archive containers (ARCH, KAPH, XapA), `.REV` chunk files and sound bind lists: strict parse, extract, byte-identical repack and build from members |
 | `nds-texobj` | Name-tagged texture objects (GX texels with palettes) and their texture-pack containers; layout inferred from the corpus and checked on every file |
 | `nds-enginetext` | Engine text formats: tag-record files with embedded binaries, keyword/string statement manifests, converter label-definition headers, comment-led script text; byte-identical write; UTF-8 export |
 | `nds-sad` | Engine stream audio with the lowercase `sadl` signature: header, data framing and its IMA-ADPCM codecs; WAV export |

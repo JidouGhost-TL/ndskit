@@ -11,6 +11,8 @@
 //! - `engine-xapa`: one `XapA` archive per sample: per member tag, name, codec, a hash
 //!   of the decoded bytes, whether the shipped LZSS encoder reproduces the stored
 //!   member, byte-identical write, and a grown-member rebuild.
+//! - `engine-rev`: `.REV` chunk files; `engine-soundlist`: sound bind lists (see the
+//!   digests below).
 //!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
@@ -247,4 +249,98 @@ fn engine_kaph() {
 #[test]
 fn engine_xapa() {
     formatkit_corpus_test::run_dir("engine-xapa", &XapaDigest);
+}
+
+/// `engine-rev`: one `.REV` chunk file per sample: header kind, family and name, every
+/// chunk's tag, size and payload hash, the unread tail, byte-identical write, and a
+/// rebuild that grows the first chunk and keeps every other chunk unchanged.
+struct RevDigest;
+
+impl Digest for RevDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::rev::Rev;
+        let r = Rev::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("family:{}", r.family));
+        coverage.insert(format!("kind:{}", r.kind));
+        if !r.tail.is_empty() {
+            coverage.insert("framing:tail".into());
+        }
+        let chunks: Vec<Value> = r
+            .chunks
+            .iter()
+            .map(|c| {
+                coverage.insert(format!("chunk:{}", inner_sig(&c.tag)));
+                if c.payload.len() % 4 != 0 {
+                    coverage.insert("chunk:padded".into());
+                }
+                json!({"tag": inner_sig(&c.tag), "size": c.payload.len(), "hash": hash_bytes(&c.payload)})
+            })
+            .collect();
+        let written = r.to_bytes().map_err(|e| malformed("write", e))?;
+        let roundtrip_ok = written == bytes;
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let mut g = r.clone();
+        g.chunks[0].payload.extend_from_slice(&[9; 7]);
+        let grow_ok = g
+            .to_bytes()
+            .ok()
+            .and_then(|b| Rev::parse(&b).ok())
+            .is_some_and(|n| {
+                n.chunks.len() == r.chunks.len()
+                    && n.chunks.iter().zip(&r.chunks).skip(1).all(|(x, y)| x == y)
+            });
+        if !grow_ok {
+            coverage.insert("repack:disturbs-chunks".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "kind": r.kind, "family": r.family, "name": r.name_str(),
+                   "chunks": chunks, "tail": hash_bytes(&r.tail), "roundtrip_ok": roundtrip_ok,
+                   "grow_keeps_others": grow_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_rev() {
+    formatkit_corpus_test::run_dir("engine-rev", &RevDigest);
+}
+
+/// `engine-soundlist`: one sound bind list per sample: the three id lists (count and
+/// hash) and byte-identical write.
+struct SoundListDigest;
+
+impl Digest for SoundListDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::soundlist::SoundList;
+        let s = SoundList::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let lists: Vec<Value> = [("waves", &s.waves), ("banks", &s.banks), ("seqs", &s.seqs)]
+            .iter()
+            .map(|(n, ids)| {
+                coverage.insert(format!("{n}:{}", if ids.is_empty() { "empty" } else { "ids" }));
+                let raw: Vec<u8> = ids.iter().flat_map(|x| x.to_le_bytes()).collect();
+                json!({"list": n, "count": ids.len(), "hash": hash_bytes(&raw)})
+            })
+            .collect();
+        if s.waves == s.banks {
+            coverage.insert("banks:same-as-waves".into());
+        }
+        let roundtrip_ok = s.to_bytes().is_ok_and(|w| w == bytes);
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "lists": lists, "roundtrip_ok": roundtrip_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_soundlist() {
+    formatkit_corpus_test::run_dir("engine-soundlist", &SoundListDigest);
 }

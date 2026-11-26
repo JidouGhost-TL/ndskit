@@ -236,6 +236,24 @@
       ],
       "category": "archive",
       "corpus_keys": [
+        "engine-rev"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "archive.rev",
+      "notes": "Engine .REV chunk file (layout from the engine's chunk reader): .REV header (kind, family, name) and 4-byte-aligned tagged chunks with zero padding and the unread tail kept byte-identical and buildable from a chunk list; chunk payloads stay opaque.",
+      "signatures": [
+        ".REV"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "archive",
+      "corpus_keys": [
         "texobj-container"
       ],
       "crate": "nds-texobj",
@@ -746,6 +764,24 @@
       "id": "data.sadl",
       "notes": "NITRO-Composer sound/sequence archive label text file (.sadl/.sbdl, unrelated to the engine sadl-signature stream audio): #define constant lines decoded to JSON, kept byte-identical including line endings.",
       "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "data",
+      "corpus_keys": [
+        "engine-soundlist"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "data.sound-bind-list",
+      "notes": "Engine sound bind list (WAVE / BANK / SEQ chunks of u32 resource ids, layout from the engine's three bind passes): id tables kept byte-identical and buildable from id lists.",
+      "signatures": [
+        "WAVE"
+      ],
       "tier": 2
     },
     {
@@ -1964,6 +2000,24 @@
     {
       "capabilities": [
         "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "video",
+      "corpus_keys": [
+        "media-fmv"
+      ],
+      "crate": "nds-media",
+      "id": "video.fmv",
+      "notes": "Engine FMV! movie container (layout from the engine's movie opener and chunk reader): 30-byte header, audio track table and tagged video/audio chunk stream kept byte-identical and buildable from a chunk list; the video and audio codecs stay opaque.",
+      "signatures": [
+        "FMV!"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
         "reproduce"
       ],
       "category": "video",
@@ -2013,19 +2067,19 @@
   "schema": "formatkit.capabilities.v1",
   "summary": {
     "by_capability": {
-      "author": 42,
+      "author": 45,
       "decode": 83,
       "edit": 23,
-      "parse": 110,
-      "reproduce": 102
+      "parse": 113,
+      "reproduce": 105
     },
     "by_tier": {
       "0": 0,
       "1": 4,
-      "2": 109,
+      "2": 112,
       "3": 0
     },
-    "formats": 113
+    "formats": 116
   },
   "tool": "ndskit",
   "version": "0.1.0"

@@ -33,6 +33,16 @@ pub const FORMATS: &[FormatEntry] = &[
         notes: "RAD Game Tools Bink movie container (revision i): frame and audio track table kept byte-identical; the Bink video and audio codecs stay opaque.",
     },
     FormatEntry {
+        id: "video.fmv",
+        category: Category::Video,
+        crate_name: "nds-media",
+        capabilities: caps::PRA,
+        tier: 2,
+        signatures: &["FMV!"],
+        corpus_keys: &["media-fmv"],
+        notes: "Engine FMV! movie container (layout from the engine's movie opener and chunk reader): 30-byte header, audio track table and tagged video/audio chunk stream kept byte-identical and buildable from a chunk list; the video and audio codecs stay opaque.",
+    },
+    FormatEntry {
         id: "audio.adx",
         category: Category::Audio,
         crate_name: "nds-media",

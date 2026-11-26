@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 113 | 109 | 4 | 0 |
+| all | 116 | 112 | 4 | 0 |
 
 ## rom
 
@@ -28,6 +28,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `archive.arch` | nds-engine-archive | parse, decode, reproduce, edit, author | 2 | `ARCH` | `engine-arch` | Engine ARCH archive in its two unrelated layouts sharing the magic (flat offset/size tables, and indexed name/entry/index sections with an optional byte-pair codec): members decoded, replaced and repacked, and archives built fresh from a member list. |
 | `archive.kaph` | nds-engine-archive | parse, reproduce, edit, author | 2 | `KAPH` | `engine-kaph` | Engine KAPH pack of NITRO-System 3D files, in its sized and indexed slot layouts: members replaced and repacked, and packs built fresh from a slot/member list. |
 | `archive.narc` | nds-narc | parse, reproduce, edit, author | 2 | `NARC` | `nitro-narc` `nitro-narc-blz` | NITRO-System NARC archive: file allocation and name tables plus file images, written back byte-identically, repacked with replaced files under the detected or canonical layout, and built fresh from paths and data. |
+| `archive.rev` | nds-engine-archive | parse, reproduce, author | 2 | `.REV` | `engine-rev` | Engine .REV chunk file (layout from the engine's chunk reader): .REV header (kind, family, name) and 4-byte-aligned tagged chunks with zero padding and the unread tail kept byte-identical and buildable from a chunk list; chunk payloads stay opaque. |
 | `archive.texture-container` | nds-texobj | parse, reproduce, author | 2 |  | `texobj-container` | Name-tagged container records (`TexturePack`, `TextureData`, `Texture Data`): an offset/size table of members, built from an authored member list; the layout is corpus-inferred, not from a decompiled program. |
 | `archive.xapa` | nds-engine-archive | parse, decode, reproduce, edit, author | 2 | `XapA` | `engine-xapa` | Engine XapA archive: tagged, optionally named members stored or LZSS-coded, decoded, replaced and repacked, and archives built fresh from a member list. |
 
@@ -152,6 +153,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | id | crate | capabilities | tier | signatures | corpus keys | notes |
 |---|---|---|---:|---|---|---|
 | `video.bink` | nds-media | parse, reproduce | 2 | `BIKi` | `media-bink` | RAD Game Tools Bink movie container (revision i): frame and audio track table kept byte-identical; the Bink video and audio codecs stay opaque. |
+| `video.fmv` | nds-media | parse, reproduce, author | 2 | `FMV!` | `media-fmv` | Engine FMV! movie container (layout from the engine's movie opener and chunk reader): 30-byte header, audio track table and tagged video/audio chunk stream kept byte-identical and buildable from a chunk list; the video and audio codecs stay opaque. |
 | `video.mods` | nds-media | parse, reproduce | 2 | `MODS` | `media-mods` `media-mods-reference` | Mobiclip MODS movie container: frame table, audio track parameters and optional codebook/key-frame index kept byte-identical; the Mobiclip audio and video codecs stay opaque. |
 | `video.vx` | nds-media | parse, reproduce | 2 | `VXDS` | `media-vx` `media-vx-reference` | Actimagine VX movie container: frame table and audio track parameters kept byte-identical; the VX audio and video codecs stay opaque. |
 
@@ -184,4 +186,5 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 |---|---|---|---:|---|---|---|
 | `data.nitro-framing` | nds-nitro | parse, reproduce, author | 1 |  |  | Common NITRO-System binary file framing (16-byte file header and data blocks) shared by graphics, 3D, sound and archive formats, with opt-in block-offset-table and lenient-size variants, written back byte-identically or built fresh from blocks. |
 | `data.sadl` | nds-media | parse, decode, reproduce | 2 |  | `media-labels` | NITRO-Composer sound/sequence archive label text file (.sadl/.sbdl, unrelated to the engine sadl-signature stream audio): #define constant lines decoded to JSON, kept byte-identical including line endings. |
+| `data.sound-bind-list` | nds-engine-archive | parse, reproduce, author | 2 | `WAVE` | `engine-soundlist` | Engine sound bind list (WAVE / BANK / SEQ chunks of u32 resource ids, layout from the engine's three bind passes): id tables kept byte-identical and buildable from id lists. |
 

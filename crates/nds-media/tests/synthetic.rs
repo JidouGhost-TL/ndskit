@@ -254,3 +254,65 @@ fn mutated_headers_never_panic() {
         }
     }
 }
+
+fn fmv_bytes(flags: u32, tracks: &[(u32, [u8; 4])], chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut v = Vec::new();
+    v.extend_from_slice(b"FMV!");
+    v.extend_from_slice(&0x113u16.to_le_bytes());
+    v.extend_from_slice(&30u16.to_le_bytes());
+    v.extend_from_slice(&256u16.to_le_bytes());
+    v.extend_from_slice(&144u16.to_le_bytes());
+    v.extend_from_slice(&2u32.to_le_bytes());
+    v.extend_from_slice(&0x1234u32.to_le_bytes());
+    v.extend_from_slice(&0x0f00u16.to_le_bytes());
+    v.extend_from_slice(&flags.to_le_bytes());
+    v.extend_from_slice(&0x0f9eu32.to_le_bytes());
+    if flags & 4 != 0 {
+        v.extend_from_slice(&(tracks.len() as u16).to_le_bytes());
+    }
+    for (rate, b) in tracks {
+        v.extend_from_slice(&rate.to_le_bytes());
+        v.extend_from_slice(b);
+    }
+    for (tag, p) in chunks {
+        v.extend_from_slice(*tag);
+        v.extend_from_slice(&(p.len() as u32).to_le_bytes());
+        v.extend_from_slice(p);
+    }
+    v
+}
+
+#[test]
+fn fmv_round_trips_and_rejects_malformed() {
+    use nds_media::{Fmv, Kind};
+    let d = fmv_bytes(
+        4,
+        &[(12000, [1, 0, 1, 0x10])],
+        &[(b"FMA\0", &[1, 2, 3]), (b"FMVk", &[9; 7]), (b"FMVn", &[])],
+    );
+    let m = Media::parse(&d).unwrap().unwrap();
+    assert_eq!(m.kind(), Kind::Fmv);
+    assert_eq!(m.to_bytes(), d);
+    let Media::Fmv(f) = m else { panic!() };
+    assert_eq!(f.chunk_counts(), [1, 0, 1, 1, 0]);
+    assert_eq!(f.tracks.len(), 1);
+    // no track table at all
+    let d0 = fmv_bytes(0, &[], &[(b"FMVd", &[5; 4])]);
+    assert_eq!(Fmv::parse(&d0).unwrap().to_bytes(), d0);
+    // a stream that does not end at the end of the file
+    let mut cut = d.clone();
+    cut.pop();
+    assert!(Fmv::parse(&cut).is_err());
+    let mut extra = d.clone();
+    extra.extend_from_slice(&[0, 0, 0]);
+    assert!(Fmv::parse(&extra).is_err());
+    // unsupported version, wrong header size, truncated header
+    let mut v = d.clone();
+    v[4] = 0x14;
+    assert!(Fmv::parse(&v).is_err() && !Fmv::probe(&v));
+    let mut h = d.clone();
+    h[6] = 32;
+    assert!(Fmv::parse(&h).is_err());
+    assert!(Fmv::parse(&d[..20]).is_err());
+    assert!(Fmv::parse(&[0x5a; 64]).is_err());
+}

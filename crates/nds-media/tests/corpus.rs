@@ -1,7 +1,7 @@
 //! Golden-corpus tests over real media containers (see `CONVENTIONS.md`, "Corpus tests").
 //!
 //! One key per container kind: `media-mods`, `media-vx`, `media-labels`, `media-adx`,
-//! `media-ahx`, `media-bink`, `media-ogg`, `media-riff`. Each digest records typed header
+//! `media-ahx`, `media-bink`, `media-ogg`, `media-riff`, `media-fmv`. Each digest records typed header
 //! fields, a hash of the container metadata, whether the file writes back
 //! byte-identically and, where the crate decodes the audio, a hash of the WAV export.
 //! Codecs the crate lists without decoding are a coverage atom, not a failure.
@@ -206,6 +206,28 @@ fn fields(m: &Media, c: &mut BTreeSet<String>) -> Value {
                 "truncated": x.truncated(),
                 "tail_len": x.tail.len(),
                 "trailing_len": x.trailing.len(),
+            })
+        }
+        Media::Fmv(x) => {
+            c.insert(format!("version:{:#x}", x.version));
+            c.insert(format!("tracks:{}", x.tracks.len()));
+            c.insert(format!("size:{}x{}", x.width, x.height));
+            let [key, frames, empty, audio, other] = x.chunk_counts();
+            if empty > 0 {
+                c.insert("chunk:FMVn".into());
+            }
+            if other > 0 {
+                c.insert("chunk:other".into());
+            }
+            json!({
+                "version": x.version,
+                "size": [x.width, x.height],
+                "frames": x.frame_count,
+                "flags": x.flags,
+                "tracks": x.tracks.iter().map(|t| json!([t.rate, t.bytes])).collect::<Vec<_>>(),
+                "chunks": x.chunks.len(),
+                "counts": [key, frames, empty, audio, other],
+                "payload_hash": hash_bytes(&x.chunks.iter().flat_map(|ch| ch.payload.iter().copied()).collect::<Vec<u8>>()),
             })
         }
     }
@@ -427,6 +449,11 @@ fn media_ogg_matches_spec() {
 #[test]
 fn media_riff_matches_spec() {
     formatkit_corpus_test::run_dir("media-riff", &MediaSubject(View::Kind(Kind::Riff)));
+}
+
+#[test]
+fn media_fmv_matches_spec() {
+    formatkit_corpus_test::run_dir("media-fmv", &MediaSubject(View::Kind(Kind::Fmv)));
 }
 
 #[test]

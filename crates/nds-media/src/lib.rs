@@ -9,6 +9,7 @@
 //! | [`bink`] | `BIKi` (`.bik`) | corpus only |
 //! | [`ogg`] | `OggS` (Vorbis, Speex) | RFC 3533, Vorbis I spec, Speex manual |
 //! | [`riff`] | `RIFF` (WAVE and engine forms) | RIFF/WAVE specification, IMA ADPCM recommended practice |
+//! | [`fmv`] | `FMV!` (`.fmv`) engine movie container | the engine's movie opener and chunk reader in our decompiles; corpus |
 //!
 //! Every parser is strict (identities between header fields and the stored data are
 //! checked) and every model writes back byte-identically. Only public-standard codecs are
@@ -20,6 +21,7 @@ use std::fmt;
 
 pub mod adx;
 pub mod bink;
+pub mod fmv;
 mod bytes;
 pub mod catalog;
 pub mod mods;
@@ -30,6 +32,7 @@ pub mod vx;
 
 pub use adx::Adx;
 pub use bink::Bink;
+pub use fmv::Fmv;
 pub use mods::Mods;
 pub use ogg::Ogg;
 pub use riff::Riff;
@@ -70,10 +73,11 @@ pub enum Kind {
     Bink,
     Ogg,
     Riff,
+    Fmv,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Mods,
         Kind::Vx,
         Kind::Labels,
@@ -81,6 +85,7 @@ impl Kind {
         Kind::Bink,
         Kind::Ogg,
         Kind::Riff,
+        Kind::Fmv,
     ];
 
     pub fn name(self) -> &'static str {
@@ -92,6 +97,7 @@ impl Kind {
             Kind::Bink => "Bink",
             Kind::Ogg => "Ogg",
             Kind::Riff => "RIFF",
+            Kind::Fmv => "FMV!",
         }
     }
 }
@@ -112,6 +118,8 @@ pub fn probe(d: &[u8]) -> Option<Kind> {
         Some(Kind::Ogg)
     } else if Riff::probe(d) {
         Some(Kind::Riff)
+    } else if Fmv::probe(d) {
+        Some(Kind::Fmv)
     } else {
         None
     }
@@ -126,6 +134,7 @@ pub enum Media {
     Bink(Bink),
     Ogg(Ogg),
     Riff(Riff),
+    Fmv(Fmv),
 }
 
 impl Media {
@@ -140,6 +149,7 @@ impl Media {
             Kind::Bink => Media::Bink(Bink::parse(d)?),
             Kind::Ogg => Media::Ogg(Ogg::parse(d)?),
             Kind::Riff => Media::Riff(Riff::parse(d)?),
+            Kind::Fmv => Media::Fmv(Fmv::parse(d)?),
         }))
     }
 
@@ -152,6 +162,7 @@ impl Media {
             Media::Bink(_) => Kind::Bink,
             Media::Ogg(_) => Kind::Ogg,
             Media::Riff(_) => Kind::Riff,
+            Media::Fmv(_) => Kind::Fmv,
         }
     }
 
@@ -164,6 +175,7 @@ impl Media {
             Media::Bink(m) => m.to_bytes(),
             Media::Ogg(m) => m.to_bytes(),
             Media::Riff(m) => m.to_bytes(),
+            Media::Fmv(m) => m.to_bytes(),
         }
     }
 
@@ -177,6 +189,7 @@ impl Media {
             Media::Bink(m) => m.info(),
             Media::Ogg(m) => m.info(),
             Media::Riff(m) => m.info(),
+            Media::Fmv(m) => m.info(),
         }
     }
 

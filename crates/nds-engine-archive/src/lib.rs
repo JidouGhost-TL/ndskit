@@ -12,6 +12,8 @@ use std::fmt;
 pub mod arch;
 pub mod catalog;
 pub mod kaph;
+pub mod rev;
+pub mod soundlist;
 pub mod xapa;
 
 /// A file that is not a well-formed instance of its archive layout.

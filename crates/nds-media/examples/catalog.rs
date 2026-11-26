@@ -60,6 +60,7 @@ fn variant(m: &Media) -> String {
             ),
             None => format!("riff_{}", i["form"].as_str().unwrap().trim().to_lowercase()),
         },
+        Media::Fmv(x) => format!("fmv_tracks{}", x.tracks.len()),
     }
 }
 
