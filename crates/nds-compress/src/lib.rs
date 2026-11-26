@@ -98,6 +98,7 @@ pub fn probe(input: &[u8], max_output: usize) -> Option<DecodeOutcome> {
 }
 
 pub mod backward;
+pub mod catalog;
 pub mod huffman;
 pub mod lz;
 pub mod wrapped;

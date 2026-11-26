@@ -10,6 +10,7 @@ description = "NITRO-System archives (NARC): parse, list, extract, byte-identica
 [dependencies]
 nds-nitro.workspace = true
 nds-fs.workspace = true
+nds-catalog.workspace = true
 formatkit-core.workspace = true
 serde_json.workspace = true
 

@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod anim;
+pub mod catalog;
 mod cell;
 mod entity;
 mod file;

@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bldt;
+pub mod catalog;
 pub mod error;
 pub mod ftex;
 pub mod gif;

@@ -10,6 +10,7 @@ description = "Nintendo DS compressed-data streams over formatkit tagged codecs"
 [dependencies]
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
+nds-catalog.workspace = true
 nds-fs.workspace = true
 
 [dev-dependencies]

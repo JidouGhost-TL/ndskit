@@ -15,6 +15,7 @@ use std::fmt;
 
 use nds_text::{Codec, TagStyle, TextEncoding};
 
+pub mod catalog;
 pub mod labeldefs;
 pub mod manifest;
 pub mod script;

@@ -1,0 +1,55 @@
+//! Capability records for `formatkit.capabilities.v1` (see `nds-catalog`).
+use nds_catalog::{caps, Category, FormatEntry};
+
+pub const FORMATS: &[FormatEntry] = &[
+    FormatEntry {
+        id: "save.block-journal",
+        category: Category::Save,
+        crate_name: "nds-save",
+        capabilities: caps::PDRE,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["save-block-journal"],
+        notes: "Block-journal save container: fixed-size blocks carrying numbered file chunks, guarded by a sum8 pair, magic, version and generation toggle, with the newest write counter selected, fields decoded, repaired and written back unchanged.",
+    },
+    FormatEntry {
+        id: "save.slot-records",
+        category: Category::Save,
+        crate_name: "nds-save",
+        capabilities: caps::PDRE,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["save-slot-records"],
+        notes: "Fixed-stride slot-record save container: one checksum and magic per slot, a bad slot reading as empty, with fields decoded, repaired and written back unchanged.",
+    },
+    FormatEntry {
+        id: "save.copy-pair-records",
+        category: Category::Save,
+        crate_name: "nds-save",
+        capabilities: caps::PDRE,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["save-copy-pair-records"],
+        notes: "Copy-pair save container: named records kept in two or more full copies with a payload checksum and used flag, the first valid copy selected, with fields decoded, repaired and written back unchanged.",
+    },
+    FormatEntry {
+        id: "save.crc-chained-blocks",
+        category: Category::Save,
+        crate_name: "nds-save",
+        capabilities: caps::PDRE,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["save-crc-chained-blocks"],
+        notes: "CRC-chained-block save container: head and tail signatures around a chain of CRC-16/CCITT-guarded blocks, with fields decoded, repaired and written back unchanged.",
+    },
+    FormatEntry {
+        id: "save.flash-directory",
+        category: Category::Save,
+        crate_name: "nds-save",
+        capabilities: caps::PDRE,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["save-flash-directory"],
+        notes: "FLASH directory save container: superblocks holding a directory of named files with CRC-32-guarded, copy-on-write allocations, with fields decoded, repaired and written back unchanged.",
+    },
+];

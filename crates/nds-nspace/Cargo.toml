@@ -10,6 +10,7 @@ description = "nSpace engine model files (BDL0): header, model set, bindings and
 [dependencies]
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
+nds-catalog.workspace = true
 nds-g3d.workspace = true
 serde_json.workspace = true
 

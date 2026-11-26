@@ -10,6 +10,8 @@
 //! (NTR-06-0037-002-A1).
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+
 use std::fmt;
 
 use formatkit_core::checksum::Crc16Params;

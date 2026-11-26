@@ -10,6 +10,7 @@ description = "Message resources (MESGbmg1), control tags, text encodings, encod
 [dependencies]
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
+nds-catalog.workspace = true
 nds-font = { path = "../nds-font", version = "=0.1.0" }
 serde_json.workspace = true
 

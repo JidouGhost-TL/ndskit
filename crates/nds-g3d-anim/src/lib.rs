@@ -28,6 +28,7 @@ pub mod bma;
 pub mod bta;
 pub mod btp;
 pub mod bva;
+pub mod catalog;
 pub mod dict;
 pub mod file;
 pub mod frame;

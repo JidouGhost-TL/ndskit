@@ -11,6 +11,7 @@ description = "NITRO-System NFTR fonts: glyphs, width tables, code maps, exports
 formatkit-core.workspace = true
 formatkit-pixel.workspace = true
 formatkit-codec.workspace = true
+nds-catalog.workspace = true
 nds-nitro.workspace = true
 serde_json.workspace = true
 

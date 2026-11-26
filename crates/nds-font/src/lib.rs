@@ -31,6 +31,7 @@
 //!   `cellHeight`, usually `maxCharWidth`, `baselinePos`, then 0).
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 mod encoding;
 mod export;
 mod pixels;

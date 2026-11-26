@@ -1,0 +1,45 @@
+//! Capability records for `formatkit.capabilities.v1` (see `nds-catalog`).
+use nds_catalog::{caps, Category, FormatEntry};
+
+pub const FORMATS: &[FormatEntry] = &[
+    FormatEntry {
+        id: "text.taginfo",
+        category: Category::Text,
+        crate_name: "nds-enginetext",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["enginetext-taginfo"],
+        notes: "Engine `<INFO>` tag-record file (.bxi): tagged records, some carrying embedded binary payloads, decoded to escaped text and JSON, kept byte-identical.",
+    },
+    FormatEntry {
+        id: "text.labeldefs",
+        category: Category::Text,
+        crate_name: "nds-enginetext",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["enginetext-labeldefs"],
+        notes: "NITRO-SDK 2D converter label-definition header (*_LBLDEFS.h): numbered animation labels and the converter banner decoded to JSON, kept byte-identical.",
+    },
+    FormatEntry {
+        id: "text.comment-text",
+        category: Category::Text,
+        crate_name: "nds-enginetext",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["enginetext-comment-text"],
+        notes: "Comment-led engine script/table text: lines and `Name(...)` calls decoded to escaped text and JSON, kept byte-identical including line endings.",
+    },
+    FormatEntry {
+        id: "text.manifest",
+        category: Category::Text,
+        crate_name: "nds-enginetext",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["enginetext-manifest"],
+        notes: "Engine keyword-statement manifest text (`Texture \"...\"`, `Model \"...\"`, ...): lexed statements decoded to JSON, kept byte-identical.",
+    },
+];

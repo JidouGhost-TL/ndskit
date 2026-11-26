@@ -1,0 +1,10 @@
+[package]
+name = "nds-catalog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Capability records that every ndskit format crate contributes (formatkit.capabilities.v1)"
+
+[dependencies]

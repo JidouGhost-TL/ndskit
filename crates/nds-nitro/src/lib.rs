@@ -43,6 +43,8 @@
 //!   (corpus-derived: one engine family's animation files).
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+
 use std::fmt;
 
 /// `byteOrder` value of a little-endian file (all DS data).

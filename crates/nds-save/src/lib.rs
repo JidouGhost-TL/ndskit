@@ -23,6 +23,7 @@
 //! covered range — built on `formatkit_core::checksum`.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 pub mod checksum;
 pub mod family;
 pub mod field;

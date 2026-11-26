@@ -10,6 +10,7 @@ description = "Onyx engine resource objects (palettes, texels, textures, geometr
 [dependencies]
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
+nds-catalog.workspace = true
 nds-g3d.workspace = true
 nds-compress.workspace = true
 serde_json.workspace = true

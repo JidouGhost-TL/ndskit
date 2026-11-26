@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Engine-specific image and data files found on Nintendo DS cartridges, typed from the retail readers, plus GIF"
 
 [dependencies]
+nds-catalog.workspace = true
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
 formatkit-pixel.workspace = true

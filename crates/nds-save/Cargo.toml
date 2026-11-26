@@ -10,6 +10,7 @@ description = "Nintendo DS backup-memory saves: container families, checksums, t
 [dependencies]
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
+nds-catalog.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -10,6 +10,7 @@
 use std::fmt;
 
 pub mod arch;
+pub mod catalog;
 pub mod kaph;
 pub mod xapa;
 

@@ -14,6 +14,7 @@
 //! Every parser is strict and every `to_bytes()` reproduces its input exactly.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 #[doc(hidden)]
 pub mod corpus;
 pub mod framed;

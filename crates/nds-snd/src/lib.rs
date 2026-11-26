@@ -14,6 +14,7 @@
 //! of scope: SDAT extraction hands those files out as opaque bytes.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 pub mod error;
 pub mod midi;
 pub mod sbnk;

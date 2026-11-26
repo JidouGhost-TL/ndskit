@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Middleware audio/video containers found on Nintendo DS cartridges: Mobiclip (MODS), VX (VXDS), NITRO-Composer label files (.sadl/.sbdl), CRI ADX/AHX, Bink (BIKi), Ogg and RIFF"
 
 [dependencies]
+nds-catalog.workspace = true
 formatkit-core.workspace = true
 serde_json.workspace = true
 nds-snd-wave.workspace = true

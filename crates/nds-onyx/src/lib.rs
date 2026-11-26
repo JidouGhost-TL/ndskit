@@ -37,6 +37,7 @@
 
 use std::fmt;
 
+pub mod catalog;
 pub mod gltf;
 pub mod json;
 pub mod render;

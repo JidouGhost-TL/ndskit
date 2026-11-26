@@ -41,6 +41,8 @@
 //! codecs are kept opaque.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+
 use std::fmt;
 
 use serde_json::{json, Value};

@@ -29,6 +29,7 @@
 use std::fmt;
 
 pub mod adpcm;
+pub mod catalog;
 pub mod preview;
 pub mod strm;
 pub mod swar;

@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Engine archive containers found in DS cartridges: parse, extract, byte-identical repack"
 
 [dependencies]
+nds-catalog.workspace = true
 formatkit-layout.workspace = true
 nds-engine-codec.workspace = true
 

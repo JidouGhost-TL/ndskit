@@ -10,6 +10,7 @@ use std::fmt;
 
 pub mod asba;
 pub mod bpe;
+pub mod catalog;
 pub mod lmp;
 pub mod lzo1;
 pub mod pack;

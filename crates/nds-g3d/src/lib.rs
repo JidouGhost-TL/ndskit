@@ -25,6 +25,7 @@
 //! [`nds_nitro::write_offset_table_file`].
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 pub mod dict;
 pub mod gltf;
 pub mod gx;

@@ -21,6 +21,7 @@ use std::fmt;
 pub mod adx;
 pub mod bink;
 mod bytes;
+pub mod catalog;
 pub mod mods;
 pub mod ogg;
 pub mod riff;

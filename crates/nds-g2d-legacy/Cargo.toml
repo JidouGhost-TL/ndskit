@@ -10,6 +10,7 @@ description = "NITRO-CHARACTER data files (ncg/ncl/nsc/nce/nmc), headerless ntex
 [dependencies]
 formatkit-core.workspace = true
 formatkit-pixel.workspace = true
+nds-catalog.workspace = true
 nds-nitro.workspace = true
 nds-g2d.workspace = true
 nds-g3d.workspace = true

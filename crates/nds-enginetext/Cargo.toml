@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Engine text formats found on Nintendo DS cartridges: <INFO> tag-record files with embedded binaries, keyword/string statement manifests, g2dcvtr label-definition headers and comment-led script text"
 
 [dependencies]
+nds-catalog.workspace = true
 serde_json.workspace = true
 nds-text.workspace = true
 

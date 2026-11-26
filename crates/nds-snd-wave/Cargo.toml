@@ -8,6 +8,7 @@ publish.workspace = true
 description = "NITRO-Composer wave data: SWAV, SWAR and STRM over PCM8, PCM16 and IMA-ADPCM, with WAV export"
 
 [dependencies]
+nds-catalog.workspace = true
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
 formatkit-layout.workspace = true

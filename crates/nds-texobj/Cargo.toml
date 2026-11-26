@@ -9,6 +9,7 @@ description = "Name-tagged texture objects found on Nintendo DS cartridges: Text
 
 [dependencies]
 formatkit-layout.workspace = true
+nds-catalog.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

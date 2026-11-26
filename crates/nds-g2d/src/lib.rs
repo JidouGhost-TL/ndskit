@@ -16,6 +16,7 @@
 //! [`nds_nitro`].
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 pub mod character;
 mod error;
 pub mod frame;

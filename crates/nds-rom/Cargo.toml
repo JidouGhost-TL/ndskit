@@ -9,6 +9,7 @@ description = "Checked Nintendo DS cartridge headers, CRCs, and release identity
 
 [dependencies]
 formatkit-core.workspace = true
+nds-catalog.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]

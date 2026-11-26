@@ -29,6 +29,8 @@
 //! in the canonical `nnsarc` layout ([`Layout`]); [`NarcBuilder`] makes new archives.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};

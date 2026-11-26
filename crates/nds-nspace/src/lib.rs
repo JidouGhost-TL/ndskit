@@ -24,6 +24,8 @@
 //! bindings match texture names in both versions. The rest of a model is kept as bytes.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+
 use std::fmt;
 
 use formatkit_core::Endian;

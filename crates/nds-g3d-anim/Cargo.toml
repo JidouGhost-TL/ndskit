@@ -11,6 +11,7 @@ description = "NITRO-System G3D animation resources: joint (BCA0), texture patte
 formatkit-core.workspace = true
 formatkit-gltf.workspace = true
 formatkit-layout.workspace = true
+nds-catalog.workspace = true
 nds-nitro.workspace = true
 nds-g3d.workspace = true
 serde_json.workspace = true

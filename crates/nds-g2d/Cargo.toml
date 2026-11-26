@@ -11,6 +11,7 @@ description = "NITRO-System G2D images: NCLR/NCPR palettes, NCGR/NCBR character 
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
 formatkit-pixel.workspace = true
+nds-catalog.workspace = true
 nds-nitro.workspace = true
 
 [dev-dependencies]

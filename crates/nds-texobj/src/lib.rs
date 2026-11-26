@@ -47,6 +47,8 @@
 //! block, the texels and a palette.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+
 use std::fmt;
 
 use formatkit_layout::{

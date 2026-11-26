@@ -25,6 +25,7 @@
 //! Decompression is deliberately out of scope: see [`Decompressor`] for the hook.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 pub mod fat;
 pub mod fnt;
 pub mod overlay;

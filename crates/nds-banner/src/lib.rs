@@ -51,6 +51,8 @@
 //! [`Banner::verify`], not by parse, so a damaged banner stays inspectable.
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+
 use std::fmt;
 
 use formatkit_core::checksum::Crc16Params;
