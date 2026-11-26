@@ -11,8 +11,9 @@
 //! - `engine-xapa`: one `XapA` archive per sample: per member tag, name, codec, a hash
 //!   of the decoded bytes, whether the shipped LZSS encoder reproduces the stored
 //!   member, byte-identical write, and a grown-member rebuild.
-//! - `engine-rev`: `.REV` chunk files; `engine-soundlist`: sound bind lists (see the
-//!   digests below).
+//! - `engine-rev`: `.REV` chunk files; `engine-soundlist`: sound bind lists; `engine-smdl`,
+//!   `engine-sedl`: sequence files; `engine-cellref`: CELL files; `engine-bnxl`: layout
+//!   tables (see the digests below).
 //!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
@@ -437,4 +438,156 @@ impl Digest for SwdlDigest {
 #[test]
 fn engine_swdl() {
     formatkit_corpus_test::run_dir("engine-swdl", &SwdlDigest);
+}
+
+fn chunk_table(cs: &[nds_engine_archive::swdl::Chunk]) -> Vec<Value> {
+    cs.iter()
+        .map(|c| json!({"tag": String::from_utf8_lossy(&c.tag), "size": c.payload.len(), "hash": hash_bytes(&c.payload)}))
+        .collect()
+}
+
+/// `engine-smdl`: one `smdl` song per sample: id, song number, the chunk table (tag,
+/// size, payload hash) and byte-identical write.
+struct SmdlDigest;
+
+impl Digest for SmdlDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::smd::Smdl;
+        let s = Smdl::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        for c in &s.chunks {
+            coverage.insert(format!("chunk:{}", String::from_utf8_lossy(&c.tag).trim()));
+        }
+        if s.chunks.iter().any(|c| c.pad.iter().any(|&b| b != 0)) {
+            coverage.insert("pad:nonzero".into());
+        }
+        let roundtrip_ok = s.to_bytes().is_ok_and(|w| w == bytes);
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "id": s.id, "name": s.name(), "song": s.song_number(),
+                   "chunks": chunk_table(&s.chunks), "roundtrip_ok": roundtrip_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_smdl() {
+    formatkit_corpus_test::run_dir("engine-smdl", &SmdlDigest);
+}
+
+/// `engine-sedl`: one `sedl` file per sample: id, slot table, per-track chunk tables,
+/// tail length and byte-identical write.
+struct SedlDigest;
+
+impl Digest for SedlDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::smd::Sedl;
+        let s = Sedl::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(
+            if s.slots.iter().all(|&x| x) {
+                "slots:full"
+            } else {
+                "slots:sparse"
+            }
+            .into(),
+        );
+        coverage.insert(format!("gap:{}", s.gap.len() % 2));
+        if !s.tail.is_empty() {
+            coverage.insert("tail".into());
+        }
+        let roundtrip_ok = s.to_bytes().is_ok_and(|w| w == bytes);
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        let tracks: Vec<Value> = s
+            .tracks
+            .iter()
+            .map(|t| json!({"header": hash_bytes(&t.header), "chunks": chunk_table(&t.chunks)}))
+            .collect();
+        with_file_hash(
+            json!({"coverage": coverage, "id": s.id, "name": s.name(), "slots": s.slots,
+                   "tracks": tracks, "tail": s.tail.len(), "roundtrip_ok": roundtrip_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_sedl() {
+    formatkit_corpus_test::run_dir("engine-sedl", &SedlDigest);
+}
+
+/// `engine-cellref`: one `CELL` file per sample, either layout: the manifest's names, or
+/// each packed bank's tag, size and decoded hash; byte-identical write.
+struct CellRefDigest;
+
+impl Digest for CellRefDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::cellref::{CellPack, CellRef};
+        let mut coverage: BTreeSet<String> = BTreeSet::new();
+        let v = if let Ok(c) = CellRef::parse(bytes) {
+            coverage.insert("layout:manifest".into());
+            let ok = c.to_bytes().is_ok_and(|w| w == bytes);
+            json!({"layout": "manifest", "flags": c.flags, "chars": String::from_utf8_lossy(&c.chars),
+                   "palette": String::from_utf8_lossy(&c.palette), "roundtrip_ok": ok})
+        } else {
+            let p = CellPack::parse(bytes).map_err(|e| malformed("parse", e))?;
+            coverage.insert("layout:pack".into());
+            if p.blocks.len() > 2 {
+                coverage.insert("blocks:many".into());
+            }
+            let blocks: Vec<Value> = p
+                .blocks
+                .iter()
+                .map(|b| {
+                    let d = nds_compress::decode(&b.stream, b.decoded_size as usize)
+                        .map(|o| hash_bytes(&o.bytes))
+                        .unwrap_or_else(|_| "undecodable".into());
+                    json!({"tag": String::from_utf8_lossy(&b.tag), "decoded_size": b.decoded_size, "decoded": d})
+                })
+                .collect();
+            json!({"layout": "pack", "blocks": blocks, "roundtrip_ok": p.to_bytes() == bytes})
+        };
+        let mut v = v;
+        v["coverage"] = json!(coverage);
+        with_file_hash(v, bytes)
+    }
+}
+
+#[test]
+fn engine_cellref() {
+    formatkit_corpus_test::run_dir("engine-cellref", &CellRefDigest);
+}
+
+/// `engine-bnxl`: one layout table per sample: kind, stride, record hash, labels and
+/// byte-identical write.
+struct BnxlDigest;
+
+impl Digest for BnxlDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::bnxl::LayoutTable;
+        let t = LayoutTable::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("{}:{}", t.kind.name(), t.stride));
+        if !t.pool.is_empty() {
+            coverage.insert("pool".into());
+        }
+        let ok = t.to_bytes().is_ok_and(|w| w == bytes);
+        let recs: Vec<u8> = t.records.concat();
+        with_file_hash(
+            json!({"coverage": coverage, "kind": t.kind.name(), "stride": t.stride,
+                   "records": t.records.len(), "records_hash": hash_bytes(&recs),
+                   "labels": t.labels(), "roundtrip_ok": ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_bnxl() {
+    formatkit_corpus_test::run_dir("engine-bnxl", &BnxlDigest);
 }

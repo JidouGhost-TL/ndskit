@@ -392,6 +392,42 @@
     {
       "capabilities": [
         "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "engine-sedl"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "audio.sedl",
+      "notes": "Engine sedl sound-effect sequences (layout from the engine's sequence loader, offset-table variant): header, u16 track offset table, per-track 0x30-byte header and trk chunk stream to 'eoc ', packed sound files after the declared size kept as a tail; payloads opaque, kept byte-identical and rebuilt with recomputed offsets.",
+      "signatures": [
+        "sedl"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "engine-smdl"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "audio.smdl",
+      "notes": "Engine smdl song (layout from the engine's song loader and track collector): header (version 0x0415, id, name), the song chunk and the trk/bnkl chunk stream to 'eoc ', padding kept as stored; payloads opaque, kept byte-identical and buildable from a chunk list.",
+      "signatures": [
+        "smdl"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
         "decode"
       ],
       "category": "audio",
@@ -794,6 +830,44 @@
         "author"
       ],
       "category": "data",
+      "corpus_keys": [
+        "engine-cellref"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "data.cell-manifest",
+      "notes": "Engine CELL sprite manifest (layout from the engine's .cel loader): flags word and the NUL-terminated character and palette file names the cell bank is drawn with; kept byte-identical and buildable from the names.",
+      "signatures": [
+        "CELL"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "data",
+      "corpus_keys": [
+        "engine-bnxl"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "data.layout-tables",
+      "notes": "Screen-layout cell, blend and label tables (.bncl/.bnbl/.bnll; layout from the layout loaders and record accessors in two engines): u16 record count and 8-, 6- or 12/16-byte records, the 12-byte label records' UTF-16 string pool decoded; kept byte-identical and buildable from records.",
+      "signatures": [
+        "JNCL",
+        "JNBL",
+        "JNLL"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "data",
       "corpus_keys": [],
       "crate": "nds-nitro",
       "id": "data.nitro-framing",
@@ -868,6 +942,25 @@
       "notes": "Engine FNT1 bitmap font (layout from the engine's font loader): one byte-per-pixel glyph strip, 12-byte glyph records ending in 0x0D, BGR555 palette; strip rendered to RGBA and glyph metrics to JSON, kept byte-identical.",
       "signatures": [
         "FNT1"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "font",
+      "corpus_keys": [
+        "engine-nfid"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "font.nfid",
+      "notes": "Engine NFID font glyph metrics (layout from the engine's font-metrics reader): FHDR glyph count and metric, FSYM 30-byte glyph records (u16 code, seven u32 values), optional FDSC description; metrics to JSON, kept byte-identical and buildable from a glyph list.",
+      "signatures": [
+        "NFID"
       ],
       "tier": 2
     },
@@ -957,6 +1050,25 @@
       "notes": "DSFT NITRO-framed 2D files with a longer header whose block sizes do not chain; the body is kept as opaque bytes.",
       "signatures": [
         "DSFT"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-dst1"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.dst1",
+      "notes": "Engine DST1 paletted GX texture (layout from the engine's texture loader): format, canvas and palette count, BGR555 palette and linear GX texels (A3I5, 4/16/256-color, A5I3) rendered to RGBA, kept byte-identical and buildable from its fields.",
+      "signatures": [
+        "DST1"
       ],
       "tier": 2
     },
@@ -2278,19 +2390,19 @@
   "schema": "formatkit.capabilities.v1",
   "summary": {
     "by_capability": {
-      "author": 49,
-      "decode": 93,
+      "author": 55,
+      "decode": 95,
       "edit": 24,
-      "parse": 125,
-      "reproduce": 116
+      "parse": 131,
+      "reproduce": 122
     },
     "by_tier": {
       "0": 0,
       "1": 6,
-      "2": 122,
+      "2": 128,
       "3": 0
     },
-    "formats": 128
+    "formats": 134
   },
   "tool": "ndskit",
   "verified_patches": [

@@ -26,6 +26,10 @@ pub fn engine(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         .or_else(|| rtx(ctx, i, data))
         .or_else(|| spotdata(ctx, i, data))
         .or_else(|| swdl(ctx, i, data))
+        .or_else(|| smdl(ctx, i, data))
+        .or_else(|| sedl(ctx, i, data))
+        .or_else(|| cellref(ctx, i, data))
+        .or_else(|| layout_table(ctx, i, data))
         .or_else(|| loch(ctx, i, data))
         .or_else(|| voice(ctx, i, data))
 }
@@ -51,6 +55,169 @@ pub fn voice(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     match s.to_wav() {
         Ok(b) => file(ctx, &mut out, ex(&ctx.objs[i], ".wav"), &b),
         Err(e) => out.errors.push(format!("WAV: {e}")),
+    }
+    Some(out)
+}
+
+/// `CELL` sprite manifest: the character and palette file names as JSON. Files that
+/// start with `CELL` in another layout are left to the other decoders.
+pub fn cellref(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::cellref::CellRef;
+    if !CellRef::probe(data) {
+        return None;
+    }
+    let c = match CellRef::parse(data) {
+        Ok(c) => c,
+        Err(_) => return cellpack(ctx, i, data),
+    };
+    let mut out = Outcome::new("nds-engine-archive");
+    verify(&mut out, ctx, data, c.to_bytes().map_err(|e| e.to_string()));
+    let chars = String::from_utf8_lossy(&c.chars).into_owned();
+    let pal = String::from_utf8_lossy(&c.palette).into_owned();
+    out.info = json!({"flags": c.flags, "chars": chars, "palette": pal});
+    json_file(
+        ctx,
+        &mut out,
+        ex(&ctx.objs[i], ".json"),
+        &json!({"format": "CELL", "flags": c.flags, "chars": chars, "palette": pal}),
+    );
+    Some(out)
+}
+
+/// `CELL` / `ANIM` LZ10-coded bank run: every bank decoded.
+fn cellpack(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::cellref::CellPack;
+    let p = CellPack::parse(data).ok()?;
+    let mut out = Outcome::new("nds-engine-archive");
+    verify(&mut out, ctx, data, Ok(p.to_bytes()));
+    let o = &ctx.objs[i];
+    for (n, b) in p.blocks.iter().enumerate() {
+        let name = format!("{n:02}_{}", String::from_utf8_lossy(&b.tag).to_lowercase());
+        match ndskit::compress::decode(&b.stream, b.decoded_size as usize) {
+            Ok(d) if d.bytes.len() == b.decoded_size as usize => {
+                file(ctx, &mut out, ex(o, &format!(".{name}.bin")), &d.bytes)
+            }
+            Ok(_) => out
+                .errors
+                .push(format!("CELL pack: {name} block decodes to the wrong size")),
+            Err(e) => out.errors.push(format!("CELL pack: {name} block: {e}")),
+        }
+    }
+    out.info = json!({"layout": "pack", "blocks": p.blocks.len()});
+    Some(out)
+}
+
+/// `.bncl` / `.bnbl` / `.bnll` layout table: the records (and label strings) as JSON.
+pub fn layout_table(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::bnxl::LayoutTable;
+    if !LayoutTable::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-engine-archive");
+    let t = match LayoutTable::parse(data) {
+        Ok(t) => t,
+        Err(e) => {
+            out.errors.push(format!("layout table: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, t.to_bytes().map_err(|e| e.to_string()));
+    let hex = |r: &Vec<u8>| r.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    out.info = json!({"kind": t.kind.name(), "records": t.records.len(), "stride": t.stride});
+    json_file(
+        ctx,
+        &mut out,
+        ex(&ctx.objs[i], ".json"),
+        &json!({"format": "layout-table", "kind": t.kind.name(), "stride": t.stride,
+                      "records": t.records.iter().map(hex).collect::<Vec<_>>(), "labels": t.labels()}),
+    );
+    Some(out)
+}
+
+/// `smdl` song: JSON of the header and chunk table, and every track payload.
+pub fn smdl(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::smd::Smdl;
+    if !Smdl::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-engine-archive");
+    let o = &ctx.objs[i];
+    let s = match Smdl::parse(data) {
+        Ok(s) => s,
+        Err(e) => {
+            out.errors.push(format!("smdl: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+    let tag = |t: &[u8; 4]| String::from_utf8_lossy(t).into_owned();
+    out.info = json!({"id": s.id, "song": s.song_number(), "chunks": s.chunks.len()});
+    let table: Vec<_> = s
+        .chunks
+        .iter()
+        .map(|c| json!({"tag": tag(&c.tag), "size": c.payload.len()}))
+        .collect();
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".json"),
+        &json!({"format": "smdl", "id": s.id, "name": s.name(), "song": s.song_number(), "chunks": table}),
+    );
+    for (n, c) in s.chunks.iter().enumerate() {
+        let t = super::walk::safe_component(tag(&c.tag).trim());
+        file(
+            ctx,
+            &mut out,
+            ex(o, &format!(".chunks/{n:03}_{t}.bin")),
+            &c.payload,
+        );
+    }
+    Some(out)
+}
+
+/// `sedl` sound-effect sequences: JSON of the slot table and tracks, and every track
+/// chunk payload.
+pub fn sedl(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::smd::Sedl;
+    if !Sedl::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-engine-archive");
+    let o = &ctx.objs[i];
+    let s = match Sedl::parse(data) {
+        Ok(s) => s,
+        Err(e) => {
+            out.errors.push(format!("sedl: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+    let tag = |t: &[u8; 4]| String::from_utf8_lossy(t).into_owned();
+    out.info =
+        json!({"id": s.id, "slots": s.slots.len(), "tracks": s.tracks.len(), "tail": s.tail.len()});
+    let tracks: Vec<_> = s.tracks.iter().map(|t| {
+        json!({"chunks": t.chunks.iter().map(|c| json!({"tag": tag(&c.tag), "size": c.payload.len()})).collect::<Vec<_>>()})
+    }).collect();
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".json"),
+        &json!({"format": "sedl", "id": s.id, "name": s.name(), "slots": s.slots, "tracks": tracks,
+                      "tail_len": s.tail.len()}),
+    );
+    for (n, t) in s.tracks.iter().enumerate() {
+        for (k, c) in t.chunks.iter().enumerate() {
+            let tg = super::walk::safe_component(tag(&c.tag).trim());
+            file(
+                ctx,
+                &mut out,
+                ex(o, &format!(".tracks/{n:03}_{k:02}_{tg}.bin")),
+                &c.payload,
+            );
+        }
+    }
+    if !s.tail.is_empty() {
+        file(ctx, &mut out, ex(o, ".tail.bin"), &s.tail);
     }
     Some(out)
 }
@@ -173,7 +340,15 @@ pub fn spotdata(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         &json!({"format": "SDAT-record-pack", "version": s.version, "records": index}),
     );
     for (n, r) in s.records.iter().enumerate() {
-        file(ctx, &mut out, ex(o, &format!(".records/{n:04}_{:04x}_{:04x}.bin", r.id, r.kind)), &r.payload);
+        file(
+            ctx,
+            &mut out,
+            ex(
+                o,
+                &format!(".records/{n:04}_{:04x}_{:04x}.bin", r.id, r.kind),
+            ),
+            &r.payload,
+        );
     }
     Some(out)
 }

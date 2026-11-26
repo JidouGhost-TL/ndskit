@@ -27,9 +27,12 @@ use prelude::*;
 use core::fmt;
 
 pub mod arch;
+pub mod bnxl;
 pub mod catalog;
+pub mod cellref;
 pub mod kaph;
 pub mod rev;
+pub mod smd;
 pub mod soundlist;
 pub mod spotdata;
 pub mod swdl;

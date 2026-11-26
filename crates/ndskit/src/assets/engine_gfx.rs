@@ -6,10 +6,12 @@ use serde_json::json;
 use super::decode::{atlas, ex, file, json_file, png, sheet, verify, Ctx, Outcome};
 use super::pair::Pick;
 use ndskit::engine_gfx::bldt::{self, Bldt, Body, Kind};
+use ndskit::engine_gfx::dst1::Dst1;
 use ndskit::engine_gfx::fnt1::Fnt1;
 use ndskit::engine_gfx::ftex::Ftex;
 use ndskit::engine_gfx::gif::Gif;
 use ndskit::engine_gfx::grph::Grph;
+use ndskit::engine_gfx::nfid::Nfid;
 use ndskit::engine_gfx::ngr1::Ngr1;
 use ndskit::engine_gfx::nimg::{Nimg, Pixels};
 use ndskit::engine_gfx::ntex::Ntex;
@@ -30,6 +32,8 @@ pub fn claims(sig: &str, data: &[u8]) -> bool {
         "PIFF" => true,
         "NGR1" => Ngr1::parse(data).is_ok(),
         "FNT1" => Fnt1::parse(data).is_ok(),
+        "DST1" => Dst1::probe(data),
+        "NFID" => Nfid::probe(data),
         // Onyx HSEM objects are claimed first (see decode); the rest may be this mesh.
         "HSEM" => ndskit::engine_gfx::colmesh::CollisionMesh::probe(data),
         _ => false,
@@ -49,6 +53,8 @@ pub fn decode(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
         "PIFF" => piff(ctx, i, data),
         "NGR1" => ngr1(ctx, i, data),
         "FNT1" => fnt1(ctx, i, data),
+        "DST1" => dst1(ctx, i, data),
+        "NFID" => nfid(ctx, i, data),
         "HSEM" => colmesh(ctx, i, data),
         _ => unreachable!("claims() admits only the signatures handled here"),
     }
@@ -97,6 +103,51 @@ fn ngr1(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         Some(img) => png(ctx, &mut out, ex(&ctx.objs[i], ".png"), &img),
         None => out.info["pixels"] = json!(format!("mode {} layout not rendered", f.mode())),
     }
+    out
+}
+
+fn dst1(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-engine-gfx");
+    let f = match Dst1::parse(data) {
+        Ok(f) => f,
+        Err(e) => {
+            out.errors.push(format!("DST1: {e}"));
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, f.to_bytes().map_err(|e| e.to_string()));
+    out.info = json!({"format": ndskit::engine_gfx::texel::gx_name(f.format as u8), "width": f.width,
+                      "height": f.height, "colors": f.colors()});
+    match f.to_image() {
+        Ok(img) => png(ctx, &mut out, ex(&ctx.objs[i], ".png"), &img),
+        Err(e) => out.errors.push(format!("DST1: {e}")),
+    }
+    out
+}
+
+fn nfid(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-engine-gfx");
+    let f = match Nfid::parse(data) {
+        Ok(f) => f,
+        Err(e) => {
+            out.errors.push(format!("NFID: {e}"));
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(f.to_bytes()));
+    let desc = f.description();
+    out.info = json!({"glyphs": f.glyphs.len(), "metric": f.metric, "description": desc.is_some()});
+    let glyphs: Vec<_> = f
+        .glyphs
+        .iter()
+        .map(|g| json!({"code": g.code, "values": g.values}))
+        .collect();
+    json_file(
+        ctx,
+        &mut out,
+        ex(&ctx.objs[i], ".json"),
+        &json!({"format": "NFID", "metric": f.metric, "description": desc, "glyphs": glyphs}),
+    );
     out
 }
 

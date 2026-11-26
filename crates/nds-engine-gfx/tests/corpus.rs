@@ -4,7 +4,7 @@
 //! One key per format: `gif`, `engine-nimg`, `engine-rgca`, `engine-ntex`, `engine-ftex`,
 //! `engine-vchr`, `engine-vpal`, `engine-vscr`, `engine-grph`, `engine-bldt` (the body
 //! kind comes from `args.ext`, the extension the file shipped with), `engine-piff`,
-//! `engine-ngr1`, `engine-fnt1` and `engine-collision-mesh`.
+//! `engine-ngr1`, `engine-fnt1`, `engine-collision-mesh`, `engine-dst1` and `engine-nfid`.
 //! Each digest records the parsed fields, whether the file writes back byte-identically
 //! and hashes of the decoded output. Images that need a partner file are drawn with a
 //! grey ramp here.
@@ -717,4 +717,81 @@ impl Digest for CollisionMeshSubject {
 #[test]
 fn engine_collision_mesh_matches_spec() {
     formatkit_corpus_test::run_dir("engine-collision-mesh", &CollisionMeshSubject);
+}
+
+/// `engine-dst1`: one `DST1` texture per sample: format, canvas, palette size,
+/// byte-identical write and the rendered pixels.
+struct Dst1Subject;
+
+impl Digest for Dst1Subject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_gfx::dst1::Dst1;
+        let f = Dst1::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let written = f.to_bytes().map_err(|e| malformed("write", e))?;
+        let roundtrip_ok = roundtrip(bytes, &written, &mut coverage);
+        coverage.insert(format!("format:{}", gx_name(f.format as u8)));
+        coverage.insert(format!("flags:{}", f.flags));
+        let img = f.to_image().map_err(|e| malformed("render", e))?;
+        with_file_hash(
+            json!({
+                "coverage": coverage, "roundtrip_ok": roundtrip_ok, "format": f.format,
+                "width": f.width, "height": f.height, "colors": f.colors(),
+                "tail": f.tail.len(), "image": img_hash(&img),
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_dst1_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-dst1", &Dst1Subject);
+}
+
+/// `engine-nfid`: one `NFID` glyph-metrics file per sample: glyph count, metric, a hash
+/// of the records, the description and byte-identical write.
+struct NfidSubject;
+
+impl Digest for NfidSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_gfx::nfid::Nfid;
+        let f = Nfid::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let roundtrip_ok = roundtrip(bytes, &f.to_bytes(), &mut coverage);
+        let desc = f.description();
+        coverage.insert(
+            match (&desc, f.tail.is_empty()) {
+                (Some(_), _) => "tail:fdsc",
+                (None, true) => "tail:none",
+                (None, false) => "tail:other",
+            }
+            .into(),
+        );
+        if f.size_words[0] == 0xDEAD_BEEF {
+            coverage.insert("sizes:placeholder".into());
+        }
+        let recs: Vec<u8> = f
+            .glyphs
+            .iter()
+            .flat_map(|g| {
+                g.code
+                    .to_le_bytes()
+                    .into_iter()
+                    .chain(g.values.iter().flat_map(|v| v.to_le_bytes()))
+            })
+            .collect();
+        with_file_hash(
+            json!({
+                "coverage": coverage, "roundtrip_ok": roundtrip_ok, "glyphs": f.glyphs.len(),
+                "metric": f.metric, "records_hash": hash_bytes(&recs), "description": desc,
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_nfid_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-nfid", &NfidSubject);
 }

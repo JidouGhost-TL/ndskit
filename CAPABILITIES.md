@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 128 | 122 | 6 | 0 |
+| all | 134 | 128 | 6 | 0 |
 
 ## rom
 
@@ -60,6 +60,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `gfx.btx0` | nds-g3d | parse, decode, reproduce | 2 | `BTX0` | `g3d-btx0` | NITRO-System G3D texture files (.nsbtx): every texture format and texture/palette pairing decoded to RGBA. |
 | `gfx.bxml` | nds-g2d-legacy | parse, reproduce | 2 | `BXML` | `legacy-framed` | BXML NITRO-framed 2D files with no official layout; blocks are kept opaque. |
 | `gfx.dsft` | nds-g2d-legacy | parse, reproduce | 2 | `DSFT` | `legacy-framed` | DSFT NITRO-framed 2D files with a longer header whose block sizes do not chain; the body is kept as opaque bytes. |
+| `gfx.dst1` | nds-engine-gfx | parse, decode, reproduce, author | 2 | `DST1` | `engine-dst1` | Engine DST1 paletted GX texture (layout from the engine's texture loader): format, canvas and palette count, BGR555 palette and linear GX texels (A3I5, 4/16/256-color, A5I3) rendered to RGBA, kept byte-identical and buildable from its fields. |
 | `gfx.framed-grph` | nds-g2d-legacy | parse, reproduce | 2 | `GRPH` | `legacy-framed` | GRPH NITRO-framed 2D files with no official layout; blocks are kept opaque. |
 | `gfx.ftex` | nds-engine-gfx | parse, decode, reproduce | 2 | `FTEX` | `engine-ftex` | Engine FTEX texture or texture archive sharing the signature: zlib- or SDK LZ77-wrapped bodies decoded to RGBA, with an external palette file when the texture has none, kept byte-identical. |
 | `gfx.gif` | nds-engine-gfx | parse, decode, reproduce | 2 | `GIF8` | `gif` | GIF87a/89a: color tables, extensions and chunked LZW image data kept byte-identical, frames LZW-decoded and composed to RGBA under the graphic-control disposal rules. |
@@ -133,6 +134,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | id | crate | capabilities | tier | signatures | corpus keys | notes |
 |---|---|---|---:|---|---|---|
 | `font.fnt1` | nds-engine-gfx | parse, decode, reproduce | 2 | `FNT1` | `engine-fnt1` | Engine FNT1 bitmap font (layout from the engine's font loader): one byte-per-pixel glyph strip, 12-byte glyph records ending in 0x0D, BGR555 palette; strip rendered to RGBA and glyph metrics to JSON, kept byte-identical. |
+| `font.nfid` | nds-engine-gfx | parse, decode, reproduce, author | 2 | `NFID` | `engine-nfid` | Engine NFID font glyph metrics (layout from the engine's font-metrics reader): FHDR glyph count and metric, FSYM 30-byte glyph records (u16 code, seven u32 values), optional FDSC description; metrics to JSON, kept byte-identical and buildable from a glyph list. |
 | `font.nftr` | nds-font | parse, decode, reproduce, edit | 2 | `NFTR` | `nitro-nftr` | NITRO-System NFTR font: glyph bitmaps (1 to 8 bpp), width and code-map blocks over resource versions 0.1 through 1.2, decoded to a PNG glyph sheet, BDF and JSON metrics, and edited by replacing glyph pixels. |
 
 ## audio
@@ -145,6 +147,8 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `audio.sad` | nds-sad | parse, decode, reproduce | 2 | `sadl` | `sad-stream` | Engine sadl-signature stream audio (.sad, unrelated to the NITRO-Composer .sadl label files): header fields decoded to JSON, the IMA-ADPCM and half-rate IMA-ADPCM codecs decoded to PCM and WAV, kept byte-identical. |
 | `audio.sbnk` | nds-snd | parse, decode, reproduce | 2 | `SBNK` | `snd-sbnk` | NITRO-Composer SBNK instrument bank: PCM, PSG, noise, drum-set and key-split instrument records decoded to JSON. |
 | `audio.sdat` | nds-snd | parse, decode, reproduce, edit | 2 | `SDAT` | `snd-sdat` | NITRO-Composer SDAT sound archive: SYMB/INFO/FAT/FILE sections decoded to JSON, members looked up by name, replaced and the archive repacked with aligned or explicit file layout. |
+| `audio.sedl` | nds-engine-archive | parse, reproduce, author | 2 | `sedl` | `engine-sedl` | Engine sedl sound-effect sequences (layout from the engine's sequence loader, offset-table variant): header, u16 track offset table, per-track 0x30-byte header and trk chunk stream to 'eoc ', packed sound files after the declared size kept as a tail; payloads opaque, kept byte-identical and rebuilt with recomputed offsets. |
+| `audio.smdl` | nds-engine-archive | parse, reproduce, author | 2 | `smdl` | `engine-smdl` | Engine smdl song (layout from the engine's song loader and track collector): header (version 0x0415, id, name), the song chunk and the trk/bnkl chunk stream to 'eoc ', padding kept as stored; payloads opaque, kept byte-identical and buildable from a chunk list. |
 | `audio.snd-sequence-render` | nitro-snd | parse, decode | 1 |  | `snd-synth-render` | SSEQ/SSAR sequences played through a port of the retail ARM7 NitroSDK SND driver (NitroSDK 2.x and 3.x+/TwlSDK generations, detected from the ARM7 module) and the DS sound-hardware model, written as WAV: the per-tick sound-register state is byte-exact against the retail drivers; the PCM mix is modelled from the NITRO Programming Manual, not verified against hardware. |
 | `audio.ssar` | nds-snd | parse, decode, reproduce, edit | 2 | `SSAR` | `snd-ssar` | NITRO-Composer SSAR sequence archive: per-entry playback parameters over one shared command stream, each sequence decoded and exported as a Standard MIDI File, items edited and relaid out. |
 | `audio.sseq` | nds-snd | parse, decode, reproduce, edit | 2 | `SSEQ` | `snd-sseq` | NITRO-Composer SSEQ binary sequence: the command stream decoded and exported as a Standard MIDI File, items edited and relaid out. |
@@ -195,6 +199,8 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | id | crate | capabilities | tier | signatures | corpus keys | notes |
 |---|---|---|---:|---|---|---|
+| `data.cell-manifest` | nds-engine-archive | parse, reproduce, author | 2 | `CELL` | `engine-cellref` | Engine CELL sprite manifest (layout from the engine's .cel loader): flags word and the NUL-terminated character and palette file names the cell bank is drawn with; kept byte-identical and buildable from the names. |
+| `data.layout-tables` | nds-engine-archive | parse, reproduce, author | 2 | `JNCL` `JNBL` `JNLL` | `engine-bnxl` | Screen-layout cell, blend and label tables (.bncl/.bnbl/.bnll; layout from the layout loaders and record accessors in two engines): u16 record count and 8-, 6- or 12/16-byte records, the 12-byte label records' UTF-16 string pool decoded; kept byte-identical and buildable from records. |
 | `data.nitro-framing` | nds-nitro | parse, reproduce, author | 1 |  |  | Common NITRO-System binary file framing (16-byte file header and data blocks) shared by graphics, 3D, sound and archive formats, with opt-in block-offset-table and lenient-size variants, written back byte-identically or built fresh from blocks. |
 | `data.sadl` | nds-media | parse, decode, reproduce | 2 |  | `media-labels` | NITRO-Composer sound/sequence archive label text file (.sadl/.sbdl, unrelated to the engine sadl-signature stream audio): #define constant lines decoded to JSON, kept byte-identical including line endings. |
 | `data.sdat-record-pack` | nds-engine-archive | parse, reproduce, author | 2 | `SDAT` | `engine-sdat-record-pack` | Engine record pack signed SDAT without a NITRO-System header (corpus-derived): id/kind/offset index, zero padding and self-sized records kept byte-identical and buildable from a record list; payloads stay opaque. |
