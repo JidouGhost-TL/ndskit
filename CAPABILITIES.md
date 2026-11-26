@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 134 | 128 | 6 | 0 |
+| all | 136 | 130 | 6 | 0 |
 
 ## rom
 
@@ -61,6 +61,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `gfx.bxml` | nds-g2d-legacy | parse, reproduce | 2 | `BXML` | `legacy-framed` | BXML NITRO-framed 2D files with no official layout; blocks are kept opaque. |
 | `gfx.dsft` | nds-g2d-legacy | parse, reproduce | 2 | `DSFT` | `legacy-framed` | DSFT NITRO-framed 2D files with a longer header whose block sizes do not chain; the body is kept as opaque bytes. |
 | `gfx.dst1` | nds-engine-gfx | parse, decode, reproduce, author | 2 | `DST1` | `engine-dst1` | Engine DST1 paletted GX texture (layout from the engine's texture loader): format, canvas and palette count, BGR555 palette and linear GX texels (A3I5, 4/16/256-color, A5I3) rendered to RGBA, kept byte-identical and buildable from its fields. |
+| `gfx.flap` | nds-engine-gfx | parse, decode, reproduce, author | 2 | `FLAP` | `engine-flap` | Engine FLAP 8-bit plane (filed by magic by the engine's resource dispatcher): canvas, one stored u32 and one byte per pixel padded to 4, drawn as grey levels; kept byte-identical and buildable from its fields. |
 | `gfx.framed-grph` | nds-g2d-legacy | parse, reproduce | 2 | `GRPH` | `legacy-framed` | GRPH NITRO-framed 2D files with no official layout; blocks are kept opaque. |
 | `gfx.ftex` | nds-engine-gfx | parse, decode, reproduce | 2 | `FTEX` | `engine-ftex` | Engine FTEX texture or texture archive sharing the signature: zlib- or SDK LZ77-wrapped bodies decoded to RGBA, with an external palette file when the texture has none, kept byte-identical. |
 | `gfx.gif` | nds-engine-gfx | parse, decode, reproduce | 2 | `GIF8` | `gif` | GIF87a/89a: color tables, extensions and chunked LZW image data kept byte-identical, frames LZW-decoded and composed to RGBA under the graphic-control disposal rules. |
@@ -94,6 +95,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `gfx.nttx` | nds-g2d-legacy | parse, reproduce | 2 | `NTTX` | `legacy-framed` | NTTX (.5tx) NITRO-framed 2D files with no official layout; blocks are kept opaque. |
 | `gfx.piff` | nds-engine-gfx | parse, decode, reproduce | 2 | `PIFF` | `engine-piff` | Engine PIFF relocatable resource container: RBHH sections, PACK/PKDB/PKDW/PKDL block-compressed chunks, RELC relocations and hashed GLOB symbols, loaded and its embedded textures and sprite frames decoded to RGBA, kept byte-identical. |
 | `gfx.pmb` | nds-onyx | parse, decode, reproduce | 2 | ` PMB` | `onyx-bmp` | Engine `BMP` 2D bitmap objects (stored `" PMB"`): 8-bit palette-index pixels, decoded to their raw index bytes; the layout is corpus-inferred. |
+| `gfx.rcsp` | nds-engine-gfx | parse, decode, reproduce, author | 2 | `RCSP` | `engine-pscr` | Engine RCSP bitmap (.PSCR; header from the engine's bitmap constructor and resource dispatcher): canvas, mode and pixel byte count, one- or two-byte pixels padded to 4; BGR555 pixels rendered with bit-15 opacity, one-byte pixels as grey levels; kept byte-identical and buildable from its fields. |
 | `gfx.rgca` | nds-engine-gfx | parse, decode, reproduce | 2 | `RGCA` | `engine-rgca` | Engine RGCA character file: NITRO-framed 1D/2D character mapping at 4bpp/8bpp, decoded to an RGBA character sheet and kept byte-identical. |
 | `gfx.se3b` | nds-g2d-legacy | parse, reproduce | 2 | `SE3B` | `legacy-framed` | SE3B NITRO-framed 2D files with a longer header whose block sizes do not chain; the body is kept as opaque bytes. |
 | `gfx.slbt` | nds-onyx | parse, decode, reproduce | 2 | `SLBT` | `onyx-tbls` | Engine `SLBT` 2D tile bank objects, plain or LZ77-compressed, decoded to raw tile bytes; the layout is corpus-inferred. |

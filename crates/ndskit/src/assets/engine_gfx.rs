@@ -16,6 +16,7 @@ use ndskit::engine_gfx::ngr1::Ngr1;
 use ndskit::engine_gfx::nimg::{Nimg, Pixels};
 use ndskit::engine_gfx::ntex::Ntex;
 use ndskit::engine_gfx::piff::Piff;
+use ndskit::engine_gfx::pscr::{Flap, Rcsp};
 use ndskit::engine_gfx::rgca::Rgca;
 use ndskit::engine_gfx::vchr::{Vchr, Vpal, Vscr};
 use ndskit::g2d::CharacterData;
@@ -34,6 +35,8 @@ pub fn claims(sig: &str, data: &[u8]) -> bool {
         "FNT1" => Fnt1::parse(data).is_ok(),
         "DST1" => Dst1::probe(data),
         "NFID" => Nfid::probe(data),
+        "RCSP" => Rcsp::parse(data).is_ok(),
+        "FLAP" => Flap::parse(data).is_ok(),
         // Onyx HSEM objects are claimed first (see decode); the rest may be this mesh.
         "HSEM" => ndskit::engine_gfx::colmesh::CollisionMesh::probe(data),
         _ => false,
@@ -55,6 +58,7 @@ pub fn decode(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
         "FNT1" => fnt1(ctx, i, data),
         "DST1" => dst1(ctx, i, data),
         "NFID" => nfid(ctx, i, data),
+        "RCSP" | "FLAP" => pscr(ctx, i, data, sig),
         "HSEM" => colmesh(ctx, i, data),
         _ => unreachable!("claims() admits only the signatures handled here"),
     }
@@ -148,6 +152,23 @@ fn nfid(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         ex(&ctx.objs[i], ".json"),
         &json!({"format": "NFID", "metric": f.metric, "description": desc, "glyphs": glyphs}),
     );
+    out
+}
+
+fn pscr(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
+    let mut out = Outcome::new("nds-engine-gfx");
+    let img = if sig == "RCSP" {
+        let f = Rcsp::parse(data).expect("checked by claims");
+        verify(&mut out, ctx, data, f.to_bytes().map_err(|e| e.to_string()));
+        out.info = json!({"width": f.width, "height": f.height, "mode": f.mode, "aux": f.aux});
+        f.to_image()
+    } else {
+        let f = Flap::parse(data).expect("checked by claims");
+        verify(&mut out, ctx, data, f.to_bytes().map_err(|e| e.to_string()));
+        out.info = json!({"width": f.width, "height": f.height, "value": f.value});
+        f.to_image()
+    };
+    png(ctx, &mut out, ex(&ctx.objs[i], ".png"), &img);
     out
 }
 

@@ -1075,6 +1075,25 @@
     {
       "capabilities": [
         "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-flap"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.flap",
+      "notes": "Engine FLAP 8-bit plane (filed by magic by the engine's resource dispatcher): canvas, one stored u32 and one byte per pixel padded to 4, drawn as grey levels; kept byte-identical and buildable from its fields.",
+      "signatures": [
+        "FLAP"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
         "reproduce"
       ],
       "category": "gfx",
@@ -1657,6 +1676,25 @@
       "notes": "Engine `BMP` 2D bitmap objects (stored `\" PMB\"`): 8-bit palette-index pixels, decoded to their raw index bytes; the layout is corpus-inferred.",
       "signatures": [
         " PMB"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-pscr"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.rcsp",
+      "notes": "Engine RCSP bitmap (.PSCR; header from the engine's bitmap constructor and resource dispatcher): canvas, mode and pixel byte count, one- or two-byte pixels padded to 4; BGR555 pixels rendered with bit-15 opacity, one-byte pixels as grey levels; kept byte-identical and buildable from its fields.",
+      "signatures": [
+        "RCSP"
       ],
       "tier": 2
     },
@@ -2390,19 +2428,19 @@
   "schema": "formatkit.capabilities.v1",
   "summary": {
     "by_capability": {
-      "author": 55,
-      "decode": 95,
+      "author": 57,
+      "decode": 97,
       "edit": 24,
-      "parse": 131,
-      "reproduce": 122
+      "parse": 133,
+      "reproduce": 124
     },
     "by_tier": {
       "0": 0,
       "1": 6,
-      "2": 128,
+      "2": 130,
       "3": 0
     },
-    "formats": 134
+    "formats": 136
   },
   "tool": "ndskit",
   "verified_patches": [

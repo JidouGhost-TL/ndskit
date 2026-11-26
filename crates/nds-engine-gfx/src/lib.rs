@@ -43,6 +43,7 @@ pub mod ngr1;
 pub mod nimg;
 pub mod ntex;
 pub mod piff;
+pub mod pscr;
 mod rd;
 pub mod rgca;
 #[doc(hidden)]

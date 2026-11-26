@@ -4,7 +4,7 @@
 //! One key per format: `gif`, `engine-nimg`, `engine-rgca`, `engine-ntex`, `engine-ftex`,
 //! `engine-vchr`, `engine-vpal`, `engine-vscr`, `engine-grph`, `engine-bldt` (the body
 //! kind comes from `args.ext`, the extension the file shipped with), `engine-piff`,
-//! `engine-ngr1`, `engine-fnt1`, `engine-collision-mesh`, `engine-dst1` and `engine-nfid`.
+//! `engine-ngr1`, `engine-fnt1`, `engine-collision-mesh`, `engine-dst1`, `engine-nfid`, `engine-pscr` and `engine-flap`.
 //! Each digest records the parsed fields, whether the file writes back byte-identically
 //! and hashes of the decoded output. Images that need a partner file are drawn with a
 //! grey ramp here.
@@ -794,4 +794,55 @@ impl Digest for NfidSubject {
 #[test]
 fn engine_nfid_matches_spec() {
     formatkit_corpus_test::run_dir("engine-nfid", &NfidSubject);
+}
+
+/// `engine-pscr` / `engine-flap`: one `RCSP` or `FLAP` file per sample: canvas, mode or
+/// stored value, pad length, byte-identical write and the drawn pixels.
+struct PscrSubject;
+
+impl Digest for PscrSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_gfx::pscr::{Flap, Rcsp};
+        let mut coverage = BTreeSet::new();
+        let v = if bytes.starts_with(b"RCSP") {
+            let f = Rcsp::parse(bytes).map_err(|e| malformed("parse", e))?;
+            let w = f.to_bytes().map_err(|e| malformed("write", e))?;
+            let ok = roundtrip(bytes, &w, &mut coverage);
+            coverage.insert(format!("mode:{}", f.mode));
+            coverage.insert(format!("pad:{}", f.pad.len()));
+            json!({"width": f.width, "height": f.height, "mode": f.mode, "aux": f.aux,
+                   "pad": f.pad.len(), "roundtrip_ok": ok, "image": img_hash(&f.to_image())})
+        } else {
+            let f = Flap::parse(bytes).map_err(|e| malformed("parse", e))?;
+            let w = f.to_bytes().map_err(|e| malformed("write", e))?;
+            let ok = roundtrip(bytes, &w, &mut coverage);
+            let n = u32::from(f.width) * u32::from(f.height);
+            coverage.insert(
+                if f.value == n {
+                    "value:pixels"
+                } else if f.value == 2 * n {
+                    "value:2x"
+                } else {
+                    "value:other"
+                }
+                .into(),
+            );
+            coverage.insert(format!("pad:{}", f.pad.len()));
+            json!({"width": f.width, "height": f.height, "value": f.value, "pad": f.pad.len(),
+                   "roundtrip_ok": ok, "image": img_hash(&f.to_image())})
+        };
+        let mut v = v;
+        v["coverage"] = json!(coverage);
+        with_file_hash(v, bytes)
+    }
+}
+
+#[test]
+fn engine_pscr_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-pscr", &PscrSubject);
+}
+
+#[test]
+fn engine_flap_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-flap", &PscrSubject);
 }
