@@ -185,47 +185,34 @@ fn pack_from(dir: &Path, level: Level, jobs: usize) -> Result<(Vec<u8>, PackStat
     Ok((image, p.stats, timing))
 }
 
-fn jobs_of(rest: &[String]) -> usize {
-    rest.iter()
-        .position(|a| a == "--jobs")
-        .and_then(|i| rest.get(i + 1))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(1)
-                .min(4)
-        })
+/// Default worker count: the available parallelism, at most 4.
+pub fn default_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(4)
 }
 
-pub fn unpack_all(rom: &str, dir: &str) -> Result<(), String> {
+/// Take `rom` apart into `dir` (`manifest.json` and `parts/`); the report is the
+/// statistics block.
+pub fn unpack_all(rom: &str, dir: &str) -> Result<crate::Report, String> {
     let image = std::fs::read(rom).map_err(|e| format!("{rom}: {e}"))?;
     let stats = unpack_into(&image, Path::new(dir))?;
-    crate::emit(&format!(
-        "{}\n",
-        serde_json::to_string_pretty(&stats).unwrap_or_default()
-    ))
+    Ok(crate::Report::pretty(stats))
 }
 
-pub fn pack_all(dir: &str, out: &str, rest: &[String]) -> Result<(), String> {
-    let level = match rest
-        .iter()
-        .position(|a| a == "--level")
-        .and_then(|i| rest.get(i + 1))
-    {
-        None => Level::One,
-        Some(l) if l == "1" => Level::One,
-        Some(l) if l == "2" => Level::Two,
-        Some(l) => return Err(format!("--level {l}: must be 1 or 2")),
+/// Build an image from an `unpack_all` directory at `level` (1 or 2) and write it to `out`.
+pub fn pack_all(dir: &str, out: &str, level: u8, jobs: usize) -> Result<crate::Report, String> {
+    let level = match level {
+        1 => Level::One,
+        2 => Level::Two,
+        l => return Err(format!("--level {l}: must be 1 or 2")),
     };
-    let (image, stats, timing) = pack_from(Path::new(dir), level, jobs_of(rest))?;
+    let (image, stats, timing) = pack_from(Path::new(dir), level, jobs)?;
     std::fs::write(out, &image).map_err(|e| format!("{out}: {e}"))?;
     let summary = json!({"level": if level == Level::One {1} else {2}, "sha256": sha256(&image),
         "bytes": image.len(), "timing": timing, "stats": stats_json(&stats, level)});
-    crate::emit(&format!(
-        "{}\n",
-        serde_json::to_string_pretty(&summary).unwrap_or_default()
-    ))
+    Ok(crate::Report::pretty(summary))
 }
 
 fn stats_json(s: &PackStats, level: Level) -> Value {
@@ -320,14 +307,16 @@ fn compare(
     v
 }
 
-pub fn rebuild(rom: &str, dir: &str, rest: &[String]) -> Result<(), String> {
-    let jobs = jobs_of(rest);
-    let keep = rest.iter().any(|a| a == "--keep");
-    let log = rest
-        .iter()
-        .position(|a| a == "--log")
-        .and_then(|i| rest.get(i + 1))
-        .cloned();
+/// Unpack `rom` into `dir`, pack it at both levels and compare each with the input. The
+/// report's JSON is the log (also written to `log`); a failed step is the report's
+/// failure, after the summary line.
+pub fn rebuild(
+    rom: &str,
+    dir: &str,
+    log: Option<&str>,
+    jobs: usize,
+    keep: bool,
+) -> Result<crate::Report, String> {
     let t0 = Instant::now();
     let image = std::fs::read(rom).map_err(|e| format!("{rom}: {e}"))?;
     let h = ndskit::rom::Header::parse(&image).map_err(|e| format!("{rom}: {e}"))?;
@@ -372,11 +361,11 @@ pub fn rebuild(rom: &str, dir: &str, rest: &[String]) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
     if let Some(l) = log {
-        std::fs::write(&l, &text).map_err(|e| format!("{l}: {e}"))?;
+        std::fs::write(l, &text).map_err(|e| format!("{l}: {e}"))?;
     }
     let l1 = doc["level1"]["identical"].as_bool();
     let l2 = doc["level2"]["identical"].as_bool();
-    crate::emit(&format!(
+    let line = format!(
         "{}: level 1 {}, level 2 {} ({:.1}s)\n",
         doc["release_key"].as_str().unwrap_or(""),
         match l1 {
@@ -390,6 +379,8 @@ pub fn rebuild(rom: &str, dir: &str, rest: &[String]) -> Result<(), String> {
             None => "failed",
         },
         doc["total_sec"].as_f64().unwrap_or(0.0)
-    ))?;
-    res
+    );
+    let mut report = crate::Report::new(line, doc);
+    report.failure = res.err();
+    Ok(report)
 }

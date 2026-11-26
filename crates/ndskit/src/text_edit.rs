@@ -487,30 +487,20 @@ fn coverage(fonts: &[(String, Font)], text: &str) -> Vec<Value> {
 
 // ---------------------------------------------------------------- commands
 
-pub fn run(args: &[String]) -> R<()> {
-    let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    match a.as_slice() {
-        ["show", rom, path, rest @ ..] => show(rom, path, rest.first().copied().unwrap_or("auto")),
-        ["glyphs", rom, font, text] => {
-            let image = std::fs::read(rom).map_err(err(rom))?;
-            let fs = FileSystem::parse(&image).map_err(err(rom))?;
-            let f = load_font(&image, &fs, font)?;
-            crate::emit(&format!(
-                "{}\n",
-                serde_json::to_string_pretty(&coverage(&[(font.to_string(), f)], text))
-                    .unwrap_or_default()
-            ))
-        }
-        ["patch", rom, out, plan, rest @ ..] => patch(rom, out, plan, rest),
-        _ => Err(
-            "usage: ndskit text show <rom> <path> [container] | glyphs <rom> <font> <text> | \
-                  patch <rom> <out.nds> <plan.json> [--report r.json] [--allow-missing-glyphs]"
-                .into(),
-        ),
-    }
+/// The characters of `text` that the NFTR font at `font` (an FNT path in `rom`) cannot
+/// draw; the report's JSON is the coverage rows.
+pub fn glyphs(rom: &str, font: &str, text: &str) -> R<crate::Report> {
+    let image = std::fs::read(rom).map_err(err(rom))?;
+    let fs = FileSystem::parse(&image).map_err(err(rom))?;
+    let f = load_font(&image, &fs, font)?;
+    Ok(crate::Report::pretty(json!(coverage(
+        &[(font.to_string(), f)],
+        text
+    ))))
 }
 
-fn show(rom: &str, path: &str, hint: &str) -> R<()> {
+/// The strings of one text resource with the keys `patch` uses.
+pub fn show(rom: &str, path: &str, hint: &str) -> R<crate::Report> {
     let image = std::fs::read(rom).map_err(err(rom))?;
     let fs = FileSystem::parse(&image).map_err(err(rom))?;
     let r = read_resource(&image, &fs, path, hint, "auto")?;
@@ -525,19 +515,27 @@ fn show(rom: &str, path: &str, hint: &str) -> R<()> {
         r.container.kind(),
         names.join(" > ")
     ));
+    let mut rows = Vec::new();
     for (k, m) in r.container.entries()? {
-        out.push_str(&format!("{k}\t{}\n", m.to_escaped().replace('\n', "\\n")));
+        let escaped = m.to_escaped();
+        out.push_str(&format!("{k}\t{}\n", escaped.replace('\n', "\\n")));
+        rows.push(json!({"key": k, "text": escaped}));
     }
-    crate::emit(&out)
+    let doc =
+        json!({"path": path, "container": r.container.kind(), "layers": names, "entries": rows});
+    Ok(crate::Report::new(out, doc))
 }
 
-fn patch(rom: &str, out_path: &str, plan_path: &str, rest: &[&str]) -> R<()> {
-    let allow_missing = rest.contains(&"--allow-missing-glyphs");
-    let report_path = rest
-        .iter()
-        .position(|&x| x == "--report")
-        .and_then(|i| rest.get(i + 1))
-        .copied();
+/// Apply the plan at `plan_path` to `rom`, write the image to `out_path` and prove every
+/// edit by re-extracting it. The report's JSON is the patch report (also written to
+/// `report_path`, in which case the report has no text).
+pub fn patch(
+    rom: &str,
+    out_path: &str,
+    plan_path: &str,
+    report_path: Option<&str>,
+    allow_missing: bool,
+) -> R<crate::Report> {
     let image = std::fs::read(rom).map_err(err(rom))?;
     let fs = FileSystem::parse(&image).map_err(err(rom))?;
     let plan: Value = serde_json::from_slice(&std::fs::read(plan_path).map_err(err(plan_path))?)
@@ -617,8 +615,9 @@ fn patch(rom: &str, out_path: &str, plan_path: &str, rest: &[&str]) -> R<()> {
             .flatten()
             .map(|r| r.report.clone())
             .collect::<Vec<_>>());
-        write_report(&report, report_path)?;
-        return Err(format!("refusing to build: {}", blocked.join("; ")));
+        let mut r = finish(report, report_path)?;
+        r.failure = Some(format!("refusing to build: {}", blocked.join("; ")));
+        return Ok(r);
     }
 
     // 2. Re-insert through every layer and rebuild the image.
@@ -688,18 +687,21 @@ fn patch(rom: &str, out_path: &str, plan_path: &str, rest: &[&str]) -> R<()> {
     if !blocked.is_empty() {
         report["blocked_but_allowed"] = json!(blocked);
     }
-    write_report(&report, report_path)?;
+    let mut r = finish(report, report_path)?;
     if !all_ok {
-        return Err("reparse of the written image does not match the plan".into());
+        r.failure = Some("reparse of the written image does not match the plan".into());
     }
-    Ok(())
+    Ok(r)
 }
 
-fn write_report(report: &Value, path: Option<&str>) -> R<()> {
-    let s = serde_json::to_string_pretty(report).unwrap_or_default() + "\n";
+fn finish(report: Value, path: Option<&str>) -> R<crate::Report> {
+    let s = serde_json::to_string_pretty(&report).unwrap_or_default() + "\n";
     match path {
-        Some(p) => std::fs::write(p, s).map_err(err(p)),
-        None => crate::emit(&s),
+        Some(p) => {
+            std::fs::write(p, s).map_err(err(p))?;
+            Ok(crate::Report::new(String::new(), report))
+        }
+        None => Ok(crate::Report::new(s, report)),
     }
 }
 

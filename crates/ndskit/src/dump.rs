@@ -1,4 +1,4 @@
-//! `ndskit dump-static`: the static research layer for one cartridge image.
+//! `ndskit rom static` (`dump-static`): the static research layer for one cartridge image.
 //!
 //! Writes `header.json`, `files.jsonl`, `overlays.json` and `manifest.json` into an output
 //! directory. Overlay records follow `FSOverlayInfo` (NitroSDK 3.0 `include/nitro/fs/overlay.h`);
@@ -128,14 +128,15 @@ fn write(out: &Path, name: &str, text: &str) -> Result<(), String> {
     std::fs::write(out.join(name), text).map_err(|e| format!("{}: {e}", out.join(name).display()))
 }
 
-pub fn dump_static(rom: &str, out_dir: &str) -> Result<(), String> {
+/// Write the static layer of `rom` into `out_dir`; the report's JSON is the manifest.
+pub fn dump_static(rom: &str, out_dir: &str) -> Result<crate::Report, String> {
     let image = std::fs::read(rom).map_err(|e| format!("{rom}: {e}"))?;
     let out = Path::new(out_dir);
     std::fs::create_dir_all(out).map_err(|e| format!("{out_dir}: {e}"))?;
     let h = Header::parse(&image).map_err(|e| format!("{rom}: {e}"))?;
     let key = release_key(&h, &image);
     // The ARM9 static module may be stored packed (crt0 expands it with the backward codec).
-    let arm9_static = match crate::unpack::arm9_module(&image, &h) {
+    let arm9_static = match crate::code::arm9_module(&image, &h) {
         Ok(m) => json!({"compressed": m.compressed, "decoded_size": m.bytes.len(),
             "module_params_offset": m.module_params.map(|p| p.offset)}),
         Err(e) => json!({"compressed": true, "decode_error": e}),
@@ -195,5 +196,5 @@ pub fn dump_static(rom: &str, out_dir: &str) -> Result<(), String> {
         "manifest.json",
         &serde_json::to_string_pretty(&manifest).unwrap_or_default(),
     )?;
-    Ok(())
+    Ok(crate::Report::new(String::new(), manifest))
 }

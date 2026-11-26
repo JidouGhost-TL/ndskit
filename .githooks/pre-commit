@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Privacy leak gates: the clean-room scan runs over exactly what is being committed (a
+# snapshot of the index, so local-only AGENTS.md, work/ and internal-docs/ are not
+# scanned); the private-path gate runs over the repository's tracked files.
+# Enable with: git config core.hooksPath .githooks
+# Needs the gametl tooling (set GAMETL_DIR, or keep a gametl checkout next to this
+# repository); without it the hook warns and lets the commit through.
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+gametl=${GAMETL_DIR:-$root/../gametl}
+if [[ ! -d $gametl/gametl ]] && ! python3 -c 'import gametl' 2>/dev/null; then
+    echo "pre-commit: gametl not found (set GAMETL_DIR); privacy gates skipped" >&2
+    exit 0
+fi
+export PYTHONPATH="${gametl}${PYTHONPATH:+:$PYTHONPATH}"
+
+snap=$(mktemp -d)
+trap 'rm -rf "$snap"' EXIT
+git checkout-index --all --prefix="$snap/"
+python3 -m gametl.gates cleanroom "$snap" --mode repo
+python3 -m gametl.gates private --root "$root"

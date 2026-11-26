@@ -1,4 +1,4 @@
-//! `ndskit unpack-code`: write the executable modules of one cartridge image as they sit in
+//! `ndskit code unpack` (`unpack-code`): write the executable modules of one cartridge image as they sit in
 //! RAM after loading — the ARM9 static module expanded, every overlay expanded — plus a
 //! `code.json` index (load addresses, sizes, compression), ready for import into a
 //! disassembler.
@@ -71,7 +71,9 @@ fn put(out: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-pub fn unpack_code(rom: &str, out_dir: &str) -> Result<(), String> {
+/// Write the RAM images of every code module of `rom` and `code.json` into `out_dir`; the
+/// report's JSON is `code.json`, and it fails when any overlay did not expand.
+pub fn unpack_code(rom: &str, out_dir: &str) -> Result<crate::Report, String> {
     let image = std::fs::read(rom).map_err(|e| format!("{rom}: {e}"))?;
     let h = Header::parse(&image).map_err(|e| format!("{rom}: {e}"))?;
     let out = Path::new(out_dir);
@@ -121,8 +123,42 @@ pub fn unpack_code(rom: &str, out_dir: &str) -> Result<(), String> {
             .unwrap_or_default()
             .as_bytes(),
     )?;
-    if doc["errors"].as_array().is_some_and(|e| !e.is_empty()) {
-        return Err(format!("{}", doc["errors"]));
-    }
-    Ok(())
+    let failure = doc["errors"]
+        .as_array()
+        .is_some_and(|e| !e.is_empty())
+        .then(|| format!("{}", doc["errors"]));
+    let mut report = crate::Report::new(String::new(), doc);
+    report.failure = failure;
+    Ok(report)
+}
+
+/// Expand overlay `id` of `processor` in `rom` and write its RAM image to `out`.
+pub fn decompress_overlay(
+    rom: &str,
+    id: u32,
+    out: &str,
+    processor: Processor,
+) -> Result<crate::Report, String> {
+    let image = std::fs::read(rom).map_err(|e| format!("{rom}: {e}"))?;
+    let fs = FileSystem::parse(&image).map_err(|e| format!("{rom}: {e}"))?;
+    let ov = fs
+        .overlays(processor)
+        .iter()
+        .find(|o| o.id == id)
+        .ok_or_else(|| format!("no {} overlay {id}", processor.label()))?;
+    let bytes = overlay_image(&fs, &image, ov)?;
+    std::fs::write(out, &bytes).map_err(|e| format!("{out}: {e}"))?;
+    let text = format!(
+        "overlay {id}: {} bytes at 0x{:08x}{}\n",
+        bytes.len(),
+        ov.ram_address,
+        if ov.is_compressed() {
+            " (expanded)"
+        } else {
+            ""
+        }
+    );
+    let doc = json!({"processor": processor.label(), "id": id, "size": bytes.len(),
+        "ram_address": hex(ov.ram_address), "compressed": ov.is_compressed()});
+    Ok(crate::Report::new(text, doc))
 }

@@ -1,5 +1,11 @@
-//! Nintendo DS format toolkit facade: one dependency that re-exports every format crate.
+//! Nintendo DS format toolkit facade: one dependency that re-exports every format crate,
+//! plus the whole-image operations the `ndskit` command line drives (asset export,
+//! rebuild, static layer, code modules, text and save editing, detection and the
+//! capability manifest).
 #![forbid(unsafe_code)]
+
+// The operation modules name the format crates through the facade paths.
+extern crate self as ndskit;
 
 pub use nds_banner as banner;
 pub use nds_compress as compress;
@@ -26,3 +32,43 @@ pub use nds_snd as snd;
 pub use nds_snd_wave as snd_wave;
 pub use nds_texobj as texobj;
 pub use nds_text as text;
+
+pub mod assets;
+pub mod catalog;
+pub mod code;
+pub mod detect;
+pub mod dump;
+pub mod patch_tool;
+pub mod rebuild;
+pub mod rom_tool;
+pub mod save_tool;
+pub mod text_edit;
+
+/// What an operation produced: human text, the same facts as JSON, and — for
+/// operations that finish their output and then judge it (verification, rebuild
+/// comparison, edit proofs) — a failure to report after the output.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Report {
+    pub text: String,
+    pub json: serde_json::Value,
+    pub failure: Option<String>,
+}
+
+impl Report {
+    pub fn new(text: String, json: serde_json::Value) -> Self {
+        Self {
+            text,
+            json,
+            failure: None,
+        }
+    }
+
+    /// A report whose text is its JSON, pretty-printed with a trailing newline.
+    pub fn pretty(json: serde_json::Value) -> Self {
+        let text = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&json).unwrap_or_default()
+        );
+        Self::new(text, json)
+    }
+}

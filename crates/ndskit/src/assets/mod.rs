@@ -37,7 +37,6 @@ use formatkit_core::Image;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-pub const USAGE: &str = "ndskit assets <rom.nds> <outdir> [--verify] [--jobs N] [--png-level 1-10] [--anim-frames] [--raw-all|--no-raw] [--pairing <code-pairs.json>]";
 const SCHEMA: &str = "ndskit.assets/1";
 
 pub struct Opts {
@@ -153,47 +152,21 @@ impl Sink {
     }
 }
 
-fn parse_opts(rest: &[String]) -> Result<Opts, String> {
-    let mut o = Opts {
-        verify: false,
-        jobs: std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-            .min(4),
-        png_level: 9,
-        anim_frames: false,
-        raw: RawPolicy::Derived,
-        keep_written: false,
-        pairing: None,
-    };
-    let mut it = rest.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--verify" => o.verify = true,
-            "--anim-frames" => o.anim_frames = true,
-            "--raw-all" => o.raw = RawPolicy::All,
-            "--no-raw" => o.raw = RawPolicy::None,
-            "--pairing" => {
-                let f = it
-                    .next()
-                    .ok_or_else(|| format!("--pairing needs a file\n{USAGE}"))?;
-                o.pairing = Some(PathBuf::from(f));
-            }
-            "--jobs" | "--png-level" => {
-                let v: usize = it
-                    .next()
-                    .and_then(|v| v.parse().ok())
-                    .ok_or_else(|| format!("{a} needs a number\n{USAGE}"))?;
-                if a == "--jobs" {
-                    o.jobs = v.clamp(1, 64);
-                } else {
-                    o.png_level = v.clamp(1, 10) as u8;
-                }
-            }
-            _ => return Err(format!("unknown option {a}\n{USAGE}")),
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            verify: false,
+            jobs: std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .min(4),
+            png_level: 9,
+            anim_frames: false,
+            raw: RawPolicy::Derived,
+            keep_written: false,
+            pairing: None,
         }
     }
-    Ok(o)
 }
 
 fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
@@ -216,19 +189,35 @@ struct SigStats {
     bytes: u64,
 }
 
-pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String> {
-    let opts = parse_opts(rest)?;
+/// Walk `rom_path` and export every object into `out_dir`; the report's JSON is
+/// `summary.json`.
+pub fn run(rom_path: &str, out_dir: &str, opts: &Opts) -> Result<crate::Report, String> {
+    let opts = Opts {
+        jobs: opts.jobs.clamp(1, 64),
+        png_level: opts.png_level.clamp(1, 10),
+        pairing: opts.pairing.clone(),
+        ..*opts
+    };
     let t0 = Instant::now();
     let rom = std::fs::read(rom_path).map_err(|e| format!("{rom_path}: {e}"))?;
-    let header = ndskit::rom::Header::parse(&rom).map_err(|e| format!("{rom_path}: {e}"))?;
-    let release_key = ndskit::rom::release_key(&header, &rom);
     let rom_sha = hex(&Sha256::digest(&rom));
+    // A cartridge image is walked from its filesystem; any other file is the root object.
+    let cartridge = crate::rom_tool::is_cartridge(&rom);
+    let release_key = match ndskit::rom::Header::parse(&rom) {
+        Ok(header) if cartridge => ndskit::rom::release_key(&header, &rom),
+        _ => format!("file-{}", &rom_sha[..16]),
+    };
     let out = Path::new(out_dir);
     std::fs::create_dir_all(out).map_err(|e| format!("{out_dir}: {e}"))?;
     let sink = Sink::new(out, opts.png_level);
 
-    let (walker, _fs) =
-        walk::Walker::walk(&rom).map_err(|e| format!("{rom_path}: filesystem: {e}"))?;
+    let walker = if cartridge {
+        walk::Walker::walk(&rom)
+            .map_err(|e| format!("{rom_path}: filesystem: {e}"))?
+            .0
+    } else {
+        walk::Walker::walk_file(&rom, rom_path)
+    };
     let objs = walker.objs;
     let t_walk = t0.elapsed().as_secs_f64();
     let mut ctx = decode::Ctx::new(&rom, &objs, &opts, &sink);
@@ -432,7 +421,7 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         serde_json::to_vec_pretty(&summary).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    crate::emit(&format!(
+    let text = format!(
         "{release_key}: {} objects, {} decoded, {} failed, {} unsupported{}; {} files, {} bytes in {:.1}s\n",
         objs.len(),
         summary["decoded"],
@@ -446,7 +435,65 @@ pub fn run(rom_path: &str, out_dir: &str, rest: &[String]) -> Result<(), String>
         summary["export_files"],
         summary["export_bytes"],
         t0.elapsed().as_secs_f64()
-    ))
+    );
+    Ok(crate::Report::new(text, summary))
+}
+
+/// Identify and decode one standalone file without writing anything: the root object's
+/// signature, format, decoder, status, facts, and (re-encoding it) whether the format
+/// crate writes it back byte-identically; plus how many objects lie below it.
+pub fn inspect(name: &str, data: &[u8]) -> Value {
+    let walker = walk::Walker::walk_file(data, name);
+    let objs = walker.objs;
+    let opts = Opts {
+        verify: true,
+        jobs: 1,
+        png_level: 1,
+        raw: RawPolicy::None,
+        ..Opts::default()
+    };
+    let mut sink = Sink::new(Path::new(""), 1);
+    sink.enabled = false;
+    let ctx = decode::Ctx::new(data, &objs, &opts, &sink);
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode::decode(&ctx, 0)));
+    std::panic::set_hook(prev_hook);
+    let o = &objs[0];
+    let r = r.unwrap_or_else(|p| decode::Outcome {
+        status: "error",
+        errors: vec![format!("decoder panicked: {}", panic_text(p.as_ref()))],
+        ..Default::default()
+    });
+    let status = if r.status.is_empty() {
+        "unsupported"
+    } else {
+        r.status
+    };
+    let format = match o.ext.as_str() {
+        "nbfp" | "nbfc" | "nbfs" | "ntft" | "ntfp" | "ntfi" if r.decoder.is_some() => o.ext.clone(),
+        _ => match r.info.get("kind").and_then(Value::as_str) {
+            Some(k) if matches!(r.decoder, Some("nds-media" | "nds-text")) => k.to_string(),
+            _ => o.sig.clone(),
+        },
+    };
+    let mut errors = o.walk_errors.clone();
+    errors.extend(r.errors);
+    json!({
+        "size": data.len(),
+        "sha256": hex(&Sha256::digest(data)),
+        "compression": o.compression,
+        "content_size": o.content.len(),
+        "signature": o.sig,
+        "format": format,
+        "decoder": r.decoder,
+        "status": status,
+        "reproduces": r.verified,
+        "verify_note": r.verify_note,
+        "objects_below": objs.len() - 1,
+        "info": r.info,
+        "errors": errors,
+    })
 }
 
 fn hex(b: &[u8]) -> String {

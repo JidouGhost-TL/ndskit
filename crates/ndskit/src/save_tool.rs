@@ -22,38 +22,6 @@ use serde_json::json;
 
 type R<T> = Result<T, String>;
 
-const USAGE: &str = "usage: ndskit save info <file> [--map M]
-       ndskit save verify <file> --map M [--json]
-       ndskit save get <file> --map M [field...] [--json]
-       ndskit save set <file> --map M -o <out> <field>=<value>... [--no-fix]
-       ndskit save fix <file> --map M -o <out>
-  M: a field map (.json) or a directory of field maps";
-
-#[derive(Default)]
-struct Opts {
-    map: Option<String>,
-    out: Option<String>,
-    json: bool,
-    no_fix: bool,
-    rest: Vec<String>,
-}
-
-fn opts(args: &[String]) -> R<Opts> {
-    let mut o = Opts::default();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--map" => o.map = Some(it.next().ok_or("--map needs a path")?.clone()),
-            "-o" | "--out" => o.out = Some(it.next().ok_or("-o needs a path")?.clone()),
-            "--json" => o.json = true,
-            "--no-fix" => o.no_fix = true,
-            s if s.starts_with("--") => return Err(format!("unknown option {s}\n{USAGE}")),
-            _ => o.rest.push(a.clone()),
-        }
-    }
-    Ok(o)
-}
-
 fn read_map(path: &Path) -> R<FieldMap> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     FieldMap::from_json_str(&text).map_err(|e| format!("{}: {e}", path.display()))
@@ -80,7 +48,7 @@ fn maps(arg: &str) -> R<Vec<(PathBuf, FieldMap)>> {
 
 /// The layout to use for `data`: the map itself, or the best match in a directory.
 fn select(arg: Option<&str>, data: &[u8]) -> R<(PathBuf, Box<dyn SaveFormat>)> {
-    let arg = arg.ok_or_else(|| format!("--map is required\n{USAGE}"))?;
+    let arg = arg.ok_or("--map is required")?;
     let all = maps(arg)?;
     if all.len() == 1 && !Path::new(arg).is_dir() {
         let (p, m) = all.into_iter().next().ok_or("no map")?;
@@ -107,27 +75,12 @@ fn write(path: &str, data: &[u8]) -> R<()> {
     std::fs::write(path, data).map_err(|e| format!("{path}: {e}"))
 }
 
-pub fn run(args: &[String]) -> R<()> {
-    let Some((cmd, rest)) = args.split_first() else {
-        return Err(USAGE.into());
-    };
-    let o = opts(rest)?;
-    let Some((file, extra)) = o.rest.split_first() else {
-        return Err(USAGE.into());
-    };
-    let data = read(file)?;
-    match cmd.as_str() {
-        "info" => info(file, &data, o.map.as_deref()),
-        "verify" => verify(&data, &o),
-        "get" => get(&data, &o, extra),
-        "set" => set(&data, &o, extra),
-        "fix" => fix(&data, &o),
-        _ => Err(USAGE.into()),
-    }
-}
-
-fn info(file: &str, data: &[u8], map: Option<&str>) -> R<()> {
+/// Size, device class, and which map's layout matches (`map`: a field map or a
+/// directory of maps).
+pub fn info(file: &str, map: Option<&str>) -> R<crate::Report> {
+    let data = &read(file)?[..];
     let mut out = String::new();
+    let mut rows = Vec::new();
     let classes = save::device_classes(data.len());
     out.push_str(&format!(
         "file       {file}\nsize       {} bytes ({})\n",
@@ -148,6 +101,7 @@ fn info(file: &str, data: &[u8], map: Option<&str>) -> R<()> {
     if let Some(b) = blank {
         out.push_str(&format!("content    {b}\n"));
     }
+    let mut doc = json!({"size": data.len(), "device_classes": classes, "content": blank});
     if let Some(m) = map {
         let mut any = false;
         for (p, fm) in maps(m)? {
@@ -155,6 +109,7 @@ fn info(file: &str, data: &[u8], map: Option<&str>) -> R<()> {
                 Ok(f) => f,
                 Err(e) => {
                     out.push_str(&format!("map        {}: {e}\n", p.display()));
+                    rows.push(json!({"map": p.display().to_string(), "error": e.to_string()}));
                     continue;
                 }
             };
@@ -162,6 +117,10 @@ fn info(file: &str, data: &[u8], map: Option<&str>) -> R<()> {
             let v = f.verify(data);
             if d.matched || !Path::new(m).is_dir() {
                 any |= d.matched;
+                rows.push(
+                    json!({"map": p.display().to_string(), "family": fm.family.name(),
+                    "matched": d.matched, "score": d.score, "verdict": v.verdict.label()}),
+                );
                 out.push_str(&format!(
                     "map        {}  family {}  {}  score {}  verdict {}\n",
                     p.display(),
@@ -179,19 +138,18 @@ fn info(file: &str, data: &[u8], map: Option<&str>) -> R<()> {
         if !any && Path::new(m).is_dir() {
             out.push_str("map        none of the maps matches\n");
         }
+        doc["maps"] = json!(rows);
     }
-    crate::emit(&out)
+    Ok(crate::Report::new(out, doc))
 }
 
-fn verify(data: &[u8], o: &Opts) -> R<()> {
-    let (_, f) = select(o.map.as_deref(), data)?;
+/// Every check, unit by unit; the report fails when the save would be rejected.
+pub fn verify(file: &str, map: Option<&str>) -> R<crate::Report> {
+    let data = &read(file)?[..];
+    let (_, f) = select(map, data)?;
     let r = f.verify(data);
-    if o.json {
-        crate::emit(&format!(
-            "{}\n",
-            serde_json::to_string_pretty(&r.to_json()).unwrap_or_default()
-        ))?;
-    } else {
+    let mut report = crate::Report::new(String::new(), r.to_json());
+    {
         let mut out = format!(
             "family     {}\nverdict    {}\n",
             r.family,
@@ -233,17 +191,18 @@ fn verify(data: &[u8], o: &Opts) -> R<()> {
         for n in &r.notes {
             out.push_str(&format!("note: {n}\n"));
         }
-        crate::emit(&out)?;
+        report.text = out;
     }
-    if r.ok() {
-        Ok(())
-    } else {
-        Err(format!("save would be rejected ({})", r.verdict.label()))
+    if !r.ok() {
+        report.failure = Some(format!("save would be rejected ({})", r.verdict.label()));
     }
+    Ok(report)
 }
 
-fn get(data: &[u8], o: &Opts, ids: &[String]) -> R<()> {
-    let (_, f) = select(o.map.as_deref(), data)?;
+/// Field values (all, or `ids`) with their covering checksums and value rules.
+pub fn get(file: &str, map: Option<&str>, ids: &[String]) -> R<crate::Report> {
+    let data = &read(file)?[..];
+    let (_, f) = select(map, data)?;
     let r = f.verify(data);
     let all = f.field_status(data, &r);
     let wanted: Vec<_> = if ids.is_empty() {
@@ -258,13 +217,7 @@ fn get(data: &[u8], o: &Opts, ids: &[String]) -> R<()> {
         }
         v
     };
-    if o.json {
-        let rows: Vec<_> = wanted.iter().map(|s| s.to_json()).collect();
-        return crate::emit(&format!(
-            "{}\n",
-            serde_json::to_string_pretty(&json!(rows)).unwrap_or_default()
-        ));
-    }
+    let rows: Vec<_> = wanted.iter().map(|s| s.to_json()).collect();
     let mut out = String::new();
     for s in &wanted {
         let def = f.field(&s.id.path);
@@ -282,7 +235,7 @@ fn get(data: &[u8], o: &Opts, ids: &[String]) -> R<()> {
             }
         ));
     }
-    crate::emit(&out)
+    Ok(crate::Report::new(out, json!(rows)))
 }
 
 fn short(v: &Value) -> String {
@@ -294,12 +247,22 @@ fn short(v: &Value) -> String {
     }
 }
 
-fn set(data: &[u8], o: &Opts, assigns: &[String]) -> R<()> {
-    let out_path = o.out.as_deref().ok_or("set needs -o <out>")?;
+/// Write `<field>=<value>` assignments, recompute checksums unless `no_fix`, and write
+/// the result to `out_path`.
+pub fn set(
+    file: &str,
+    map: Option<&str>,
+    out_path: &str,
+    assigns: &[String],
+    no_fix: bool,
+) -> R<crate::Report> {
+    let data = &read(file)?[..];
     if assigns.is_empty() {
-        return Err(format!("set needs <field>=<value>\n{USAGE}"));
+        return Err("set needs <field>=<value>".into());
     }
-    let (_, f) = select(o.map.as_deref(), data)?;
+    let (_, f) = select(map, data)?;
+    let mut sets = Vec::new();
+    let mut fixed = Vec::new();
     let mut d = data.to_vec();
     let mut msg = String::new();
     for a in assigns {
@@ -315,31 +278,40 @@ fn set(data: &[u8], o: &Opts, assigns: &[String]) -> R<()> {
         f.set(&mut d, &id, &value)
             .map_err(|e| format!("{k}: {e}"))?;
         msg.push_str(&format!("set {id}: {before} -> {value}\n"));
+        sets.push(json!({"field": id.to_string(), "before": before.to_string(), "after": value.to_string()}));
     }
-    if !o.no_fix {
+    if !no_fix {
         for c in f.fix(&mut d).map_err(|e| e.to_string())? {
             msg.push_str(&format!("fixed {c}\n"));
+            fixed.push(c.to_string());
         }
     }
     let r = f.verify(&d);
     msg.push_str(&format!("verdict {}\n", r.verdict.label()));
     write(out_path, &d)?;
-    crate::emit(&msg)
+    let doc = json!({"set": sets, "fixed": fixed, "verdict": r.verdict.label()});
+    Ok(crate::Report::new(msg, doc))
 }
 
-fn fix(data: &[u8], o: &Opts) -> R<()> {
-    let out_path = o.out.as_deref().ok_or("fix needs -o <out>")?;
-    let (_, f) = select(o.map.as_deref(), data)?;
+/// Recompute every checksum and write the result to `out_path`.
+pub fn fix(file: &str, map: Option<&str>, out_path: &str) -> R<crate::Report> {
+    let data = &read(file)?[..];
+    let (_, f) = select(map, data)?;
     let mut d = data.to_vec();
     let mut msg = String::new();
     let changed = f.fix(&mut d).map_err(|e| e.to_string())?;
     if changed.is_empty() {
         msg.push_str("every checksum already matches\n");
     }
+    let fixed: Vec<String> = changed.iter().map(|c| c.to_string()).collect();
     for c in changed {
         msg.push_str(&format!("fixed {c}\n"));
     }
-    msg.push_str(&format!("verdict {}\n", f.verify(&d).verdict.label()));
+    let verdict = f.verify(&d).verdict.label();
+    msg.push_str(&format!("verdict {verdict}\n"));
     write(out_path, &d)?;
-    crate::emit(&msg)
+    Ok(crate::Report::new(
+        msg,
+        json!({"fixed": fixed, "verdict": verdict}),
+    ))
 }

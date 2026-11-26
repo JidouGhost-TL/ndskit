@@ -36,42 +36,72 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-sad` | Engine stream audio with the lowercase `sadl` signature: header, data framing and its IMA-ADPCM codecs; WAV export |
 | `nds-onyx` | Serialized resource objects of one 3D engine (palettes, texels, textures, geometry, meshes, scenes, 2D stream objects), version variants chosen by which layout consumes the file |
 | `nds-nspace` | `BDL0` model files of one 3D engine: header, model set, name bindings and the standard `TEX0` texture block |
-| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, g2d_legacy, font, g3d, g3d_anim, snd, snd_wave, media, text, save, engine_gfx, engine_codec, engine_archive, texobj, enginetext, sad, onyx, nspace}`) |
-| `ndskit-cli` | `ndskit` command-line tool |
+| `nds-catalog` | Capability records each format crate contributes (`catalog::FORMATS`), composed into the `formatkit.capabilities.v1` manifest |
+| `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, g2d_legacy, font, g3d, g3d_anim, snd, snd_wave, media, text, save, engine_gfx, engine_codec, engine_archive, texobj, enginetext, sad, onyx, nspace}`) plus the whole-image operations the CLI drives (`ndskit::{assets, rebuild, dump, code, rom_tool, text_edit, save_tool, patch_tool, detect, catalog}`) |
+| `ndskit-cli` | `ndskit` command-line tool: a thin clap front end over the `ndskit` library operations |
 
 ## Usage
 
+The `ndskit` binary follows the GameTL kit CLI standard: `ndskit <verb>` for universal
+queries and `ndskit <noun> <verb>` for domain operations. `ndskit --help` and
+`ndskit <noun> --help` print the full grammar.
+
 ```sh
-cargo run -p ndskit-cli -- info game.nds
-cargo run -p ndskit-cli -- ls game.nds            # name tree with sizes, overlays marked
-cargo run -p ndskit-cli -- ls game.nds --flat     # id/kind/start/end/size/path, tab-separated
-cargo run -p ndskit-cli -- extract game.nds out/  # out/files/..., out/overlay9/, out/overlay7/
-cargo run -p ndskit-cli -- extract game.nds out/ /data/sub   # one file or directory
-cargo run -p ndskit-cli -- dump-static game.nds out/   # header.json, files.jsonl, overlays.json, manifest.json
-cargo run -p ndskit-cli -- unpack-code game.nds out/   # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
-cargo run -p ndskit-cli -- decompress-overlay game.nds 3 ov3.bin [--arm7]
-cargo run -p ndskit-cli -- assets game.nds out/ --verify   # every asset: assets.jsonl, export/, raw/, summary.json
-cargo run -p ndskit-cli -- unpack-all game.nds dir/       # manifest.json + parts/ (every layer down to objects)
-cargo run -p ndskit-cli -- pack-all dir/ out.nds --level 2 # rebuild from the parts alone (1: stored, 2: re-encoded)
-cargo run -p ndskit-cli -- rebuild game.nds dir/ --log log.json   # both levels, compared with the input
-cargo run -p ndskit-cli -- text show game.nds /path/msg.bin       # decode one text container (auto-detected)
-cargo run -p ndskit-cli -- text glyphs game.nds /path/font.NFTR 'text'   # which glyphs a string needs
-cargo run -p ndskit-cli -- text patch game.nds out.nds plan.json --report report.json
+ndskit info game.nds                      # header facts, CRC checks, release key (any file: what it is)
+ndskit detect file.bin --json             # format by magic and structure, never by extension
+ndskit capabilities --json                # formatkit.capabilities.v1 manifest (see CAPABILITIES.md)
+ndskit --version --json                   # formatkit.build-identity.v1
+
+ndskit archive list game.nds              # name tree with sizes, overlays marked
+ndskit archive list game.nds --flat       # id/kind/start/end/size/path, tab-separated (--jsonl: rows)
+ndskit archive extract game.nds -o out/   # out/files/..., out/overlay9/, out/overlay7/
+ndskit archive extract game.nds -o out/ --path /data/sub   # one file or directory
+
+ndskit assets export game.nds -o out/ --verify   # every asset: assets.jsonl, export/, raw/, summary.json
+ndskit gfx info file.NCGR                 # one file: format, decoder, facts, byte-identical rewrite
+ndskit gfx export file.NSCR -o out/       # one file (and what it contains) to PNG/glTF/JSON
+ndskit audio decode file.swav -o out/     # WAV, MIDI, JSON
+ndskit video info file.mods
+
+ndskit code unpack game.nds -o out/       # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
+ndskit code overlay game.nds 3 -o ov3.bin [--arm7]
+
+ndskit rom info game.nds
+ndskit rom static game.nds -o out/        # header.json, files.jsonl, overlays.json, manifest.json
+ndskit rom unpack game.nds -o dir/        # manifest.json + parts/ (every layer down to objects)
+ndskit rom pack dir/ -o out.nds --level 2 # rebuild from the parts alone (1: stored, 2: re-encoded)
+ndskit rom rebuild game.nds -o dir/ --log log.json   # both levels, compared with the input
+ndskit rom trim game.nds -o trimmed.nds --verify     # cut to the used length
+
+ndskit text extract game.nds /path/msg.bin            # one text container (auto-detected; --format bmg|gnal|strl|offtab|text:<enc>)
+ndskit text glyphs game.nds /path/font.NFTR 'text'    # which glyphs a string needs
+ndskit text replace game.nds plan.json -o out.nds --report report.json
+
+ndskit patch create old.nds new.nds -o fix.bps --format bps --verify
+ndskit patch apply old.nds fix.bps -o new.nds
 ```
 
-Subcommands: `info`, `ls`, `extract`, `dump-static`, `unpack-code`, `decompress-overlay`,
-`assets`, `unpack-all`, `pack-all`, `rebuild`, `text` (`show`, `glyphs`, `patch`) and `save`
-(`info`, `verify`, `get`, `set`, `fix`). `ndskit --help` prints the full usage.
+Universal flags: `-o/--output`, `--json` (one JSON object on stdout; on failure a
+`{"ok": false, "error": {"code", "message", "exit_code"}}` object on stderr), `--jsonl`
+(rows of listings), `--format` (data formats only), `--force` (required to overwrite an
+existing file or write into a non-empty directory), `--verify`, `-j/--jobs`, `-q/--quiet`,
+`-V/--version`. Exit codes: `0` success, `1` runtime, format or verification failure, `2`
+usage error or refused overwrite, `130` interrupted.
 
-`dump-static` writes the static research layer: header facts and CRC checks, every file with
+The pre-standard spellings (`ls`, `extract`, `dump-static`, `unpack-code`,
+`decompress-overlay`, `assets <rom> <out>`, `unpack-all`, `pack-all`, `rebuild`,
+`text show`, `text patch`) remain as hidden commands with their original arguments and
+output, so existing scripts keep working; they do not apply the `--force` guard.
+
+`rom static` writes the static research layer: header facts and CRC checks, every file with
 its path and extent, and the overlay tables (load slots, mutually-exclusive overlays, and each
 overlay's static-initializer functions, read after expanding compressed overlays).
 
-`unpack-code` writes each executable module as it sits in RAM after loading: the ARM9 static
+`code unpack` writes each executable module as it sits in RAM after loading: the ARM9 static
 module expanded as crt0 does, every overlay expanded as `FS_StartOverlay` does, with load
 addresses and sizes in `code.json` (for import into a disassembler).
 
-`assets` walks the whole image: the banner, every filesystem file, tagged-compressed
+`assets export` walks the whole image (given any other file, it walks that file): the banner, every filesystem file, tagged-compressed
 streams (and `.blz` backward-LZ files) expanded, and NARC and SDAT archives recursed into.
 Each object is identified by signature (by extension for the headerless ntexconv
 `.nbf*`/`.ntf*` sets, decoded with `nds-g2d-legacy`'s shape inference) and decoded by its
@@ -89,30 +119,30 @@ screens, cells, models and animations were matched to the files they render from
 confidence) and errors; errors never stop the walk. Objects whose bytes are in the ROM
 record their offset; decompressed objects are kept under `raw/`, deduplicated by SHA-256.
 `--verify` re-encodes every decoded object and records whether it is byte-identical.
-`--pairing <file>` merges pairings found in the program code (JSON `pairs` with subject, role, partner, confidence) over the name pairings and records each one's provenance under `pairing.code`. `--jobs N` sets decode threads (default up to 4); `--anim-frames` adds per-frame sampled
+`--pairing <file>` merges pairings found in the program code (JSON `pairs` with subject, role, partner, confidence) over the name pairings and records each one's provenance under `pairing.code`. `-j/--jobs N` sets decode threads (default up to 4); `--anim-frames` adds per-frame sampled
 joint-animation JSON (large); `--png-level`, `--raw-all`, `--no-raw` tune the output.
 
-`unpack-all` takes an image apart into a manifest and content-addressed parts: an ordered
+`rom unpack` takes an image apart into a manifest and content-addressed parts: an ordered
 list of regions covering every byte (header with its layout-derived fields and checksums
 zeroed, static modules, name/allocation/overlay tables as structure, banner, files, TWL
 regions, and each gap as a fill byte or a raw part), and for every file a node tree of
 compression layers, NARC and SDAT archives, runs of NITRO files and nested cartridge images
-down to leaf objects. `pack-all` rebuilds the image from that directory alone. Level 1 uses
+down to leaf objects. `rom pack` rebuilds the image from that directory alone. Level 1 uses
 every stored stream and leaf as stored and rebuilds containers and tables with the format
 writers; level 2 re-encodes every leaf through its format crate and every compression
 layer with our encoders (`nds_compress::lz` and `backward::EncodeRules` carry the
 match-selection rules observed in shipped streams) and places regions again, deriving the
 allocation and overlay tables and header fields from the new layout. TWL digests and
-signatures are carried, not recomputed. `rebuild` runs both levels and logs, per level,
+signatures are carried, not recomputed. `rom rebuild` runs both levels and logs, per level,
 the SHA-256, the first differing offset and the region that owns it, and the re-encoding
 statistics.
 
 ```sh
-cargo run -p ndskit-cli -- save info game.sav --map maps/          # device class; which map matches
-cargo run -p ndskit-cli -- save verify game.sav --map maps/        # every check, unit by unit
-cargo run -p ndskit-cli -- save get game.sav --map map.json        # fields, covering checksums, value rules
-cargo run -p ndskit-cli -- save set game.sav --map map.json -o out.sav 'opts.volume=3' 'name[0]=ABC'
-cargo run -p ndskit-cli -- save fix game.sav --map map.json -o out.sav
+ndskit save info game.sav --map maps/          # device class; which map matches
+ndskit save verify game.sav --map maps/        # every check, unit by unit
+ndskit save get game.sav --map map.json        # fields, covering checksums, value rules
+ndskit save set game.sav --map map.json -o out.sav 'opts.volume=3' 'name[0]=ABC'
+ndskit save fix game.sav --map map.json -o out.sav
 ```
 
 `save` works on raw backup-device images. `nds-save` carries only the container families;
@@ -128,6 +158,13 @@ after the last allocated byte. See the `nds_fs::repack` module docs for the full
 policy.
 
 No ROM images are included or distributed. Bring your own dumps.
+
+## Capabilities
+
+[`CAPABILITIES.md`](CAPABILITIES.md) and [`capabilities.json`](capabilities.json) list every
+format with what ndskit does with it (`parse`, `decode`, `reproduce`, `edit`, `author`) and
+its verified acceptance tier. Both are generated from the crates' `catalog` modules by
+`ndskit capabilities`; a test fails when they drift.
 
 ## Building
 

@@ -1,0 +1,2032 @@
+{
+  "formatkit_version": "0.1.16",
+  "formats": [
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "g3d-bca0"
+      ],
+      "crate": "nds-g3d-anim",
+      "id": "animation.bca0",
+      "notes": "NITRO-System G3D joint (skeletal) SRT animation files (.nsbca), sampled per frame and exported as glTF 2.0 animation channels, built from authored joint tracks.",
+      "signatures": [
+        "BCA0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "g3d-bma0"
+      ],
+      "crate": "nds-g3d-anim",
+      "id": "animation.bma0",
+      "notes": "NITRO-System G3D material color animation files (.nsbma), sampled per frame to JSON, built from authored material color elements.",
+      "signatures": [
+        "BMA0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "g3d-bta0"
+      ],
+      "crate": "nds-g3d-anim",
+      "id": "animation.bta0",
+      "notes": "NITRO-System G3D texture SRT animation files (.nsbta), sampled per frame to JSON, built from authored SRT keys.",
+      "signatures": [
+        "BTA0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "g3d-btp0"
+      ],
+      "crate": "nds-g3d-anim",
+      "id": "animation.btp0",
+      "notes": "NITRO-System G3D texture pattern animation files (.nsbtp), sampled per frame to JSON, built from authored pattern keys.",
+      "signatures": [
+        "BTP0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "g3d-bva0"
+      ],
+      "crate": "nds-g3d-anim",
+      "id": "animation.bva0",
+      "notes": "NITRO-System G3D visibility animation files (.nsbva), sampled per frame to JSON, built from authored visibility tracks.",
+      "signatures": [
+        "BVA0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "onyx-aobj"
+      ],
+      "crate": "nds-onyx",
+      "id": "animation.jboa",
+      "notes": "Engine `JBOA` sprite animation objects, decoded to a neutral animation tree of frames, parts and rects; the layout is corpus-inferred.",
+      "signatures": [
+        "JBOA"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "nitro-nanr"
+      ],
+      "crate": "nds-g2d-cell",
+      "id": "animation.nanr",
+      "notes": "NITRO-System NANR cell-animation banks: per-sequence frame lists with index, SRT and translation content, exported to JSON and built from an authored sequence list.",
+      "signatures": [
+        "NANR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [],
+      "crate": "nds-g2d-cell",
+      "id": "animation.nenr",
+      "notes": "NITRO-System NENR entity banks associating cell or multi-cell animation sequence indices with entities; exercised only by a synthetic, hand-built fixture.",
+      "signatures": [
+        "NENR"
+      ],
+      "tier": 1
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "animation",
+      "corpus_keys": [
+        "nitro-nmar"
+      ],
+      "crate": "nds-g2d-cell",
+      "id": "animation.nmar",
+      "notes": "NANR-compatible animation banks whose sequences address multi-cells instead of single cells.",
+      "signatures": [
+        "NMAR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "archive",
+      "corpus_keys": [
+        "engine-arch"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "archive.arch",
+      "notes": "Engine ARCH archive in its two unrelated layouts sharing the magic (flat offset/size tables, and indexed name/entry/index sections with an optional byte-pair codec): members decoded, replaced and repacked, and archives built fresh from a member list.",
+      "signatures": [
+        "ARCH"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "archive",
+      "corpus_keys": [
+        "engine-kaph"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "archive.kaph",
+      "notes": "Engine KAPH pack of NITRO-System 3D files, in its sized and indexed slot layouts: members replaced and repacked, and packs built fresh from a slot/member list.",
+      "signatures": [
+        "KAPH"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "archive",
+      "corpus_keys": [
+        "nitro-narc",
+        "nitro-narc-blz"
+      ],
+      "crate": "nds-narc",
+      "id": "archive.narc",
+      "notes": "NITRO-System NARC archive: file allocation and name tables plus file images, written back byte-identically, repacked with replaced files under the detected or canonical layout, and built fresh from paths and data.",
+      "signatures": [
+        "NARC"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "archive",
+      "corpus_keys": [
+        "texobj-container"
+      ],
+      "crate": "nds-texobj",
+      "id": "archive.texture-container",
+      "notes": "Name-tagged container records (`TexturePack`, `TextureData`, `Texture Data`): an offset/size table of members, built from an authored member list; the layout is corpus-inferred, not from a decompiled program.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "archive",
+      "corpus_keys": [
+        "engine-xapa"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "archive.xapa",
+      "notes": "Engine XapA archive: tagged, optionally named members stored or LZSS-coded, decoded, replaced and repacked, and archives built fresh from a member list.",
+      "signatures": [
+        "XapA"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "media-adx",
+        "media-ahx"
+      ],
+      "crate": "nds-media",
+      "id": "audio.adx",
+      "notes": "CRI ADX and AHX streams sharing one inferred header, distinguished by an encoding byte: block/frame layout and loop points kept byte-identical; the ADX and AHX audio codecs stay opaque.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "media-ogg"
+      ],
+      "crate": "nds-media",
+      "id": "audio.ogg",
+      "notes": "Ogg container: page structure and CRCs kept byte-identical; Vorbis audio decoded to PCM via lewton, Speex streams listed but not decoded.",
+      "signatures": [
+        "OggS"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "media-riff"
+      ],
+      "crate": "nds-media",
+      "id": "audio.riff",
+      "notes": "RIFF container: chunk structure kept byte-identical for WAVE audio and engine-specific forms; linear PCM, IMA-ADPCM and Microsoft ADPCM WAVE decoded to PCM.",
+      "signatures": [
+        "RIFF"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "sad-stream"
+      ],
+      "crate": "nds-sad",
+      "id": "audio.sad",
+      "notes": "Engine sadl-signature stream audio (.sad, unrelated to the NITRO-Composer .sadl label files): header fields decoded to JSON, the IMA-ADPCM and half-rate IMA-ADPCM codecs decoded to PCM and WAV, kept byte-identical.",
+      "signatures": [
+        "sadl"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-sbnk"
+      ],
+      "crate": "nds-snd",
+      "id": "audio.sbnk",
+      "notes": "NITRO-Composer SBNK instrument bank: PCM, PSG, noise, drum-set and key-split instrument records decoded to JSON.",
+      "signatures": [
+        "SBNK"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-sdat"
+      ],
+      "crate": "nds-snd",
+      "id": "audio.sdat",
+      "notes": "NITRO-Composer SDAT sound archive: SYMB/INFO/FAT/FILE sections decoded to JSON, members looked up by name, replaced and the archive repacked with aligned or explicit file layout.",
+      "signatures": [
+        "SDAT"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-ssar"
+      ],
+      "crate": "nds-snd",
+      "id": "audio.ssar",
+      "notes": "NITRO-Composer SSAR sequence archive: per-entry playback parameters over one shared command stream, each sequence decoded and exported as a Standard MIDI File, items edited and relaid out.",
+      "signatures": [
+        "SSAR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-sseq"
+      ],
+      "crate": "nds-snd",
+      "id": "audio.sseq",
+      "notes": "NITRO-Composer SSEQ binary sequence: the command stream decoded and exported as a Standard MIDI File, items edited and relaid out.",
+      "signatures": [
+        "SSEQ"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-strm"
+      ],
+      "crate": "nds-snd-wave",
+      "id": "audio.strm",
+      "notes": "NITRO-Composer STRM stream: multi-channel PCM8, PCM16 and IMA-ADPCM blocks decoded to PCM and WAV, re-encoded from PCM into the same block layout.",
+      "signatures": [
+        "STRM"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-swar"
+      ],
+      "crate": "nds-snd-wave",
+      "id": "audio.swar",
+      "notes": "NITRO-Composer SWAR wave archive: an offset table of embedded waves decoded to PCM and WAV, members replaced and the table rebuilt, and archives built fresh from a wave list.",
+      "signatures": [
+        "SWAR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-swav"
+      ],
+      "crate": "nds-snd-wave",
+      "id": "audio.swav",
+      "notes": "NITRO-Composer SWAV single wave: PCM8, PCM16 and IMA-ADPCM sample data decoded to PCM and WAV, re-encoded from PCM and built fresh from parameters and samples.",
+      "signatures": [
+        "SWAV"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "engine-1ozl"
+      ],
+      "crate": "nds-engine-codec",
+      "id": "compression.1ozl",
+      "notes": "Engine 1OZL header in front of one LZO1X-grammar stream: decoded to the declared size and re-encoded from arbitrary input, kept byte-identical.",
+      "signatures": [
+        "1OZL"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "engine-asba"
+      ],
+      "crate": "nds-engine-codec",
+      "id": "compression.asba",
+      "notes": "Engine ASBASEFILE00 header in front of one SDK tagged LZ stream: decoded to the declared size and re-encoded from arbitrary input with the shipped greedy match rules.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "backward-overlay",
+        "backward-arm9"
+      ],
+      "crate": "nds-compress",
+      "id": "compression.backward",
+      "notes": "Backward-running LZ scheme used for compressed ARM9 overlays and the compressed ARM9 static module, decoded and encoded from arbitrary input with a packed-region footer.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [],
+      "crate": "nds-engine-codec",
+      "id": "compression.bpe",
+      "notes": "Block byte-pair encoding used by indexed ARCH and KAPH archive members: decoded by table expansion, and a stored-block encoder that always decodes back to its input (not the shipped encoder's pairing).",
+      "signatures": [],
+      "tier": 1
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "tagged-diff"
+      ],
+      "crate": "nds-compress",
+      "id": "compression.diff",
+      "notes": "DS tagged differential filter stream (8- or 16-bit width), decoded and encoded from arbitrary input.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "tagged-huff"
+      ],
+      "crate": "nds-compress",
+      "id": "compression.huffman",
+      "notes": "DS tagged Huffman stream (4- or 8-bit symbols), decoded and encoded from arbitrary input.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "engine-lmp2"
+      ],
+      "crate": "nds-engine-codec",
+      "id": "compression.lmp2",
+      "notes": "Engine LMP2 header in front of one LZMA-alone stream: decoded and kept byte-identical; no encoder is provided.",
+      "signatures": [
+        "LMP2"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "engine-lmpk"
+      ],
+      "crate": "nds-engine-codec",
+      "id": "compression.lmpk",
+      "notes": "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical.",
+      "signatures": [
+        "LMPK"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "tagged-lz10"
+      ],
+      "crate": "nds-compress",
+      "id": "compression.lz10",
+      "notes": "DS tagged LZ77 (method 0x10) stream: decoded to the declared size, and encoded from arbitrary input with explicit match-selection rules.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "tagged-lz11"
+      ],
+      "crate": "nds-compress",
+      "id": "compression.lz11",
+      "notes": "DS tagged extended LZ77 (method 0x11) stream with multi-byte match lengths, decoded and encoded from arbitrary input.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "wrapped-lz77"
+      ],
+      "crate": "nds-compress",
+      "id": "compression.lz77-wrapped",
+      "notes": "`LZ77`-prefixed container around one or more tagged LZ77 (0x10) streams, in plain or chunked shape, decoded and encoded from arbitrary input.",
+      "signatures": [
+        "LZ77"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "engine-pack"
+      ],
+      "crate": "nds-engine-codec",
+      "id": "compression.pack",
+      "notes": "Engine PACK header in front of one tagged (0x10) LZ stream, possibly one part of a decoded object split across several files: decoded, joined across parts and re-encoded from arbitrary input, kept byte-identical.",
+      "signatures": [
+        "PACK"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "tagged-rle"
+      ],
+      "crate": "nds-compress",
+      "id": "compression.rle",
+      "notes": "DS tagged run-length stream, decoded and encoded from arbitrary input.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [
+        "engine-rle"
+      ],
+      "crate": "nds-engine-codec",
+      "id": "compression.rle-block",
+      "notes": "Engine RLE! run-length blocks (byte or 16-bit units): decoded and re-encoded from arbitrary input, kept byte-identical.",
+      "signatures": [
+        "RLE!"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "decode",
+        "author"
+      ],
+      "category": "compression",
+      "corpus_keys": [],
+      "crate": "nds-engine-codec",
+      "id": "compression.xap-lz",
+      "notes": "LZSS codec of XapA archive members tagged `2`: decoded by the shipped grammar and re-encoded from arbitrary input with a binary-tree LZSS matcher.",
+      "signatures": [],
+      "tier": 1
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "data",
+      "corpus_keys": [],
+      "crate": "nds-nitro",
+      "id": "data.nitro-framing",
+      "notes": "Common NITRO-System binary file framing (16-byte file header and data blocks) shared by graphics, 3D, sound and archive formats, with opt-in block-offset-table and lenient-size variants, written back byte-identically or built fresh from blocks.",
+      "signatures": [],
+      "tier": 1
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "data",
+      "corpus_keys": [
+        "media-labels"
+      ],
+      "crate": "nds-media",
+      "id": "data.sadl",
+      "notes": "NITRO-Composer sound/sequence archive label text file (.sadl/.sbdl, unrelated to the engine sadl-signature stream audio): #define constant lines decoded to JSON, kept byte-identical including line endings.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "font",
+      "corpus_keys": [
+        "nitro-nftr"
+      ],
+      "crate": "nds-font",
+      "id": "font.nftr",
+      "notes": "NITRO-System NFTR font: glyph bitmaps (1 to 8 bpp), width and code-map blocks over resource versions 0.1 through 1.2, decoded to a PNG glyph sheet, BDF and JSON metrics, and edited by replacing glyph pixels.",
+      "signatures": [
+        "NFTR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-bldt"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.bldt",
+      "notes": "Engine BLDT wrapper and its 2D bodies (palette, screen, character, sprite/animation and palette-animation data, selected by file extension), optionally an SDK LZ77 stream; characters and screens decoded and rendered to RGBA, kept byte-identical.",
+      "signatures": [
+        "BLDT"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "g3d-btx0"
+      ],
+      "crate": "nds-g3d",
+      "id": "gfx.btx0",
+      "notes": "NITRO-System G3D texture files (.nsbtx): every texture format and texture/palette pairing decoded to RGBA.",
+      "signatures": [
+        "BTX0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.bxml",
+      "notes": "BXML NITRO-framed 2D files with no official layout; blocks are kept opaque.",
+      "signatures": [
+        "BXML"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.dsft",
+      "notes": "DSFT NITRO-framed 2D files with a longer header whose block sizes do not chain; the body is kept as opaque bytes.",
+      "signatures": [
+        "DSFT"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.framed-grph",
+      "notes": "GRPH NITRO-framed 2D files with no official layout; blocks are kept opaque.",
+      "signatures": [
+        "GRPH"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-ftex"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.ftex",
+      "notes": "Engine FTEX texture or texture archive sharing the signature: zlib- or SDK LZ77-wrapped bodies decoded to RGBA, with an external palette file when the texture has none, kept byte-identical.",
+      "signatures": [
+        "FTEX"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "gif"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.gif",
+      "notes": "GIF87a/89a: color tables, extensions and chunked LZW image data kept byte-identical, frames LZW-decoded and composed to RGBA under the graphic-control disposal rules.",
+      "signatures": [
+        "GIF8"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-grph"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.grph",
+      "notes": "Engine GRPH NITRO-framed graphics file: palette, animation-table and image blocks, including run-length-coded and composite pixel images, decoded and rendered to RGBA, kept byte-identical.",
+      "signatures": [
+        "GRPH"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "onyx-palette-index"
+      ],
+      "crate": "nds-onyx",
+      "id": "gfx.itlp",
+      "notes": "Engine `ITLP` palette-index objects for 4x4-compressed texels; the layout is corpus-inferred.",
+      "signatures": [
+        "ITLP"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "onyx-texels",
+        "onyx-texture-render"
+      ],
+      "crate": "nds-onyx",
+      "id": "gfx.lxet",
+      "notes": "Engine `LXET` texel objects, plain or LZ77-compressed, decoded to RGBA (greyscale or with a bound palette); the layout is corpus-inferred.",
+      "signatures": [
+        "LXET"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-nbf-set"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.nbf",
+      "notes": "Headerless ntexconv NBF output sets (.nbfc/.nbfp/.nbfs character, palette and screen data), shape inferred from the matched set and decoded to RGBA.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ncao",
+      "notes": "NCAO NITRO-framed 2D files with no official layout; blocks are kept opaque.",
+      "signatures": [
+        "NCAO"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "nitro-ncbr"
+      ],
+      "crate": "nds-g2d",
+      "id": "gfx.ncbr",
+      "notes": "NCGR-compatible character data stored in bitmap pixel layout.",
+      "signatures": [
+        "NCBR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.nccc",
+      "notes": "NCCC NITRO-framed 2D files, stored under the swapped (0xFFFE) byte-order mark; blocks are kept opaque.",
+      "signatures": [
+        "NCCC"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-nccg"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.nccg",
+      "notes": "NITRO-CHARACTER character data files (.ncg), decoded to an RGBA character sheet.",
+      "signatures": [
+        "NCCG"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-nccl"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.nccl",
+      "notes": "NITRO-CHARACTER palette data files (.ncl).",
+      "signatures": [
+        "NCCL"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "nitro-ncer",
+        "nitro-cell-render"
+      ],
+      "crate": "nds-g2d-cell",
+      "id": "gfx.ncer",
+      "notes": "NITRO-System NCER cell banks: OAM lists per cell with bounding rectangles, flip and VRAM-transfer attributes, decoded to RGBA composites with character and palette data and built from an authored cell list.",
+      "signatures": [
+        "NCER"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "nitro-ncgr"
+      ],
+      "crate": "nds-g2d",
+      "id": "gfx.ncgr",
+      "notes": "NITRO-System NCGR character data in 2D character-pixel layout, 4bpp and 8bpp, decoded to an RGBA character sheet and built from raw character data.",
+      "signatures": [
+        "NCGR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "nitro-nclr"
+      ],
+      "crate": "nds-g2d",
+      "id": "gfx.nclr",
+      "notes": "NITRO-System NCLR palettes: plain and extended color tables, optional PCMP-compressed indices, decoded to RGBA swatches and built from a color list.",
+      "signatures": [
+        "NCLR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-ncmc"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ncmc",
+      "notes": "NITRO-CHARACTER multi-cell data files (.nmc).",
+      "signatures": [
+        "NCMC"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-ncob"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ncob",
+      "notes": "NITRO-CHARACTER cell data files (.nce).",
+      "signatures": [
+        "NCOB"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "nitro-ncpr"
+      ],
+      "crate": "nds-g2d",
+      "id": "gfx.ncpr",
+      "notes": "NCLR-compatible palettes stored under the older NCPR signature.",
+      "signatures": [
+        "NCPR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-ncsc"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ncsc",
+      "notes": "NITRO-CHARACTER screen data files (.nsc), including the affine screen variant.",
+      "signatures": [
+        "NCSC"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-nimg"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.nimg",
+      "notes": "Engine NIMG chunked direct-color image: BGR555-with-alpha, RGBA8888 and 8-bit luminance pixel types, optionally SDK LZ77-compressed, decoded to RGBA and kept byte-identical.",
+      "signatures": [
+        "NIMG"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "nitro-nmcr"
+      ],
+      "crate": "nds-g2d-cell",
+      "id": "gfx.nmcr",
+      "notes": "NITRO-System NMCR multi-cell banks: node trees combining cell-animation sequences with position and play-mode attributes, exported to JSON and built from an authored node list.",
+      "signatures": [
+        "NMCR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "nitro-nscr",
+        "nitro-bg-render"
+      ],
+      "crate": "nds-g2d",
+      "id": "gfx.nscr",
+      "notes": "NITRO-System NSCR screens: text, affine, affine-extended and bitmap screen formats, composed with character and palette data into an RGBA image and built from entry data.",
+      "signatures": [
+        "NSCR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-ntbg",
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ntbg",
+      "notes": "Corpus-derived NTBG (.5bg) files with typed PALT, BGDT, OBJD and DFPL blocks, decoded to an RGBA composite.",
+      "signatures": [
+        "NTBG"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-ntex"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.ntex",
+      "notes": "Engine NTEX texture, in its three unrelated header layouts sharing the signature: GX texel formats and palettes decoded to RGBA, kept byte-identical.",
+      "signatures": [
+        "NTEX"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-ntf-set"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ntf",
+      "notes": "Headerless ntexconv NTF output sets (.ntft/.ntfp/.ntfi texel, palette and palette-index data), shape inferred from the matched set and decoded to RGBA.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ntli",
+      "notes": "NTLI NITRO-framed 2D files with no official layout; blocks are kept opaque.",
+      "signatures": [
+        "NTLI"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ntmc",
+      "notes": "NTMC NITRO-framed 2D files with no official layout; blocks are kept opaque.",
+      "signatures": [
+        "NTMC"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ntpg",
+      "notes": "NTPG NITRO-framed 2D files with no official layout; blocks are kept opaque.",
+      "signatures": [
+        "NTPG"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.ntpl",
+      "notes": "Corpus-derived NTPL (.5pl) palette files with a typed PALT block.",
+      "signatures": [
+        "NTPL"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.nttx",
+      "notes": "NTTX (.5tx) NITRO-framed 2D files with no official layout; blocks are kept opaque.",
+      "signatures": [
+        "NTTX"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-piff"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.piff",
+      "notes": "Engine PIFF relocatable resource container: RBHH sections, PACK/PKDB/PKDW/PKDL block-compressed chunks, RELC relocations and hashed GLOB symbols, loaded and its embedded textures and sprite frames decoded to RGBA, kept byte-identical.",
+      "signatures": [
+        "PIFF"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "onyx-bmp"
+      ],
+      "crate": "nds-onyx",
+      "id": "gfx.pmb",
+      "notes": "Engine `BMP` 2D bitmap objects (stored `\" PMB\"`): 8-bit palette-index pixels, decoded to their raw index bytes; the layout is corpus-inferred.",
+      "signatures": [
+        " PMB"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-rgca"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.rgca",
+      "notes": "Engine RGCA character file: NITRO-framed 1D/2D character mapping at 4bpp/8bpp, decoded to an RGBA character sheet and kept byte-identical.",
+      "signatures": [
+        "RGCA"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "legacy-framed"
+      ],
+      "crate": "nds-g2d-legacy",
+      "id": "gfx.se3b",
+      "notes": "SE3B NITRO-framed 2D files with a longer header whose block sizes do not chain; the body is kept as opaque bytes.",
+      "signatures": [
+        "SE3B"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "onyx-tbls"
+      ],
+      "crate": "nds-onyx",
+      "id": "gfx.slbt",
+      "notes": "Engine `SLBT` 2D tile bank objects, plain or LZ77-compressed, decoded to raw tile bytes; the layout is corpus-inferred.",
+      "signatures": [
+        "SLBT"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "texobj-object"
+      ],
+      "crate": "nds-texobj",
+      "id": "gfx.texture-object",
+      "notes": "Name-tagged `TextureObject` records (one GX texture: texels, palette, optional second palette), decoded to RGBA and built from authored texel and palette bytes; the layout is corpus-inferred, not from a decompiled program.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "onyx-palette"
+      ],
+      "crate": "nds-onyx",
+      "id": "gfx.ttlp",
+      "notes": "Engine `TTLP` palette objects: BGR555 colors; the layout is inferred from the engine's own readers, not a decompiled program.",
+      "signatures": [
+        "TTLP"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "onyx-texture",
+        "onyx-texture-render"
+      ],
+      "crate": "nds-onyx",
+      "id": "gfx.txet",
+      "notes": "Engine `TXET` texture objects binding texels, a palette and sampling flags, decoded to RGBA with the named texels and palette; the layout is corpus-inferred.",
+      "signatures": [
+        "TXET"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-vchr"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.vchr",
+      "notes": "Engine VCHR character file: 4bpp/8bpp characters decoded to an RGBA sheet with its VPAL partner, kept byte-identical.",
+      "signatures": [
+        "VCHR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-vpal"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.vpal",
+      "notes": "Engine VPAL palette file: BGR555 color table decoded to RGBA, kept byte-identical.",
+      "signatures": [
+        "VPAL"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
+        "engine-vscr"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.vscr",
+      "notes": "Engine VSCR screen file: text-BG character entries decoded and rendered to RGBA with its VCHR/VPAL partners, kept byte-identical.",
+      "signatures": [
+        "VSCR"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "model",
+      "corpus_keys": [
+        "nspace-bdl0"
+      ],
+      "crate": "nds-nspace",
+      "id": "model.bdl0",
+      "notes": "nSpace engine model files (.nsbmd, BDL0): a model set with texture and palette bindings and an embedded NITRO-System TEX0 texture block, decoded to RGBA for every bound or guessed texture/palette pair.",
+      "signatures": [
+        "BDL0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "model",
+      "corpus_keys": [
+        "g3d-bmd0"
+      ],
+      "crate": "nds-g3d",
+      "id": "model.bmd0",
+      "notes": "NITRO-System G3D model files (.nsbmd): MDL0 models with nodes, Structure Byte Code, materials, shapes and envelope matrices, evaluated to bind-pose geometry and exported to glTF, with embedded TEX0 textures decoded to RGBA.",
+      "signatures": [
+        "BMD0"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "model",
+      "corpus_keys": [
+        "onyx-mesh"
+      ],
+      "crate": "nds-onyx",
+      "id": "model.hsem",
+      "notes": "Engine `HSEM` mesh objects: parts naming geometry, texture bindings and material colors; the layout is corpus-inferred.",
+      "signatures": [
+        "HSEM"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "model",
+      "corpus_keys": [
+        "onyx-geometry"
+      ],
+      "crate": "nds-onyx",
+      "id": "model.moeg",
+      "notes": "Engine `MOEG` geometry-engine display lists, interpreted into triangles and exported to glTF; the layout is corpus-inferred.",
+      "signatures": [
+        "MOEG"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "model",
+      "corpus_keys": [
+        "onyx-scene"
+      ],
+      "crate": "nds-onyx",
+      "id": "model.se3b",
+      "notes": "Engine `SE3B` scene files: a NITRO-style header around a chained block list linking the engine's resources and strings.",
+      "signatures": [
+        "SE3B"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "rom",
+      "corpus_keys": [
+        "rom-banner",
+        "rom-banner-embedded"
+      ],
+      "crate": "nds-banner",
+      "id": "rom.banner",
+      "notes": "Cartridge banner versions 1 through 3 and the TWL animated banner: localized titles, 32x32 icon and animation frames, decoded to PNG and JSON, edited by title or checksum update, and built fresh from an icon and titles.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "edit"
+      ],
+      "category": "rom",
+      "corpus_keys": [
+        "rom-filesystem"
+      ],
+      "crate": "nds-fs",
+      "id": "rom.filesystem",
+      "notes": "Cartridge file allocation table and name tree joined into one file walk, extracted to a host tree, and repacked byte-identically or with replacement files under the documented layout policy.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse"
+      ],
+      "category": "rom",
+      "corpus_keys": [
+        "rom-header"
+      ],
+      "crate": "nds-rom",
+      "id": "rom.header",
+      "notes": "Fixed 0x200-byte cartridge header: binaries, FAT/FNT/overlay table pointers, both CRC-16 checksums and release identity, with damaged checksums reported rather than rejected.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "edit"
+      ],
+      "category": "rom",
+      "corpus_keys": [
+        "rom-filesystem"
+      ],
+      "crate": "nds-fs",
+      "id": "rom.overlay-table",
+      "notes": "ARM9 and ARM7 overlay header tables referencing cartridge FAT file ids, with editable records re-serialized losslessly.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "save",
+      "corpus_keys": [
+        "save-block-journal"
+      ],
+      "crate": "nds-save",
+      "id": "save.block-journal",
+      "notes": "Block-journal save container: fixed-size blocks carrying numbered file chunks, guarded by a sum8 pair, magic, version and generation toggle, with the newest write counter selected, fields decoded, repaired and written back unchanged.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "save",
+      "corpus_keys": [
+        "save-copy-pair-records"
+      ],
+      "crate": "nds-save",
+      "id": "save.copy-pair-records",
+      "notes": "Copy-pair save container: named records kept in two or more full copies with a payload checksum and used flag, the first valid copy selected, with fields decoded, repaired and written back unchanged.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "save",
+      "corpus_keys": [
+        "save-crc-chained-blocks"
+      ],
+      "crate": "nds-save",
+      "id": "save.crc-chained-blocks",
+      "notes": "CRC-chained-block save container: head and tail signatures around a chain of CRC-16/CCITT-guarded blocks, with fields decoded, repaired and written back unchanged.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "save",
+      "corpus_keys": [
+        "save-flash-directory"
+      ],
+      "crate": "nds-save",
+      "id": "save.flash-directory",
+      "notes": "FLASH directory save container: superblocks holding a directory of named files with CRC-32-guarded, copy-on-write allocations, with fields decoded, repaired and written back unchanged.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "save",
+      "corpus_keys": [
+        "save-slot-records"
+      ],
+      "crate": "nds-save",
+      "id": "save.slot-records",
+      "notes": "Fixed-stride slot-record save container: one checksum and magic per slot, a bad slot reading as empty, with fields decoded, repaired and written back unchanged.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "text-mesgbmg1"
+      ],
+      "crate": "nds-text",
+      "id": "text.bmg",
+      "notes": "MessageEditor MESGbmg1 message resource: INF1/DAT1/STR1/MID1/FLW1/FLI1 blocks, messages decoded to escaped text and exported to JSON and PO, edited and relaid out, and built fresh from parts.",
+      "signatures": [
+        "MESG"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "enginetext-comment-text"
+      ],
+      "crate": "nds-enginetext",
+      "id": "text.comment-text",
+      "notes": "Comment-led engine script/table text: lines and `Name(...)` calls decoded to escaped text and JSON, kept byte-identical including line endings.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "text-gnal"
+      ],
+      "crate": "nds-text",
+      "id": "text.gnal",
+      "notes": "Engine GNAL localisation file: wide or compact entry headers over UTF-16LE or CP1252 lines, decoded to escaped text, edited and built fresh from entries.",
+      "signatures": [
+        "GNAL"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "enginetext-labeldefs"
+      ],
+      "crate": "nds-enginetext",
+      "id": "text.labeldefs",
+      "notes": "NITRO-SDK 2D converter label-definition header (*_LBLDEFS.h): numbered animation labels and the converter banner decoded to JSON, kept byte-identical.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "enginetext-manifest"
+      ],
+      "crate": "nds-enginetext",
+      "id": "text.manifest",
+      "notes": "Engine keyword-statement manifest text (`Texture \"...\"`, `Model \"...\"`, ...): lexed statements decoded to JSON, kept byte-identical.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "text-offset-table"
+      ],
+      "crate": "nds-text",
+      "id": "text.offset-table",
+      "notes": "Detected offset-table string container (header, offset table and string pool over several addressing and header-field conventions), decoded to escaped text, relaid out after edits and written back byte-identically.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "text-strl"
+      ],
+      "crate": "nds-text",
+      "id": "text.strl",
+      "notes": "Engine .STRL string table: fixed 16-byte records with a hashed id over a UTF-16LE string pool, decoded to escaped text, edited and built fresh from records.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "enginetext-taginfo"
+      ],
+      "crate": "nds-enginetext",
+      "id": "text.taginfo",
+      "notes": "Engine `<INFO>` tag-record file (.bxi): tagged records, some carrying embedded binary payloads, decoded to escaped text and JSON, kept byte-identical.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "video",
+      "corpus_keys": [
+        "media-bink"
+      ],
+      "crate": "nds-media",
+      "id": "video.bink",
+      "notes": "RAD Game Tools Bink movie container (revision i): frame and audio track table kept byte-identical; the Bink video and audio codecs stay opaque.",
+      "signatures": [
+        "BIKi"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "video",
+      "corpus_keys": [
+        "media-mods",
+        "media-mods-reference"
+      ],
+      "crate": "nds-media",
+      "id": "video.mods",
+      "notes": "Mobiclip MODS movie container: frame table, audio track parameters and optional codebook/key-frame index kept byte-identical; the Mobiclip audio and video codecs stay opaque.",
+      "signatures": [
+        "MODS"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce"
+      ],
+      "category": "video",
+      "corpus_keys": [
+        "media-vx",
+        "media-vx-reference"
+      ],
+      "crate": "nds-media",
+      "id": "video.vx",
+      "notes": "Actimagine VX movie container: frame table and audio track parameters kept byte-identical; the VX audio and video codecs stay opaque.",
+      "signatures": [
+        "VXDS"
+      ],
+      "tier": 2
+    }
+  ],
+  "patch_formats": [
+    "bps",
+    "ips",
+    "ups"
+  ],
+  "save_engines": [
+    "save.block-journal",
+    "save.copy-pair-records",
+    "save.crc-chained-blocks",
+    "save.flash-directory",
+    "save.slot-records"
+  ],
+  "schema": "formatkit.capabilities.v1",
+  "summary": {
+    "by_capability": {
+      "author": 42,
+      "decode": 83,
+      "edit": 23,
+      "parse": 110,
+      "reproduce": 102
+    },
+    "by_tier": {
+      "0": 0,
+      "1": 4,
+      "2": 109,
+      "3": 0
+    },
+    "formats": 113
+  },
+  "tool": "ndskit",
+  "version": "0.1.0"
+}

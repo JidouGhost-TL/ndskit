@@ -452,6 +452,32 @@ impl<'r> Walker<'r> {
         Ok((w, fs))
     }
 
+    /// Walk one standalone file (not a cartridge image) named `name`: the file is the
+    /// first object, followed by everything below it.
+    pub fn walk_file(data: &'r [u8], name: &str) -> Self {
+        let mut w = Walker {
+            rom: data,
+            objs: Vec::new(),
+        };
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
+        let path = format!("/{name}");
+        let place = Place {
+            key: safe_path(&path),
+            path,
+            chain: Vec::new(),
+            group: "dir:".into(),
+            order: 0,
+            name,
+            parent: None,
+            meta: Value::Null,
+            decoded: None,
+        };
+        w.add(Src::Rom(0, data.len()), place, 0);
+        w.join_split_textures();
+        w.join_pack_parts();
+        w
+    }
+
     /// Texture files stored in three parts (corpus-derived, one engine): a `BTX0` header
     /// `<stem>.txhdr` whose `fileSize` counts more than it holds, and in the same directory
     /// `<stem>.texd…` (texel data, possibly compressed) and `<stem>.plttd` (palette data)

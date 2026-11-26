@@ -96,3 +96,39 @@ Read `roundtrip_ok` as "we can rewrite this file without damaging it", not as
 output — rendered pixels, decoded PCM, exported MIDI, decompressed payloads —
 which a symmetric framing error does not reproduce, and repack checks that
 grow one member and demand every other member stays unchanged.
+
+## Command line
+
+The `ndskit` binary follows the GameTL canonical kit CLI standard.
+
+- **Thin CLI.** `ndskit-cli` parses arguments (clap v4 derive), calls one library
+  operation, renders its `ndskit::Report` (human text, JSON, or JSONL rows) and maps
+  failures to exit codes. Parsing, decoding, verification and file layout live in the
+  library crates and the `ndskit` facade's operation modules, never in the CLI crate.
+- **Grammar.** `ndskit <verb>` for the universal queries `info`, `detect`,
+  `capabilities`; `ndskit <noun> <verb>` for domain operations: `archive` (`list`,
+  `extract`), `assets` (`export`), `save` (`info`, `verify`, `get`, `set`, `fix`), `text`
+  (`extract`, `glyphs`, `replace`), `patch` (`apply`, `create`), `code` (`unpack`,
+  `overlay`), `audio`/`gfx`/`video` (`info`, `export`), and the console noun `rom`
+  (`info`, `static`, `unpack`, `pack`, `rebuild`, `trim`) for cartridge-image concepts.
+  A universal concept goes under its universal noun.
+- **Flags.** `-o/--output`, `--json`, `--jsonl`, `--format` (data formats only, never
+  output rendering), `--force`, `--verify`, `-j/--jobs`, `-q/--quiet`, `-V/--version` keep
+  the same names and meaning on every command. A command that writes refuses an existing
+  output file or non-empty output directory without `--force` (exit 2).
+- **Contracts.** `--version --json` prints `formatkit.build-identity.v1`;
+  `capabilities --json` prints `formatkit.capabilities.v1`. Exit codes are `0`, `1`
+  (runtime, format or verification failure), `2` (usage or refused overwrite), `130`
+  (interrupted). With `--json`/`--jsonl` a failure prints one
+  `{"ok": false, "error": {"code", "message", "exit_code"}}` object on stderr.
+- **Capabilities are code.** Each format crate's `catalog::FORMATS` records what it
+  supports for each format it owns and the highest verified tier; claim a capability only
+  with a public API and a test behind it, and tier 2 only for formats whose listed corpus
+  keys pass in required mode. Regenerate `CAPABILITIES.md` and `capabilities.json` with
+  `NDSKIT_BLESS=1 cargo test -p ndskit-cli --test capabilities`.
+- **Compatibility.** The pre-standard spellings stay as hidden commands with their
+  original arguments and output (scripts depend on them); new behaviour goes only into
+  the standard grammar.
+- **Hooks.** `git config core.hooksPath .githooks` enables the pre-commit privacy gates
+  (clean-room scan of the index snapshot, private-path scan); they need a gametl
+  checkout (`GAMETL_DIR`).
