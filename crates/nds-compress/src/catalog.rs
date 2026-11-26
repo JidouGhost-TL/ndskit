@@ -14,7 +14,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &[],
         corpus_keys: &["tagged-lz10"],
-        notes: "DS tagged LZ77 (method 0x10) stream: decoded to the declared size, and encoded from arbitrary input with explicit match-selection rules.",
+        notes: "DS tagged LZ77 (method 0x10) stream: decoded to the declared size, and encoded from arbitrary input with explicit match-selection rules: greedy rule sets (minimum distance, nearest or farthest on ties) and a ring-buffer binary-tree match finder, each reproducing a family of shipped encoders.",
     },
     FormatEntry {
         id: "compression.lz11",

@@ -99,8 +99,10 @@ pub fn probe(input: &[u8], max_output: usize) -> Option<DecodeOutcome> {
 
 pub mod backward;
 pub mod catalog;
+pub mod deflate;
 pub mod huffman;
 pub mod lz;
+pub mod reproduce;
 pub mod wrapped;
 
 /// Re-encode `data` with the method (and parameter) named by `tag`, the first byte of

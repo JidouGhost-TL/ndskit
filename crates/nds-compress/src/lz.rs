@@ -192,6 +192,306 @@ pub fn encode_extended(data: &[u8], rules: Rules) -> formatkit_core::Result<Vec<
     Ok(out)
 }
 
+/// The ring-buffer binary-tree match finder another family of shipped `0x10` encoders
+/// uses (corpus-derived: our own analysis of shipped streams that no greedy rule set
+/// reproduces).
+///
+/// The encoder keeps a 4096-byte ring holding the 18-byte lookahead and the 4078 bytes
+/// before it, so no copy reaches farther than 4078 bytes. Every position is inserted
+/// into a binary search tree keyed by its 18 bytes (one tree per first byte), and the
+/// match is the one found while inserting: walking from the root, each node's common
+/// prefix with the new key is measured, the longest wins and a later node only
+/// replaces it when strictly longer (so ties go to the node met first on the path, not
+/// to the nearest or farthest position); a node with all 18 bytes equal is replaced by
+/// the new position. A position that slides out of the window is deleted from its
+/// tree. The match is then cut to the bytes left in the input; at least 3 bytes make a
+/// copy. Near the end the comparisons run into the ring past the input, which still
+/// holds the bytes 4096 positions back, or `fill` before any were written there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeRules {
+    /// The ring's initial contents: `Some(byte)`, or `None` for history that matches
+    /// nothing.
+    pub fill: Option<u8>,
+}
+
+impl TreeRules {
+    /// Every variant seen in shipped streams, most common first.
+    pub const ALL: [TreeRules; 3] = [
+        TreeRules { fill: Some(0) },
+        TreeRules { fill: Some(0x20) },
+        TreeRules { fill: None },
+    ];
+
+    /// A short name for logs (`tree-fill00`, `tree-nofill`).
+    pub fn name(self) -> String {
+        match self.fill {
+            Some(b) => format!("tree-fill{b:02x}"),
+            None => "tree-nofill".into(),
+        }
+    }
+}
+
+/// The tree match finder of [`TreeRules`], over absolute positions.
+struct Tree<'a> {
+    data: &'a [u8],
+    fill: Option<u8>,
+    /// Per position: parent, left and right child (`NIL` when absent).
+    dad: Vec<usize>,
+    lson: Vec<usize>,
+    rson: Vec<usize>,
+    /// Per first byte: the tree's root.
+    root: [usize; 256],
+}
+
+const NIL: usize = usize::MAX;
+const RING: usize = 4096;
+const LOOKAHEAD: usize = MAX_LEN;
+/// Farthest copy: the ring less the lookahead.
+const TREE_MAX_DIST: usize = RING - LOOKAHEAD;
+
+impl<'a> Tree<'a> {
+    fn new(data: &'a [u8], fill: Option<u8>) -> Self {
+        let n = data.len();
+        Self {
+            data,
+            fill,
+            dad: vec![NIL; n],
+            lson: vec![NIL; n],
+            rson: vec![NIL; n],
+            root: [NIL; 256],
+        }
+    }
+
+    /// The ring's byte for position `q` (`None` never compares equal).
+    fn at(&self, q: usize) -> Option<u8> {
+        match self.data.get(q) {
+            Some(&b) => Some(b),
+            None if q >= RING => Some(self.data[q - RING]),
+            None => self.fill,
+        }
+    }
+
+    /// Insert position `r`; returns the longest match met on the way as
+    /// `(length, position)`.
+    fn insert(&mut self, r: usize) -> (usize, usize) {
+        let key = usize::from(self.data[r]);
+        let (mut best_len, mut best_pos) = (0, 0);
+        let mut p = self.root[key];
+        if p == NIL {
+            self.root[key] = r;
+            return (0, 0);
+        }
+        loop {
+            let mut i = 1;
+            let mut greater = true;
+            while i < LOOKAHEAD {
+                let (a, b) = (self.at(r + i), self.at(p + i));
+                if a != b {
+                    // `None` (history that matches nothing) sorts below every byte.
+                    greater = a > b;
+                    break;
+                }
+                i += 1;
+            }
+            if i > best_len {
+                best_len = i;
+                best_pos = p;
+                if i >= LOOKAHEAD {
+                    break;
+                }
+            }
+            let next = if greater { self.rson[p] } else { self.lson[p] };
+            if next == NIL {
+                if greater {
+                    self.rson[p] = r;
+                } else {
+                    self.lson[p] = r;
+                }
+                self.dad[r] = p;
+                return (best_len, best_pos);
+            }
+            p = next;
+        }
+        // `p` equals the new key in every byte: `r` takes its place.
+        self.dad[r] = self.dad[p];
+        self.lson[r] = self.lson[p];
+        self.rson[r] = self.rson[p];
+        for c in [self.lson[p], self.rson[p]] {
+            if c != NIL {
+                self.dad[c] = r;
+            }
+        }
+        self.relink(p, r, key);
+        self.dad[p] = NIL;
+        self.lson[p] = NIL;
+        self.rson[p] = NIL;
+        (best_len, best_pos)
+    }
+
+    /// Point `p`'s parent (or the root) at `q` instead.
+    fn relink(&mut self, p: usize, q: usize, key: usize) {
+        let d = self.dad[p];
+        if d == NIL {
+            self.root[key] = q;
+        } else if self.rson[d] == p {
+            self.rson[d] = q;
+        } else {
+            self.lson[d] = q;
+        }
+    }
+
+    /// Remove position `p` from its tree, if it is still in it.
+    fn delete(&mut self, p: usize) {
+        let key = usize::from(self.data[p]);
+        if self.dad[p] == NIL && self.root[key] != p {
+            return;
+        }
+        let q = if self.rson[p] == NIL {
+            self.lson[p]
+        } else if self.lson[p] == NIL {
+            self.rson[p]
+        } else {
+            // The predecessor (rightmost of the left subtree) takes `p`'s place.
+            let mut q = self.lson[p];
+            if self.rson[q] != NIL {
+                while self.rson[q] != NIL {
+                    q = self.rson[q];
+                }
+                let d = self.dad[q];
+                self.rson[d] = self.lson[q];
+                if self.lson[q] != NIL {
+                    let c = self.lson[q];
+                    self.dad[c] = d;
+                }
+                self.lson[q] = self.lson[p];
+                let c = self.lson[p];
+                self.dad[c] = q;
+            }
+            self.rson[q] = self.rson[p];
+            let c = self.rson[p];
+            self.dad[c] = q;
+            q
+        };
+        if q != NIL {
+            self.dad[q] = self.dad[p];
+        }
+        self.relink(p, q, key);
+        self.dad[p] = NIL;
+        self.lson[p] = NIL;
+        self.rson[p] = NIL;
+    }
+}
+
+/// Encode `data` (1..=0xFF_FFFF bytes) as a tagged `0x10` stream with the tree match
+/// finder of [`TreeRules`].
+pub fn encode_tree(data: &[u8], rules: TreeRules) -> formatkit_core::Result<Vec<u8>> {
+    let n = data.len();
+    let mut out = Vec::with_capacity(n + n / 8 + 8);
+    write_tagged_header(&mut out, 0x10, n)?;
+    let mut tree = Tree::new(data, rules.fill);
+    // Positions up to `inserted` are in the tree; `found` is the match at `i`.
+    let mut found = (0, 0);
+    let mut inserted = 0;
+    let mut advance = |tree: &mut Tree, upto: usize, found: &mut (usize, usize)| {
+        while inserted <= upto && inserted < n {
+            if inserted > TREE_MAX_DIST {
+                tree.delete(inserted - TREE_MAX_DIST - 1);
+            }
+            *found = tree.insert(inserted);
+            inserted += 1;
+        }
+    };
+    let mut i = 0;
+    advance(&mut tree, 0, &mut found);
+    while i < n {
+        let flag_at = out.len();
+        out.push(0);
+        for bit in 0..8 {
+            if i >= n {
+                break;
+            }
+            let len = found.0.min(n - i);
+            if len >= MIN_LEN {
+                out[flag_at] |= 0x80 >> bit;
+                let (l, d) = (len - MIN_LEN, i - found.1 - 1);
+                out.push(((l << 4) | (d >> 8)) as u8);
+                out.push(d as u8);
+                i += len;
+            } else {
+                out.push(data[i]);
+                i += 1;
+            }
+            advance(&mut tree, i, &mut found);
+        }
+    }
+    Ok(out)
+}
+
+/// One encoder policy, run only when the ones before it missed.
+type Policy<'a> = Box<dyn Fn() -> Option<Vec<u8>> + 'a>;
+
+/// How a stored tagged LZ stream sits in its file, for [`reproduce`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Framing {
+    /// `0x11` rather than `0x10`.
+    pub extended: bool,
+    /// Bytes in front of the stream (a container prefix such as `LZ77`).
+    pub prefix: &'static [u8],
+    /// Zero bytes pad the stream to a multiple of 4.
+    pub pad4: bool,
+}
+
+/// Reproduce a stored tagged LZ stream from its decoded bytes with the first encoder
+/// policy that gives it byte for byte: every greedy rule set ([`Rules::ALL`]), the
+/// stream's own minimum distance with either tie (encoders that never copy from
+/// closer), then (`0x10` only) the tree match finder ([`TreeRules::ALL`]). Later
+/// policies run only when the earlier ones miss.
+pub fn reproduce(stored: &[u8], data: &[u8], framing: Framing) -> crate::reproduce::Outcome {
+    let Framing {
+        extended,
+        prefix,
+        pad4,
+    } = framing;
+    let frame = |s: formatkit_core::Result<Vec<u8>>| {
+        s.ok().map(|s| {
+            let mut v = [prefix, &s].concat();
+            if pad4 {
+                v.resize(v.len().next_multiple_of(4), 0);
+            }
+            v
+        })
+    };
+    let greedy = |r: Rules| {
+        frame(if extended {
+            encode_extended(data, r)
+        } else {
+            encode(data, r)
+        })
+    };
+    let mut policies: Vec<(String, Policy)> = Vec::new();
+    for r in Rules::ALL {
+        policies.push((r.name(), Box::new(move || greedy(r))));
+    }
+    // A stream without copies (data shorter than the encoder's minimum) is probed at
+    // the largest distance.
+    let m = min_distance_used(stored.get(prefix.len()..).unwrap_or(&[])).unwrap_or(MAX_DIST);
+    if m > 2 {
+        for tie in [Tie::Nearest, Tie::Farthest] {
+            let r = Rules {
+                min_distance: m,
+                tie,
+            };
+            policies.push((r.name(), Box::new(move || greedy(r))));
+        }
+    }
+    if !extended {
+        for t in TreeRules::ALL {
+            policies.push((t.name(), Box::new(move || frame(encode_tree(data, t)))));
+        }
+    }
+    crate::reproduce::Outcome::first_exact(stored, policies.into_iter().map(|(n, f)| (n, f())))
+}
+
 /// The smallest copy distance a tagged `0x10` or `0x11` stream uses, or `None` when it
 /// has no copies or does not parse.
 ///
@@ -334,6 +634,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn tree_rules_round_trip_within_the_ring() {
+        let mut long = samples();
+        long.push((0..12000u32).map(|i| (i % 4093 % 251) as u8).collect());
+        for d in long {
+            for r in TreeRules::ALL {
+                let e = encode_tree(&d, r).unwrap();
+                assert_eq!(
+                    decode_tagged_lz77(&e, d.len()).unwrap().bytes,
+                    d,
+                    "{}",
+                    r.name()
+                );
+                assert!(min_distance_used(&e).is_some());
+            }
+        }
+        // A copy never reaches past the ring less the lookahead.
+        let mut d: Vec<u8> = (0..4078u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        d.extend_from_slice(&d.clone()[..40]);
+        let e = encode_tree(&d, TreeRules::ALL[0]).unwrap();
+        assert_eq!(decode_tagged_lz77(&e, d.len()).unwrap().bytes, d);
+        assert_eq!(
+            encode_tree(b"ab", TreeRules::ALL[0]).unwrap(),
+            [0x10, 2, 0, 0, 0, b'a', b'b']
+        );
     }
 
     #[test]
