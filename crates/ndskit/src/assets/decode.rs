@@ -493,6 +493,9 @@ fn sdat(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     match snd::Sdat::parse(data) {
         Ok(s) => {
             out.info = json!({"files": s.files.len()});
+            if s.symbols_raw.is_some() {
+                out.info["symbols"] = json!("unresolvable; SYMB kept verbatim");
+            }
             json_file(ctx, &mut out, ex(&ctx.objs[i], ".sdat.json"), &s.to_json());
             verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
         }

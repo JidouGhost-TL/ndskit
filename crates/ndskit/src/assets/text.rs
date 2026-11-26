@@ -3,16 +3,16 @@
 //! (encoding detected, exported as UTF-8 with the lossless escaped form).
 
 use ndskit::text::{
-    self, bmg, detect, export, gnal, offtab::OffsetTable, strl, Codec, TagStyle, TextEncoding,
+    self, bmg, detect, export, gnal, mesgtab, offtab::OffsetTable, strl, Codec, TagStyle, TextEncoding,
 };
 use serde_json::json;
 
 use super::decode::{ex, file, json_file, verify, Ctx, Outcome};
 
 /// Extensions of files that are plain text when they decode as text.
-const TEXT_EXTS: [&str; 18] = [
+const TEXT_EXTS: [&str; 19] = [
     "txt", "csv", "xml", "ini", "h", "c", "lua", "html", "htm", "stt", "kbdmap", "cfg", "json",
-    "def", "lst", "sadl", "tsv", "inf",
+    "def", "lst", "sadl", "tsv", "inf", "bat",
 ];
 
 /// Extensions the offset-table detector is tried on (the survey's containers).
@@ -30,6 +30,23 @@ const MIN_COVERAGE: f32 = 0.9;
 pub fn text(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     if bmg::is_bmg(data) {
         return Some(message_resource(ctx, i, data));
+    }
+    if mesgtab::is_mesg_table(data) {
+        // Same `MESG` signature as MessageEditor's resources, so the same format bucket.
+        let mut out = table(
+            ctx,
+            i,
+            data,
+            "MESG",
+            mesgtab::MesgTable::parse(data).map(|t| {
+                let w = t.to_bytes();
+                (t.to_json(), w)
+            }),
+        );
+        if out.info.is_object() {
+            out.info["variant"] = json!("message-table");
+        }
+        return Some(out);
     }
     if strl::is_strl(data) {
         return Some(table(

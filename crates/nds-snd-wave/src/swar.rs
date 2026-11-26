@@ -7,7 +7,11 @@
 //!
 //! Every archive in the corpus stores its waves in table order, back to back from the end
 //! of the offset table to `fileSize`; [`Swar::parse`] requires that layout so that
-//! [`Swar::to_bytes`] can rebuild the table exactly.
+//! [`Swar::to_bytes`] can rebuild the table exactly. One corpus-observed exception: a wave
+//! whose declared length (`loopstart + looplen` words) runs past the next wave's offset.
+//! Its stored bytes end at the next offset, and playing it reads on into the next wave's
+//! bytes; [`Swar::overlapping`] records the stored length of each such wave so the layout
+//! is rebuilt exactly, while [`WaveData::samples`] holds the full declared span.
 #[allow(unused_imports)]
 use crate::prelude::*;
 
@@ -35,6 +39,10 @@ pub struct Swar {
     /// `reserved[7]` as stored.
     pub reserved: [u32; 7],
     pub waves: Vec<WaveData>,
+    /// `(wave index, stored bytes including the 12-byte header)` for each wave whose
+    /// declared samples run past the next wave's offset (see the module docs). Empty for
+    /// back-to-back archives.
+    pub overlapping: Vec<(usize, usize)>,
     /// Bytes after `fileSize` in the buffer (container alignment).
     pub trailing: Vec<u8>,
 }
@@ -86,8 +94,10 @@ impl Swar {
         let spans = parse_counted_offset_array_with_count(bytes, &SWAR_TOC_SPEC, count)
             .map_err(|e| WaveError::Inconsistent(format!("SWAR offset table: {e}")))?;
         let mut waves = Vec::with_capacity(count);
+        let mut overlapping = Vec::new();
         let mut pos = table_end;
-        for span in spans {
+        let offsets: Vec<usize> = spans.iter().map(|s| s.offset as usize).collect();
+        for (i, span) in spans.iter().enumerate() {
             let off = span.offset as usize;
             if off != pos {
                 return Err(WaveError::Inconsistent(format!(
@@ -97,7 +107,15 @@ impl Swar {
             }
             let (w, len) = WaveData::parse(&bytes[off..])
                 .map_err(|e| WaveError::Inconsistent(format!("wave {}: {e}", span.index)))?;
-            pos += len;
+            // A declared span that runs past the next wave: stored bytes end there.
+            let stored = match offsets.get(i + 1) {
+                Some(&next) if off + len > next && next > off + crate::wave::WaveParam::SIZE => {
+                    overlapping.push((i, next - off));
+                    next - off
+                }
+                _ => len,
+            };
+            pos += stored;
             waves.push(w);
         }
         if pos != bytes.len() {
@@ -111,6 +129,7 @@ impl Swar {
             top_link,
             reserved,
             waves,
+            overlapping,
             trailing: file.trailing.to_vec(),
         })
     }
@@ -122,13 +141,22 @@ impl Swar {
             p.extend_from_slice(&r.to_le_bytes());
         }
         p.extend_from_slice(&(self.waves.len() as u32).to_le_bytes());
+        let stored = |i: usize, w: &WaveData| {
+            self.overlapping
+                .iter()
+                .find(|(j, _)| *j == i)
+                .map_or(w.byte_len(), |&(_, n)| n.min(w.byte_len()))
+        };
         let mut off = TABLE_OFFSET + 4 * self.waves.len();
-        for w in &self.waves {
+        for (i, w) in self.waves.iter().enumerate() {
             p.extend_from_slice(&(off as u32).to_le_bytes());
-            off += w.byte_len();
+            off += stored(i, w);
         }
-        for w in &self.waves {
+        for (i, w) in self.waves.iter().enumerate() {
+            let n = stored(i, w);
+            let start = p.len();
             w.write_to(&mut p);
+            p.truncate(start + n);
         }
         crate::write_framed(
             Signature(SIGNATURE),
@@ -171,6 +199,7 @@ mod tests {
             top_link: 0,
             reserved: [0; 7],
             waves: vec![wave(2), wave(5)],
+            overlapping: vec![],
             trailing: vec![0; 4],
         };
         let b = s.to_bytes();
@@ -182,5 +211,39 @@ mod tests {
         let mut bad = b.clone();
         bad[56] = 3;
         assert!(Swar::parse(&bad).is_err());
+    }
+
+    #[test]
+    fn overlapping_wave_roundtrip() {
+        // Wave 0 declares 5 words after loop start but only 2 are stored before wave 1:
+        // its samples run on into wave 1's bytes, as the hardware reads them.
+        let w1 = wave(4);
+        let w0_full = wave(5);
+        let stored0 = WaveParam::SIZE + 4 * (1 + 2);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 28]);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        let t0 = TABLE_OFFSET + 8;
+        bytes.extend_from_slice(&(t0 as u32).to_le_bytes());
+        bytes.extend_from_slice(&((t0 + stored0) as u32).to_le_bytes());
+        let mut body = w0_full.to_bytes();
+        body.truncate(stored0);
+        bytes.extend_from_slice(&body);
+        w1.write_to(&mut bytes);
+        let file = crate::write_framed(
+            Signature(SIGNATURE),
+            0x100,
+            &[(Signature(DATA), &bytes)],
+            &[],
+        );
+        let s = Swar::parse(&file).unwrap();
+        assert_eq!(s.overlapping, vec![(0, stored0)]);
+        assert_eq!(s.waves[0].samples.len(), w0_full.samples.len());
+        assert_eq!(
+            &s.waves[0].samples[stored0 - WaveParam::SIZE..],
+            &file[t0 + stored0..][..s.waves[0].samples.len() - (stored0 - WaveParam::SIZE)]
+        );
+        assert_eq!(s.to_bytes(), file);
     }
 }

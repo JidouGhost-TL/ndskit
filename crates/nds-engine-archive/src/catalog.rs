@@ -54,4 +54,14 @@ pub const FORMATS: &[FormatEntry] = &[
         corpus_keys: &["engine-soundlist"],
         notes: "Engine sound bind list (WAVE / BANK / SEQ chunks of u32 resource ids, layout from the engine's three bind passes): id tables kept byte-identical and buildable from id lists.",
     },
+    FormatEntry {
+        id: "data.sdat-record-pack",
+        category: Category::Data,
+        crate_name: "nds-engine-archive",
+        capabilities: caps::PRA,
+        tier: 2,
+        signatures: &["SDAT"],
+        corpus_keys: &["engine-sdat-record-pack"],
+        notes: "Engine record pack signed SDAT without a NITRO-System header (corpus-derived): id/kind/offset index, zero padding and self-sized records kept byte-identical and buildable from a record list; payloads stay opaque.",
+    },
 ];

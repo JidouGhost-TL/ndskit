@@ -41,6 +41,7 @@ pub mod detect;
 pub mod encoding;
 pub mod export;
 pub mod gnal;
+pub mod mesgtab;
 pub mod message;
 pub mod offtab;
 pub mod strl;

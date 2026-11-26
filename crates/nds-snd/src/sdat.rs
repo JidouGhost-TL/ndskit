@@ -605,6 +605,11 @@ pub struct Sdat {
     /// Bytes from the end of `NNSSndArcHeader` to `headerSize`.
     pub header_reserved: Vec<u8>,
     pub symbols: Option<Symbols>,
+    /// The SYMB block kept verbatim (header included) with the archive header's stored
+    /// SYMB size word, when its tables do not resolve to strings inside the block. One
+    /// retail archive has the block overwritten from its 96th sequence entry on; the
+    /// runtime never reads symbols, so the archive still plays. `symbols` is then `None`.
+    pub symbols_raw: Option<(Vec<u8>, u32)>,
     pub info: Info,
     pub files: Vec<SdatFile>,
     /// How file images are placed in the FILE block.
@@ -689,7 +694,10 @@ impl Sdat {
             return Err(SndError::Malformed("SDAT has unexpected blocks".into()));
         }
 
-        let symbols = symb.map(Symbols::parse).transpose()?;
+        let (symbols, symbols_raw) = match symb.map(Symbols::parse).transpose() {
+            Ok(s) => (s, None),
+            Err(_) => (None, symb.map(|blk| (blk.to_vec(), word(1).unwrap_or(0)))),
+        };
         let info_m = Info::parse(info)?;
         let n = count_at(fat, BLOCK_HEADER_SIZE, "FAT count")? as usize;
         let fcount = u32_at(fimg, BLOCK_HEADER_SIZE, "FILE count")?;
@@ -753,6 +761,7 @@ impl Sdat {
             version: file.header.version,
             header_reserved: b[ARC_HEADER_SIZE..hs].to_vec(),
             symbols,
+            symbols_raw,
             info: info_m,
             files,
             file_layout,
@@ -772,6 +781,11 @@ impl Sdat {
             words[0] = to_u32(out.len(), "SDAT size")?;
             words[1] = to_u32(unpadded, "SDAT size")?;
             out.extend_from_slice(&blk);
+            blocks += 1;
+        } else if let Some((blk, size)) = &self.symbols_raw {
+            words[0] = to_u32(out.len(), "SDAT size")?;
+            words[1] = *size;
+            out.extend_from_slice(blk);
             blocks += 1;
         }
         let info = self.info.build()?;

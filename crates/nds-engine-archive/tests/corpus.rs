@@ -321,7 +321,10 @@ impl Digest for SoundListDigest {
         let lists: Vec<Value> = [("waves", &s.waves), ("banks", &s.banks), ("seqs", &s.seqs)]
             .iter()
             .map(|(n, ids)| {
-                coverage.insert(format!("{n}:{}", if ids.is_empty() { "empty" } else { "ids" }));
+                coverage.insert(format!(
+                    "{n}:{}",
+                    if ids.is_empty() { "empty" } else { "ids" }
+                ));
                 let raw: Vec<u8> = ids.iter().flat_map(|x| x.to_le_bytes()).collect();
                 json!({"list": n, "count": ids.len(), "hash": hash_bytes(&raw)})
             })
@@ -343,4 +346,42 @@ impl Digest for SoundListDigest {
 #[test]
 fn engine_soundlist() {
     formatkit_corpus_test::run_dir("engine-soundlist", &SoundListDigest);
+}
+
+/// `engine-sdat-record-pack`: one `SDAT`-signed record pack per sample: record count,
+/// id/kind/size table and payload hashes, byte-identical write.
+struct SpotDataDigest;
+
+impl Digest for SpotDataDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::spotdata::SpotData;
+        let s = SpotData::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let mut table = Vec::new();
+        let mut payloads = Vec::new();
+        for r in &s.records {
+            table.extend_from_slice(&r.id.to_le_bytes());
+            table.extend_from_slice(&r.kind.to_le_bytes());
+            table.extend_from_slice(&(r.payload.len() as u32).to_le_bytes());
+            payloads.extend_from_slice(&r.payload);
+        }
+        let kinds: BTreeSet<u16> = s.records.iter().map(|r| r.kind).collect();
+        coverage.insert(format!("version:{}", s.version));
+        coverage.insert(format!("index-padding:{}", s.index_padding));
+        let roundtrip_ok = s.to_bytes().is_ok_and(|w| w == bytes);
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "records": s.records.len(), "kinds": kinds.len(),
+                   "table_hash": hash_bytes(&table), "payload_hash": hash_bytes(&payloads),
+                   "roundtrip_ok": roundtrip_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_sdat_record_pack() {
+    formatkit_corpus_test::run_dir("engine-sdat-record-pack", &SpotDataDigest);
 }

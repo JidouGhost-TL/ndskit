@@ -541,11 +541,27 @@ fn sample_sdat() -> Sdat {
         version: 0x0100,
         header_reserved: vec![0; 16],
         symbols: Some(symbols),
+        symbols_raw: None,
         info,
         files,
         file_layout: FileLayout::Aligned(32),
         trailing: vec![],
     }
+}
+
+#[test]
+fn sdat_unresolvable_symbols_kept_verbatim() {
+    let bytes = sample_sdat().to_bytes().unwrap();
+    // Point the first sequence symbol past the end of SYMB, as an overwritten block does.
+    let symb = u32::from_le_bytes(bytes[0x10..0x14].try_into().unwrap()) as usize;
+    let seq_tab =
+        symb + u32::from_le_bytes(bytes[symb + 8..symb + 12].try_into().unwrap()) as usize;
+    let mut bad = bytes.clone();
+    bad[seq_tab + 4..seq_tab + 8].copy_from_slice(&0x674e_2f26u32.to_le_bytes());
+    let s = Sdat::parse(&bad).unwrap();
+    assert!(s.symbols.is_none());
+    assert!(s.symbols_raw.is_some());
+    assert_eq!(s.to_bytes().unwrap(), bad);
 }
 
 #[test]

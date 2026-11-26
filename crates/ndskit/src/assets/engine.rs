@@ -23,6 +23,41 @@ pub fn engine(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         .or_else(|| enginetext(ctx, i, data))
         .or_else(|| rev(ctx, i, data))
         .or_else(|| soundlist(ctx, i, data))
+        .or_else(|| spotdata(ctx, i, data))
+}
+
+/// `SDAT`-signed record pack (no NITRO header): the index as JSON and every record payload.
+pub fn spotdata(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::engine_archive::spotdata::SpotData;
+    if !SpotData::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-engine-archive");
+    let o = &ctx.objs[i];
+    let s = match SpotData::parse(data) {
+        Ok(s) => s,
+        Err(e) => {
+            out.errors.push(format!("SDAT record pack: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
+    out.info = json!({"records": s.records.len(), "version": s.version});
+    let index: Vec<_> = s
+        .records
+        .iter()
+        .map(|r| json!({"id": r.id, "kind": r.kind, "size": r.payload.len()}))
+        .collect();
+    json_file(
+        ctx,
+        &mut out,
+        ex(o, ".json"),
+        &json!({"format": "SDAT-record-pack", "version": s.version, "records": index}),
+    );
+    for (n, r) in s.records.iter().enumerate() {
+        file(ctx, &mut out, ex(o, &format!(".records/{n:04}_{:04x}_{:04x}.bin", r.id, r.kind)), &r.payload);
+    }
+    Some(out)
 }
 
 /// `.REV` chunk file: JSON of the header and chunk table, and every chunk payload.

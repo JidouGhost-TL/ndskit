@@ -775,6 +775,24 @@
       ],
       "category": "data",
       "corpus_keys": [
+        "engine-sdat-record-pack"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "data.sdat-record-pack",
+      "notes": "Engine record pack signed SDAT without a NITRO-System header (corpus-derived): id/kind/offset index, zero padding and self-sized records kept byte-identical and buildable from a record list; payloads stay opaque.",
+      "signatures": [
+        "SDAT"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "reproduce",
+        "author"
+      ],
+      "category": "data",
+      "corpus_keys": [
         "engine-soundlist"
       ],
       "crate": "nds-engine-archive",
@@ -1948,6 +1966,24 @@
       "capabilities": [
         "parse",
         "decode",
+        "reproduce"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "text-mesg-table"
+      ],
+      "crate": "nds-text",
+      "id": "text.mesg-table",
+      "notes": "Engine MESG message table (a file-size word where MESGbmg1 has its type; corpus-derived): ID/flag/offset entries over NUL-terminated UTF-16LE messages with 0xFFFF control codes of corpus-derived arity, decoded to escaped text and JSON and written back byte-identically.",
+      "signatures": [
+        "MESG"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
         "reproduce",
         "edit"
       ],
@@ -2083,19 +2119,19 @@
   "schema": "formatkit.capabilities.v1",
   "summary": {
     "by_capability": {
-      "author": 45,
-      "decode": 84,
+      "author": 46,
+      "decode": 85,
       "edit": 24,
-      "parse": 114,
-      "reproduce": 106
+      "parse": 116,
+      "reproduce": 108
     },
     "by_tier": {
       "0": 0,
       "1": 5,
-      "2": 112,
+      "2": 114,
       "3": 0
     },
-    "formats": 117
+    "formats": 119
   },
   "tool": "ndskit",
   "verified_patches": [

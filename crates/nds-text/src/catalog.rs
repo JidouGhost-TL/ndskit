@@ -15,6 +15,16 @@ pub const FORMATS: &[FormatEntry] = &[
         notes: "MessageEditor MESGbmg1 message resource: INF1/DAT1/STR1/MID1/FLW1/FLI1 blocks, messages decoded to escaped text and exported to JSON and PO, edited and relaid out, and built fresh from parts.",
     },
     FormatEntry {
+        id: "text.mesg-table",
+        category: Category::Text,
+        crate_name: "nds-text",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &["MESG"],
+        corpus_keys: &["text-mesg-table"],
+        notes: "Engine MESG message table (a file-size word where MESGbmg1 has its type; corpus-derived): ID/flag/offset entries over NUL-terminated UTF-16LE messages with 0xFFFF control codes of corpus-derived arity, decoded to escaped text and JSON and written back byte-identically.",
+    },
+    FormatEntry {
         id: "text.strl",
         category: Category::Text,
         crate_name: "nds-text",

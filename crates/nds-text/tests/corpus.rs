@@ -430,6 +430,68 @@ impl Digest for OffsetTableSubject {
     }
 }
 
+/// `text-mesg-table`: one engine `MESG` message table per sample: entry IDs and flags,
+/// message text and control-code counts (hashes), byte-identical write.
+struct MesgTableSubject;
+
+impl Digest for MesgTableSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        use nds_text::mesgtab::{MesgTable, Token};
+        let t = MesgTable::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let roundtrip_ok = t.to_bytes().map_err(|e| malformed("write", e))? == bytes;
+        let mut coverage = BTreeSet::new();
+        let mut ids = HashStream::new();
+        for e in &t.entries {
+            ids.update(&e.id.to_le_bytes());
+            ids.update(&e.flags.to_le_bytes());
+            ids.update(&(e.message as u32).to_le_bytes());
+        }
+        let mut tags = std::collections::BTreeMap::<String, usize>::new();
+        let mut text = HashStream::new();
+        for m in &t.messages {
+            for tok in m {
+                if let Token::Control { tag, args } = tok {
+                    *tags
+                        .entry(format!("{tag:#06x}/{}", args.len()))
+                        .or_default() += 1;
+                }
+            }
+            text.update(MesgTable::message_text(m).as_bytes());
+            text.update(b"\n");
+        }
+        coverage.insert(
+            if t.entries.len() > 1 {
+                "entries:many"
+            } else {
+                "entries:one"
+            }
+            .to_string(),
+        );
+        if t.entries.iter().enumerate().any(|(i, e)| e.message != i) {
+            coverage.insert("order:by-id-not-offset".into());
+        }
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "roundtrip_ok": roundtrip_ok,
+                "entries": t.entries.len(),
+                "ids_hash": ids.finish(),
+                "text_hash": text.finish(),
+                "control_codes": tags,
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn text_mesg_table_matches_spec() {
+    formatkit_corpus_test::run_dir("text-mesg-table", &MesgTableSubject);
+}
+
 #[test]
 fn text_mesgbmg1_matches_spec() {
     formatkit_corpus_test::run_dir("text-mesgbmg1", &BmgSubject);

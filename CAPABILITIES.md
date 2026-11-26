@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 117 | 112 | 5 | 0 |
+| all | 119 | 114 | 5 | 0 |
 
 ## rom
 
@@ -166,6 +166,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `text.gnal` | nds-text | parse, decode, reproduce, edit, author | 2 | `GNAL` | `text-gnal` | Engine GNAL localisation file: wide or compact entry headers over UTF-16LE or CP1252 lines, decoded to escaped text, edited and built fresh from entries. |
 | `text.labeldefs` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-labeldefs` | NITRO-SDK 2D converter label-definition header (*_LBLDEFS.h): numbered animation labels and the converter banner decoded to JSON, kept byte-identical. |
 | `text.manifest` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-manifest` | Engine keyword-statement manifest text (`Texture "..."`, `Model "..."`, ...): lexed statements decoded to JSON, kept byte-identical. |
+| `text.mesg-table` | nds-text | parse, decode, reproduce | 2 | `MESG` | `text-mesg-table` | Engine MESG message table (a file-size word where MESGbmg1 has its type; corpus-derived): ID/flag/offset entries over NUL-terminated UTF-16LE messages with 0xFFFF control codes of corpus-derived arity, decoded to escaped text and JSON and written back byte-identically. |
 | `text.offset-table` | nds-text | parse, decode, reproduce, edit | 2 |  | `text-offset-table` | Detected offset-table string container (header, offset table and string pool over several addressing and header-field conventions), decoded to escaped text, relaid out after edits and written back byte-identically. |
 | `text.strl` | nds-text | parse, decode, reproduce, edit, author | 2 |  | `text-strl` | Engine .STRL string table: fixed 16-byte records with a hashed id over a UTF-16LE string pool, decoded to escaped text, edited and built fresh from records. |
 | `text.taginfo` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-taginfo` | Engine `<INFO>` tag-record file (.bxi): tagged records, some carrying embedded binary payloads, decoded to escaped text and JSON, kept byte-identical. |
@@ -187,5 +188,6 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 |---|---|---|---:|---|---|---|
 | `data.nitro-framing` | nds-nitro | parse, reproduce, author | 1 |  |  | Common NITRO-System binary file framing (16-byte file header and data blocks) shared by graphics, 3D, sound and archive formats, with opt-in block-offset-table and lenient-size variants, written back byte-identically or built fresh from blocks. |
 | `data.sadl` | nds-media | parse, decode, reproduce | 2 |  | `media-labels` | NITRO-Composer sound/sequence archive label text file (.sadl/.sbdl, unrelated to the engine sadl-signature stream audio): #define constant lines decoded to JSON, kept byte-identical including line endings. |
+| `data.sdat-record-pack` | nds-engine-archive | parse, reproduce, author | 2 | `SDAT` | `engine-sdat-record-pack` | Engine record pack signed SDAT without a NITRO-System header (corpus-derived): id/kind/offset index, zero padding and self-sized records kept byte-identical and buildable from a record list; payloads stay opaque. |
 | `data.sound-bind-list` | nds-engine-archive | parse, reproduce, author | 2 | `WAVE` | `engine-soundlist` | Engine sound bind list (WAVE / BANK / SEQ chunks of u32 resource ids, layout from the engine's three bind passes): id tables kept byte-identical and buildable from id lists. |
 

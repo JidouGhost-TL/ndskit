@@ -29,6 +29,9 @@
 //! - Files with header version 1.2 (`0x0102`) carry a 24-byte info body: 4 bytes after
 //!   `pMap` that are kept verbatim as [`FontInfo::extension`] (observed to repeat
 //!   `cellHeight`, usually `maxCharWidth`, `baselinePos`, then 0).
+//! - Some fonts carry an empty CGLP (cell 0x0, `cellSize` 0, no glyph images; metrics and
+//!   code maps only), and one version 1.0 font stores 1 in the `reserved` byte that 1.1
+//!   turned into flags. Both are accepted and written back verbatim.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
@@ -217,8 +220,12 @@ pub struct GlyphBlock {
     pub max_char_width: u8,
     /// Bits per pixel, 1 to 8.
     pub bpp: u8,
-    /// `NNSG2dFontGlyphFlag` (reserved, and zero, in version 1.0).
+    /// `NNSG2dFontGlyphFlag`; in version 1.0 and older the byte is `reserved` (kept
+    /// verbatim; one retail font stores 1 there).
     pub flags: u8,
+    /// True for version 1.0 and older, where `flags` is the `reserved` byte: it is
+    /// written back unchanged but carries no vertical-writing or rotation meaning.
+    pub flags_reserved: bool,
     /// All glyph images, `cell_size` bytes each, glyph index order.
     pub data: Vec<u8>,
     /// Bytes after the last whole glyph (alignment padding).
@@ -271,11 +278,14 @@ impl GlyphBlock {
 
     /// Vertical-writing flag (version 1.1 and later).
     pub fn is_vertical(&self) -> bool {
-        self.flags & FLAG_TBRL != 0
+        !self.flags_reserved && self.flags & FLAG_TBRL != 0
     }
 
     /// Clockwise rotation of the stored glyphs in degrees (0, 90, 180, 270).
     pub fn rotation_degrees(&self) -> u16 {
+        if self.flags_reserved {
+            return 0;
+        }
         ((self.flags & FLAG_ROT_MASK) >> 1) as u16 * 90
     }
 }
@@ -495,20 +505,19 @@ fn parse_glyphs(p: &[u8], at: usize, version: u16) -> Result<GlyphBlock> {
         });
     }
     let expect = (cw as usize * ch as usize * bpp as usize).div_ceil(8);
-    if cs as usize != expect || cs == 0 {
+    if cs as usize != expect {
         return Err(Error::InvalidField {
             what: "CGLP cellSize",
             value: cs as u64,
         });
     }
-    if version <= VERSION_1_0 && p[7] != 0 {
-        return Err(Error::InvalidField {
-            what: "CGLP reserved (version 1.0 and older)",
-            value: p[7] as u64,
-        });
-    }
+    // Retail fonts with an empty 0x0 cell (cellSize 0) carry no glyph images: metrics
+    // and code maps only. The whole body is then padding and must be zero.
     let body = &p[8..];
-    let whole = body.len() / cs as usize * cs as usize;
+    let whole = match cs {
+        0 => 0,
+        _ => body.len() / cs as usize * cs as usize,
+    };
     let padding = body[whole..].to_vec();
     check_padding(&padding, "CGLP padding")?;
     Ok(GlyphBlock {
@@ -519,6 +528,7 @@ fn parse_glyphs(p: &[u8], at: usize, version: u16) -> Result<GlyphBlock> {
         max_char_width: p[5],
         bpp,
         flags: p[7],
+        flags_reserved: version <= VERSION_1_0,
         data: body[..whole].to_vec(),
         padding,
     })

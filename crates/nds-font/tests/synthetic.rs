@@ -24,6 +24,7 @@ fn glyphs(bpp: u8) -> GlyphBlock {
         max_char_width: 5,
         bpp,
         flags: 0,
+        flags_reserved: false,
         data: vec![0; 4 * (4 * 3 * bpp as usize).div_ceil(8)],
         padding: vec![],
     };
@@ -76,7 +77,10 @@ fn font(version: u16) -> Font {
     let wpad = |n: usize| vec![0u8; (4 - (8 + n * es) % 4) % 4];
     let blocks = vec![
         FontBlock::Info(info),
-        FontBlock::Glyphs(glyphs(1)),
+        FontBlock::Glyphs(GlyphBlock {
+            flags_reserved: version <= 0x0100,
+            ..glyphs(1)
+        }),
         FontBlock::Widths(WidthBlock {
             index_begin: 2,
             index_end: 3,
