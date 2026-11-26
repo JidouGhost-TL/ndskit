@@ -211,6 +211,12 @@ Ogg Vorbis decoding. Depend on a crate with `default-features = false` to drop i
 (`thumbv7em-none-eabi`); the others build on formatkit, which still needs `std`.
 `tools/check-no-std.sh` checks every crate with and without `std`.
 
+CI (`.github/workflows/ci.yml`) runs `cargo test`, `cargo clippy -D warnings` and a
+capabilities drift check on Linux, macOS and Windows, plus the privacy leak gates. The
+pre-commit hook in `.githooks/` runs the same gates locally
+(`git config core.hooksPath .githooks`); where the gate tooling is not available,
+`tools/privacy-gate.py` is the stand-alone equivalent.
+
 ## Local validation (optional)
 
 Unit tests and synthetic fixtures run everywhere with no setup. Real-data

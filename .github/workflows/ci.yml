@@ -1,0 +1,95 @@
+# ndskit CI: the same checks on Linux, macOS and Windows, plus the privacy leak gates.
+#
+#   build     cargo test + cargo clippy -D warnings on all three OS families, then the
+#             capabilities drift check (capabilities.json / CAPABILITIES.md must match
+#             what `ndskit capabilities` generates; the capabilities test enforces the
+#             same thing inside `cargo test`, this step shows the diff)
+#   privacy   the GameTL gates (`gametl.gates cleanroom --mode repo` over a snapshot of
+#             the index, `gametl.gates private` over the index) when the private gametl
+#             repository is reachable through the GAMETL_READ_TOKEN secret; always the
+#             stand-alone equivalent tools/privacy-gate.py (same rule families, no
+#             gametl needed)
+#
+# Tests that need retail data (formatkit-corpus-test goldens via FORMATKIT_CORPUS_DIR)
+# skip themselves on a runner; nothing here reads game files.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build:
+    name: test + clippy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The generated manifests are compared byte for byte: keep LF on Windows.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (pinned in rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test
+        run: cargo test --workspace --locked
+      - name: cargo clippy -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: capabilities drift check
+        shell: bash
+        run: |
+          cargo run -q -p ndskit-cli --locked -- capabilities --json > "$RUNNER_TEMP/capabilities.json"
+          cargo run -q -p ndskit-cli --locked -- capabilities --markdown > "$RUNNER_TEMP/CAPABILITIES.md"
+          diff -u capabilities.json "$RUNNER_TEMP/capabilities.json"
+          diff -u CAPABILITIES.md "$RUNNER_TEMP/CAPABILITIES.md"
+
+  privacy:
+    name: privacy leak gates
+    runs-on: ubuntu-latest
+    env:
+      HAS_GAMETL_TOKEN: ${{ secrets.GAMETL_READ_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the email rule allows this repository's commit authors
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: stand-alone privacy gate (tools/privacy-gate.py)
+        run: python3 tools/privacy-gate.py
+      - name: gametl (private; read token)
+        if: env.HAS_GAMETL_TOKEN == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: jidoughost/gametl
+          token: ${{ secrets.GAMETL_READ_TOKEN }}
+          path: .gametl
+      - name: GameTL gates (cleanroom + private)
+        if: env.HAS_GAMETL_TOKEN == 'true'
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.gametl
+        run: |
+          snap="$RUNNER_TEMP/snapshot"
+          git checkout-index --all --prefix="$snap/"
+          python3 -m gametl.gates cleanroom "$snap" --mode repo --no-host-identity
+          # the runner account's own name is not a leak (the local hook checks the real workstation user)
+          echo '{"allowed_usernames": ["runner"]}' > "$RUNNER_TEMP/private-gate.json"
+          python3 -m gametl.gates private --root . --config "$RUNNER_TEMP/private-gate.json"
+      - name: GameTL gates skipped
+        if: env.HAS_GAMETL_TOKEN != 'true'
+        run: echo "::warning::GAMETL_READ_TOKEN is not set; ran tools/privacy-gate.py in place of the GameTL gates"
