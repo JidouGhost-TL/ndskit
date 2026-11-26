@@ -91,6 +91,34 @@ fn textures_json(
     if t.size_counts_pools {
         coverage.insert("tex:size-counts-pools".into());
     }
+    match t.pltt_dict {
+        nds_g3d::tex::PlttDictPlacement::Own => {}
+        nds_g3d::tex::PlttDictPlacement::Unset => {
+            coverage.insert("tex:pltt-dict-unset".into());
+        }
+        nds_g3d::tex::PlttDictPlacement::SharedWithTextures => {
+            coverage.insert("tex:pltt-dict-shared".into());
+        }
+    }
+    if t.dict_pltt.size_unit != 4 && !t.dict_pltt.is_empty() {
+        coverage.insert(format!("tex:pltt-dict-unit-{}", t.dict_pltt.size_unit));
+    }
+    if !t.aliases.is_empty() {
+        coverage.insert("tex:pool-alias".into());
+    }
+    if t.short_pool.is_some() {
+        coverage.insert("tex:short-last-pool".into());
+    }
+    if t.pltt_dict_overlap > 0 {
+        coverage.insert("tex:pltt-dict-overlap".into());
+    }
+    if t.offset_base.is_some() {
+        coverage.insert("tex:offsets-block-relative".into());
+    }
+    let palette_only = t.tex_data.is_empty() && t.tex4x4_data.is_empty();
+    if palette_only {
+        coverage.insert("tex:palette-only".into());
+    }
     let gaps: Vec<usize> = t.gaps.iter().map(Vec::len).collect();
     for (k, g) in t.gaps.iter().enumerate() {
         if !g.is_empty() {
@@ -98,11 +126,27 @@ fn textures_json(
         }
     }
     let mut pairs = Vec::new();
-    for (ti, pi, bound) in t.pairs(bindings) {
+    for (ti, pi, bound) in t.pairs(bindings).into_iter().filter(|_| !palette_only) {
         coverage.insert(format!("pair:{}", if bound { "bound" } else { "guessed" }));
-        let d = t
-            .decode(ti, pi)
-            .map_err(|e| malformed(&format!("texture {ti} decode"), e))?;
+        let needs = t.texture(ti).map_or(0, |p| p.format().palette_colors());
+        let d = if pi.is_none() && needs > 0 && t.dict_pltt.is_empty() && !t.pltt_data.is_empty() {
+            // No palette dictionary: the palette data from its start.
+            coverage.insert("pair:no-dictionary-pool-start".into());
+            t.decode_with_colors(ti, &t.pltt_data)
+        } else if pi.is_none() && needs > 0 && t.dict_pltt.is_empty() {
+            // No palette in the block: a fixed grey ramp, as the asset export uses.
+            coverage.insert("pair:no-palette".into());
+            let ramp: Vec<u8> = (0..needs)
+                .flat_map(|i| {
+                    let v = (i * 31 / (needs - 1).max(1)) as u16;
+                    (v | v << 5 | v << 10).to_le_bytes()
+                })
+                .collect();
+            t.decode_with_colors(ti, &ramp)
+        } else {
+            t.decode(ti, pi)
+        }
+        .map_err(|e| malformed(&format!("texture {ti} decode"), e))?;
         if d.missing_colors > 0 {
             coverage.insert("pair:colors-past-palette".into());
         }

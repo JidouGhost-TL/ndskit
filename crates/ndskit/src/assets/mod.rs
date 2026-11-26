@@ -322,7 +322,7 @@ pub fn run(rom_path: &str, out_dir: &str, opts: &Opts) -> Result<crate::Report, 
                 }
                 _ => match r.info.get("kind").and_then(Value::as_str) {
                     Some(k) if matches!(r.decoder, Some("nds-media" | "nds-text")) => k.to_string(),
-                    _ => o.sig.clone(),
+                    _ => format_of_signature(&o.sig, &r.info, r.decoder),
                 },
             }
         };
@@ -478,7 +478,7 @@ pub fn inspect(name: &str, data: &[u8]) -> Value {
         "nbfp" | "nbfc" | "nbfs" | "ntft" | "ntfp" | "ntfi" if r.decoder.is_some() => o.ext.clone(),
         _ => match r.info.get("kind").and_then(Value::as_str) {
             Some(k) if matches!(r.decoder, Some("nds-media" | "nds-text")) => k.to_string(),
-            _ => o.sig.clone(),
+            _ => format_of_signature(&o.sig, &r.info, r.decoder),
         },
     };
     let mut errors = o.walk_errors.clone();
@@ -588,5 +588,18 @@ pub fn reencode(name: &str, sig: Option<&str>, data: &[u8]) -> Reencoded {
         format,
         written: out.written,
         note,
+    }
+}
+
+/// The format an object is counted under, from its signature: a NITRO-System signature
+/// that is not followed by a NITRO-System file header (`signature_collision`) and that no
+/// decoder recognised is another file that happens to start with those four bytes, so it
+/// is counted under `"<signature> (no NITRO header)"`, not as that format. A decoder that
+/// recognises such a file (an engine variant using the signature) keeps the signature.
+fn format_of_signature(sig: &str, info: &Value, decoder: Option<&str>) -> String {
+    if decoder.is_none() && info.get("signature_collision").is_some() {
+        format!("{sig} (no NITRO header)")
+    } else {
+        sig.to_string()
     }
 }

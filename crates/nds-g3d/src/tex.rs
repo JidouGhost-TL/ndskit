@@ -112,6 +112,17 @@ impl TexParams {
     pub fn orig_height(&self) -> u32 {
         (self.extra_param >> 11) & 0x7ff
     }
+    /// Texel bytes of the tool-side (original) size when it spans the full width and
+    /// fewer rows than the texture (the rows a converter needs to store), else
+    /// [`TexParams::data_size`].
+    pub fn stored_size(&self) -> usize {
+        let (ow, oh) = (self.orig_width(), self.orig_height());
+        if ow == self.width() && oh > 0 && oh < self.height() {
+            ow as usize * oh as usize * self.format().bits_per_texel() / 8
+        } else {
+            self.data_size()
+        }
+    }
     /// Texel pool bytes this texture occupies.
     pub fn data_size(&self) -> usize {
         (self.width() as usize * self.height() as usize * self.format().bits_per_texel()) / 8
@@ -179,6 +190,42 @@ pub struct TexSet {
     /// bytes) instead of the whole block. Corpus-derived: one converter writes this; the
     /// block then runs to the end of the file. See [`TexSet::parse_pool_sized`].
     pub size_counts_pools: bool,
+    /// Where `plttInfo.ofsDict` points when the block holds no palette dictionary of its
+    /// own (`dict_pltt` is then empty). Corpus-derived converter quirks.
+    pub pltt_dict: PlttDictPlacement,
+    /// Pools stored at the same offset and size as an earlier pool, as `(pool, earlier)`
+    /// indices into (texData, tex4x4Data, tex4x4IdxData, plttData): one converter writes
+    /// `texInfo` as a copy of `tex4x4Info`. The aliased pool holds a copy of the bytes;
+    /// the writer stores the earlier pool's offset and writes the bytes once.
+    pub aliases: Vec<(usize, usize)>,
+    /// The last stored pool declares more bytes than the block holds (the converter
+    /// rounded the size up and the file ends early): `(pool, declared bytes)`; the pool
+    /// holds the bytes present, up to the block end.
+    pub short_pool: Option<(usize, usize)>,
+    /// Bytes of the palette dictionary's tail that the next region overwrites: one
+    /// converter sizes the region offsets for 4-byte palette entries but stores 8-byte
+    /// ones, so the last `4 × numEntry` dictionary bytes (the end of the last name) are
+    /// the first bytes of the following pool. 0 normally.
+    pub pltt_dict_overlap: usize,
+    /// Set when every texture's (and palette's) stored offset field holds `texInfo.ofsTex`
+    /// (the texel pool's offset in the block, in bytes) instead of an offset into the
+    /// pool `>> 3`, and the documented reading runs past the pool: one converter (version
+    /// 2.0 files, one texture per file) writes this. The data then starts at the pool
+    /// start. Derived from the corpus: the declared pool sizes equal each texture's and
+    /// palette's own size exactly.
+    pub offset_base: Option<u16>,
+}
+
+/// Placement of the palette dictionary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlttDictPlacement {
+    /// Its own dictionary after the texture dictionary (the documented layout).
+    #[default]
+    Own,
+    /// `ofsDict` is 0: no palette dictionary.
+    Unset,
+    /// `ofsDict` names the texture dictionary: no palette dictionary of its own.
+    SharedWithTextures,
 }
 
 impl TexSet {
@@ -253,6 +300,11 @@ impl TexSet {
         }
         let ofs_dict = TEX_HEADER_SIZE;
         let dict_tex = ResDict::parse_at(data, ofs_dict)?;
+        let pltt_dict = match ofs_dict_pltt {
+            0 => PlttDictPlacement::Unset,
+            TEX_HEADER_SIZE => PlttDictPlacement::SharedWithTextures,
+            _ => PlttDictPlacement::Own,
+        };
         if dict_tex.size_unit != 8 {
             return Err(Error::invalid(
                 "texture dictionary sizeUnit",
@@ -270,9 +322,24 @@ impl TexSet {
         let mut pos = ofs_dict + dict_tex.size();
         let mut gaps: [Vec<u8>; 6] = Default::default();
         let mut empty_offsets = [None; 4];
-        let mut dict_pltt = None;
+        let mut dict_pltt: Option<ResDict> = None;
         let mut pools: [Vec<u8>; 4] = Default::default();
+        let mut aliases = Vec::new();
+        let mut short_pool = None;
+        let mut pltt_dict_overlap = 0usize;
+        let mut last_region: Option<usize> = None;
+        let last_stored = regions.iter().rposition(|r| r.1 > 0).unwrap_or(0);
         for (k, &(off, len)) in regions.iter().enumerate() {
+            if k == 0 && pltt_dict != PlttDictPlacement::Own {
+                continue;
+            }
+            if k > 0 && len > 0 {
+                if let Some(j) = (1..k).find(|&j| regions[j] == (off, len)) {
+                    pools[k - 1] = pools[j - 1].clone();
+                    aliases.push((k - 1, j - 1));
+                    continue;
+                }
+            }
             if k > 0 && len == 0 {
                 if off != pos {
                     empty_offsets[k - 1] = Some(off as u32);
@@ -280,20 +347,33 @@ impl TexSet {
                 continue;
             }
             if off < pos {
-                return Err(Error::invalid("TEX0 region offset", 0, off as u64));
+                let over = pos - off;
+                let d = dict_pltt.as_ref();
+                let ok = k > 0
+                    && pltt_dict_overlap == 0
+                    && last_region == Some(0)
+                    && gaps[0].is_empty()
+                    && d.is_some_and(|d: &ResDict| {
+                        d.size_unit > 4 && over == (d.size_unit as usize - 4) * d.len()
+                    });
+                if !ok {
+                    return Err(Error::invalid("TEX0 region offset", 0, off as u64));
+                }
+                pltt_dict_overlap = over;
+                pos = off;
             }
+            last_region = Some(k);
             gaps[k] = r.bytes(pos, off - pos)?.to_vec();
             if k == 0 {
+                // `NNSG3dResDictPlttData` is 4 bytes; a larger unit (a multiple of 4) is
+                // read through its first 4 bytes, as the dictionary lookup steps by it.
                 let d = ResDict::parse_at(data, off)?;
-                if d.size_unit != 4 {
-                    return Err(Error::invalid(
-                        "palette dictionary sizeUnit",
-                        off,
-                        d.size_unit as u64,
-                    ));
-                }
                 pos = off + d.size();
                 dict_pltt = Some(d);
+            } else if k == last_stored && off < size && off + len > size {
+                pools[k - 1] = r.bytes(off, size - off)?.to_vec();
+                short_pool = Some((k - 1, len));
+                pos = size;
             } else {
                 pools[k - 1] = r.bytes(off, len)?.to_vec();
                 pos = off + len;
@@ -307,12 +387,15 @@ impl TexSet {
             )?
             .to_vec();
         let [tex_data, tex4x4_data, tex4x4_idx, pltt_data] = pools;
+        let dict_pltt = dict_pltt.unwrap_or_else(|| ResDict::new(4));
+        let offset_base =
+            Self::offset_base(&dict_tex, &dict_pltt, ofs_tex, &tex_data, &tex4x4_data);
         Ok(Self {
             tex_info,
             tex4x4_info,
             pltt_info,
             dict_tex,
-            dict_pltt: dict_pltt.unwrap(),
+            dict_pltt,
             tex_data,
             tex4x4_data,
             tex4x4_idx,
@@ -320,7 +403,48 @@ impl TexSet {
             gaps,
             empty_offsets,
             size_counts_pools: pool_sized,
+            pltt_dict,
+            aliases,
+            short_pool,
+            pltt_dict_overlap,
+            offset_base,
         })
+    }
+
+    /// [`TexSet::offset_base`] detection.
+    fn offset_base(
+        dict_tex: &ResDict,
+        dict_pltt: &ResDict,
+        ofs_tex: usize,
+        tex: &[u8],
+        tex4x4: &[u8],
+    ) -> Option<u16> {
+        let base = u16::try_from(ofs_tex).ok().filter(|&b| b != 0)?;
+        if dict_tex.entries.is_empty() {
+            return None;
+        }
+        let params: Vec<TexParams> = dict_tex
+            .entries
+            .iter()
+            .map(|e| TexParams {
+                tex_image_param: e.u32_at(0),
+                extra_param: e.u32_at(4),
+            })
+            .collect();
+        let all_base = params
+            .iter()
+            .all(|p| (p.tex_image_param & 0xffff) as u16 == base)
+            && dict_pltt.entries.iter().all(|e| e.u16_at(0) == base);
+        let pool = |p: &TexParams| {
+            if p.format() == TexFormat::Comp4x4 {
+                tex4x4.len()
+            } else {
+                tex.len()
+            }
+        };
+        let overruns = params.iter().any(|p| p.offset() + p.data_size() > pool(p));
+        let fits_at_start = params.iter().all(|p| p.stored_size() <= pool(p));
+        (all_base && overruns && fits_at_start).then_some(base)
     }
 
     /// Append the block, header included.
@@ -328,9 +452,17 @@ impl TexSet {
         let mut body = Vec::new();
         let base = TEX_HEADER_SIZE;
         self.dict_tex.write(&mut body);
-        body.extend_from_slice(&self.gaps[0]);
-        let ofs_dict_pltt = base + body.len();
-        self.dict_pltt.write(&mut body);
+        let ofs_dict_pltt = match self.pltt_dict {
+            PlttDictPlacement::Own => {
+                body.extend_from_slice(&self.gaps[0]);
+                let o = base + body.len();
+                self.dict_pltt.write(&mut body);
+                body.truncate(body.len() - self.pltt_dict_overlap);
+                o
+            }
+            PlttDictPlacement::Unset => 0,
+            PlttDictPlacement::SharedWithTextures => base,
+        };
         let pools = [
             &self.tex_data,
             &self.tex4x4_data,
@@ -341,6 +473,10 @@ impl TexSet {
         for (k, p) in pools.iter().enumerate() {
             if p.is_empty() {
                 offs[k] = self.empty_offsets[k].unwrap_or((base + body.len()) as u32);
+                continue;
+            }
+            if let Some(&(_, j)) = self.aliases.iter().find(|a| a.0 == k) {
+                offs[k] = offs[j];
                 continue;
             }
             body.extend_from_slice(&self.gaps[k + 1]);
@@ -362,7 +498,11 @@ impl TexSet {
             } as u32,
         );
         put32(out, self.tex_info.vram_key);
-        put16(out, (self.tex_data.len() >> 3) as u16);
+        let units = |k: usize, len: usize| match self.short_pool {
+            Some((p, declared)) if p == k => (declared >> 3) as u16,
+            _ => (len >> 3) as u16,
+        };
+        put16(out, units(0, self.tex_data.len()));
         put16(
             out,
             if self.tex_info.ofs_dict_zero {
@@ -375,7 +515,7 @@ impl TexSet {
         put16(out, self.tex_info.dummy);
         put32(out, offs[0]);
         put32(out, self.tex4x4_info.vram_key);
-        put16(out, (self.tex4x4_data.len() >> 3) as u16);
+        put16(out, units(1, self.tex4x4_data.len()));
         put16(
             out,
             if self.tex4x4_info.ofs_dict_zero {
@@ -389,7 +529,7 @@ impl TexSet {
         put32(out, offs[1]);
         put32(out, offs[2]);
         put32(out, self.pltt_info.vram_key);
-        put16(out, (self.pltt_data.len() >> 3) as u16);
+        put16(out, units(3, self.pltt_data.len()));
         put16(out, self.pltt_info.flag);
         put16(out, ofs_dict_pltt as u16);
         put16(out, self.pltt_info.dummy);
@@ -451,9 +591,6 @@ impl TexSet {
 
     /// Decode texture `tex` with palette `pltt` (ignored for direct color) to RGBA.
     pub fn decode(&self, tex: usize, pltt: Option<usize>) -> Result<Decoded> {
-        let p = self
-            .texture(tex)
-            .ok_or(Error::invalid("texture index", 0, tex as u64))?;
         let pal_off = match pltt {
             Some(i) => Some(
                 self.palette(i)
@@ -462,12 +599,58 @@ impl TexSet {
             ),
             None => None,
         };
+        let pal_off = match self.offset_base {
+            Some(_) => pal_off.map(|_| 0),
+            None => pal_off,
+        };
+        self.decode_from(tex, &self.pltt_data, pal_off)
+    }
+
+    /// Decode texture `tex` with colors from outside the block (BGR555 bytes, from the
+    /// start), for palette-format textures in a block that holds no palette.
+    pub fn decode_with_colors(&self, tex: usize, colors: &[u8]) -> Result<Decoded> {
+        self.decode_from(tex, colors, Some(0))
+    }
+
+    fn decode_from(&self, tex: usize, pltt: &[u8], pal_off: Option<usize>) -> Result<Decoded> {
+        let mut p = self
+            .texture(tex)
+            .ok_or(Error::invalid("texture index", 0, tex as u64))?;
+        if self.offset_base.is_some() {
+            p.tex_image_param &= !0xffff;
+            // Only the tool-side rows are stored: the rows past them decode from zero
+            // texels and are counted as missing.
+            let (tex, t4) = (self.tex_data.len(), self.tex4x4_data.len());
+            let have = if p.format() == TexFormat::Comp4x4 {
+                t4
+            } else {
+                tex
+            };
+            if have < p.data_size() {
+                let pad = |v: &[u8]| {
+                    let mut v = v.to_vec();
+                    v.resize(v.len().max(p.data_size()), 0);
+                    v
+                };
+                let short_texels = (p.data_size() - have) * 8 / p.format().bits_per_texel().max(1);
+                let mut d = decode_texture(
+                    p,
+                    &pad(&self.tex_data),
+                    &pad(&self.tex4x4_data),
+                    &self.tex4x4_idx,
+                    pltt,
+                    pal_off,
+                )?;
+                d.missing_colors += short_texels;
+                return Ok(d);
+            }
+        }
         decode_texture(
             p,
             &self.tex_data,
             &self.tex4x4_data,
             &self.tex4x4_idx,
-            &self.pltt_data,
+            pltt,
             pal_off,
         )
     }

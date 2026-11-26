@@ -276,6 +276,17 @@ impl CharacterData {
         self.data.chunks_exact(n).all(|c| seen.insert(c))
     }
 
+    /// True when the declared 2D sheet (`W`×`H`) holds more characters than the data
+    /// stores and the data is not a character-compressed set: a non-SDK writer quirk
+    /// (fonts whose `W` counts one character more than `szByte` holds) accepted only by
+    /// the relaxed reading. Characters are addressed by index; the sheet renders the
+    /// characters present.
+    pub fn sheet_exceeds_data(&self) -> bool {
+        self.size_in_chars().is_some_and(|(w, h)| {
+            w * h * self.stored_char_bytes() > self.data.len() && !self.is_compressed_set()
+        })
+    }
+
     /// Number of whole 8×8 characters in the data.
     pub fn char_count(&self) -> usize {
         self.data.len() / self.stored_char_bytes()
@@ -320,7 +331,10 @@ impl CharacterData {
         Some(out)
     }
 
-    fn parse(payload: &[u8]) -> Result<Self> {
+    /// `relaxed`: accept a 2D sheet whose `W`×`H` holds more characters than `szByte`
+    /// stores although the data is not a character-compressed set (see
+    /// [`Self::sheet_exceeds_data`]), when the data is a whole number of characters.
+    fn parse(payload: &[u8], relaxed: bool) -> Result<Self> {
         need("CHAR", payload, CHAR_HEADER)?;
         let height = u16_at(payload, 0);
         let width = u16_at(payload, 2);
@@ -389,7 +403,8 @@ impl CharacterData {
         }
         if let Some((w, h)) = c.size_in_chars() {
             let sheet = w * h * c.stored_char_bytes();
-            if sheet > c.data.len() && !c.is_compressed_set() {
+            let whole = !c.data.is_empty() && c.data.len().is_multiple_of(c.stored_char_bytes());
+            if sheet > c.data.len() && !c.is_compressed_set() && !(relaxed && whole) {
                 return Err(G2dError::Field {
                     what: "CHAR W*H exceeds szByte",
                     value: sheet as u64,
@@ -516,7 +531,10 @@ impl CharacterFile {
                         frame.absorb(&mut payload, extra, b.size);
                     }
                 }
-                blocks.push(CharacterBlock::Character(CharacterData::parse(&payload)?));
+                blocks.push(CharacterBlock::Character(CharacterData::parse(
+                    &payload,
+                    !options.is_strict(),
+                )?));
             } else if b.kind.is(&BLOCK_CPOS) {
                 if have_cpos {
                     return Err(G2dError::DuplicateBlock("CPOS"));

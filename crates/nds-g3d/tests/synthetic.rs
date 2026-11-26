@@ -42,6 +42,11 @@ fn btx0() -> G3dFile {
         gaps: Default::default(),
         empty_offsets: [None; 4],
         size_counts_pools: false,
+        pltt_dict: Default::default(),
+        aliases: Vec::new(),
+        short_pool: None,
+        pltt_dict_overlap: 0,
+        offset_base: None,
     };
     G3dFile {
         header: FileHeader {

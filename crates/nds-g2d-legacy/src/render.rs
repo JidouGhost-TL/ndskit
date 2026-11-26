@@ -123,7 +123,7 @@ pub fn render_nsc(
         let Some(ix) = char_at(&c.data, name, bpp) else {
             continue;
         };
-        let base = match (s.is_affine(), s.bit_mode) {
+        let base = match (s.eight_bit_names(), s.bit_mode) {
             (true, _) | (_, BitMode::Color256x1) => 0,
             (_, BitMode::Color16x16) => e.palette as usize * 16,
             (_, BitMode::Color256x16) => e.palette as usize * 256,

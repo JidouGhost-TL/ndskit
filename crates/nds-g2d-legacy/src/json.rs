@@ -25,7 +25,7 @@ fn block_json(b: &NcBlock) -> Value {
         NcBlock::Scrn(s) => json!({
             "width": s.width, "height": s.height, "rotate_mode": s.rotate_mode,
             "bit_mode": s.bit_mode.to_u32(),
-            "entries": if s.is_affine() {
+            "entries": if s.eight_bit_names() {
                 s.data.iter().map(|&v| v as u32).collect::<Vec<_>>()
             } else {
                 s.data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32).collect()

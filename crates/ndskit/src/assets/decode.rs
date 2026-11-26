@@ -723,7 +723,11 @@ fn ncgr(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         "mapping_1d": chars.mapping.is_1d(), "vram_transfer": chars.is_vram_transfer(),
         "compressed_set": chars.is_compressed_set(), "pixel_format": format!("{:?}", chars.pixel_format),
     });
-    note_variants(&mut out, frame_variants(&cf.frame));
+    let mut variants = frame_variants(&cf.frame);
+    if chars.sheet_exceeds_data() {
+        variants.push("sheet-exceeds-data".into());
+    }
+    note_variants(&mut out, variants);
     sheet(ctx, &mut out, i, chars, &["NCLR", "NCPR"]);
     out
 }
@@ -1051,8 +1055,19 @@ fn compose(
             "no character data fits the screen"
         };
         pairing["rejected"] = rejected;
+        pairing["unresolved"] = json!(msg);
         out.pairing = pairing;
-        out.errors.push(msg.into());
+        // The screen itself is read and verified; without character data it is exported
+        // as its map (every stored entry), not as a composed image.
+        let map = json!({
+            "width": s.width, "height": s.height, "format": format!("{:?}", s.format),
+            "color_mode": format!("{:?}", s.color_mode), "chars_named": need.chars,
+            "entries": s.entries().iter().map(|e| e.to_u16()).collect::<Vec<_>>(),
+        });
+        json_file(ctx, out, ex(&ctx.objs[i], ".screen.json"), &map);
+        if out.info.is_object() {
+            out.info["composed"] = json!(false);
+        }
         return;
     }
     match g2d::render_screen(
@@ -1421,13 +1436,60 @@ fn textures(
     t: &TexSet,
     binds: &[(Option<g3d::ResName>, Option<g3d::ResName>)],
 ) {
-    let (mut bound, mut guessed, mut missing) = (0, 0, 0);
+    // A palette-only block: the texture dictionary names textures but no texel data is
+    // stored (the textures' data ships in another file); the palettes are exported.
+    if t.tex_data.is_empty() && t.tex4x4_data.is_empty() && !t.pltt_data.is_empty() {
+        let colors: Vec<String> = t
+            .pltt_data
+            .chunks_exact(2)
+            .map(|c| format!("{:04x}", u16::from_le_bytes([c[0], c[1]])))
+            .collect();
+        let pal = json!({
+            "palettes": t.dict_pltt.entries.iter().enumerate().map(|(k, e)| json!({
+                "name": e.name.as_str_lossy(),
+                "offset": t.palette(k).map(|p| p.byte_offset()),
+            })).collect::<Vec<_>>(),
+            "colors_bgr555": colors,
+        });
+        json_file(
+            ctx,
+            out,
+            format!("export/{}.tex/palettes.json", o.key),
+            &pal,
+        );
+        out.info["textures"] = json!({"count": t.num_textures(), "texel_data": "absent",
+                                      "palettes": t.dict_pltt.len()});
+        return;
+    }
+    let (mut bound, mut guessed, mut missing, mut grey_pal, mut pool_pal) = (0, 0, 0, 0, 0);
     for (ti, pi, is_bound) in t.pairs(binds) {
         let tn = t.dict_tex.entries[ti].name.as_str_lossy();
+        // A palette-format texture in a block without a palette dictionary (or an empty
+        // one) and without palette data is shown with a grey ramp, as character data
+        // without a palette is.
+        let needs = t.texture(ti).map_or(0, |p| p.format().palette_colors());
+        // Without a palette dictionary the stored palette data, when there is any, is
+        // read from its start (nothing names another offset).
+        let no_dict = pi.is_none() && needs > 0 && t.dict_pltt.entries.is_empty();
+        let from_pool = no_dict && !t.pltt_data.is_empty();
         let pn = pi
             .map(|p| t.dict_pltt.entries[p].name.as_str_lossy())
-            .unwrap_or_else(|| "direct".into());
-        match t.decode(ti, pi) {
+            .unwrap_or_else(|| match (no_dict, from_pool) {
+                (true, true) => "pool-start".into(),
+                (true, false) => "grey".into(),
+                _ => "direct".into(),
+            });
+        let decoded = if from_pool {
+            pool_pal += 1;
+            t.decode_with_colors(ti, &t.pltt_data)
+        } else if no_dict {
+            grey_pal += 1;
+            let ramp: Vec<u8> = grey(needs).iter().flat_map(|c| c.to_le_bytes()).collect();
+            t.decode_with_colors(ti, &ramp)
+        } else {
+            t.decode(ti, pi)
+        };
+        match decoded {
             Ok(d) => {
                 missing += d.missing_colors;
                 if is_bound {
@@ -1448,6 +1510,12 @@ fn textures(
     }
     out.info["textures"] = json!({"count": t.num_textures(), "palette_bound": bound,
                                   "palette_guessed": guessed, "missing_colors": missing});
+    if grey_pal > 0 {
+        out.info["textures"]["palette_none_grey"] = json!(grey_pal);
+    }
+    if pool_pal > 0 {
+        out.info["textures"]["palette_no_dictionary_pool_start"] = json!(pool_pal);
+    }
 }
 
 fn bmd0(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {

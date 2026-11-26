@@ -254,7 +254,13 @@ impl ScrnBlock {
         let rotate_mode = r.u32()?;
         let raw = r.u32()?;
         let bit_mode = BitMode::from_u32(raw).ok_or(field("SCRN BitMode", raw as u64))?;
-        let unit = if rotate_mode == 0 { 2 } else { 1 };
+        // 16-bit entries for text BG and for affine-extended BG (an affine screen in the
+        // extended 8-bit mode, 256 colors x 16 palettes); 8-bit names for plain affine.
+        let unit = if rotate_mode == 0 || bit_mode == BitMode::Color256x16 {
+            2
+        } else {
+            1
+        };
         let n = (width as usize)
             .checked_mul(height as usize)
             .and_then(|n| n.checked_mul(unit))
@@ -282,14 +288,20 @@ impl ScrnBlock {
         o
     }
 
-    /// True for an affine BG screen (8-bit entries).
+    /// True for an affine BG screen.
     pub fn is_affine(&self) -> bool {
         self.rotate_mode != 0
     }
 
+    /// True when the entries are 8-bit character names (affine BG not in the extended
+    /// 8-bit mode); otherwise they are 16-bit entries with flips and a palette.
+    pub fn eight_bit_names(&self) -> bool {
+        self.is_affine() && self.bit_mode != BitMode::Color256x16
+    }
+
     /// The entries in row-major order; affine names are widened with no attributes.
     pub fn entries(&self) -> Vec<nds_g2d::ScreenEntry> {
-        if self.is_affine() {
+        if self.eight_bit_names() {
             self.data
                 .iter()
                 .map(|&n| nds_g2d::ScreenEntry {

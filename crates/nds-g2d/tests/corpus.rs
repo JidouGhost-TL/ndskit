@@ -248,6 +248,9 @@ impl Digest for CharacterSubject {
         if c.is_compressed_set() {
             coverage.insert("char:compressed-set".into());
         }
+        if c.sheet_exceeds_data() {
+            coverage.insert("char:sheet-exceeds-data".into());
+        }
         if !c.gap.is_empty() {
             coverage.insert("char:data-gap".into());
         }
