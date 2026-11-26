@@ -154,7 +154,7 @@ type Candidate<'a> = (String, Box<dyn Fn() -> Option<Vec<u8>> + 'a>);
 /// A zero tail that is not padding to 4 bytes (one or more zero bytes after a stream
 /// whose end is already aligned, or fewer than reach the next multiple) is layout: the
 /// stream before it is reproduced on its own and the same zero bytes appended.
-fn reproduce(method: &str, data: &[u8], stored: &[u8], tail: usize) -> Outcome {
+pub(super) fn reproduce(method: &str, data: &[u8], stored: &[u8], tail: usize) -> Outcome {
     let o = reproduce_framed(method, data, stored, tail);
     let body = stored.len().saturating_sub(tail);
     if tail == 0

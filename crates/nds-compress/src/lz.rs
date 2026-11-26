@@ -214,21 +214,45 @@ pub struct TreeRules {
     /// The ring's initial contents: `Some(byte)`, or `None` for history that matches
     /// nothing.
     pub fill: Option<u8>,
+    /// Smallest copy distance written: a match the tree finds nearer than this is
+    /// written as a literal instead (1 for no limit). One family of shipped streams
+    /// (corpus-derived) never copies from 1 byte back this way, so a run of one byte
+    /// value goes out as literals until fewer than the lookahead's 18 bytes of it are
+    /// left and an older run position matches them from 2 back.
+    pub min_distance: usize,
 }
 
 impl TreeRules {
     /// Every variant seen in shipped streams, most common first.
-    pub const ALL: [TreeRules; 3] = [
-        TreeRules { fill: Some(0) },
-        TreeRules { fill: Some(0x20) },
-        TreeRules { fill: None },
+    pub const ALL: [TreeRules; 4] = [
+        TreeRules {
+            fill: Some(0),
+            min_distance: 1,
+        },
+        TreeRules {
+            fill: Some(0x20),
+            min_distance: 1,
+        },
+        TreeRules {
+            fill: None,
+            min_distance: 1,
+        },
+        TreeRules {
+            fill: Some(0x20),
+            min_distance: 2,
+        },
     ];
 
-    /// A short name for logs (`tree-fill00`, `tree-nofill`).
+    /// A short name for logs (`tree-fill00`, `tree-nofill`, `tree-fill20-min2`).
     pub fn name(self) -> String {
-        match self.fill {
+        let base = match self.fill {
             Some(b) => format!("tree-fill{b:02x}"),
             None => "tree-nofill".into(),
+        };
+        if self.min_distance > 1 {
+            format!("{base}-min{}", self.min_distance)
+        } else {
+            base
         }
     }
 }
@@ -413,7 +437,7 @@ pub fn encode_tree(data: &[u8], rules: TreeRules) -> formatkit_core::Result<Vec<
                 break;
             }
             let len = found.0.min(n - i);
-            if len >= MIN_LEN {
+            if len >= MIN_LEN && i - found.1 >= rules.min_distance {
                 out[flag_at] |= 0x80 >> bit;
                 let (l, d) = (len - MIN_LEN, i - found.1 - 1);
                 out.push(((l << 4) | (d >> 8)) as u8);
@@ -653,7 +677,8 @@ mod tests {
                     "{}",
                     r.name()
                 );
-                assert!(min_distance_used(&e).is_some());
+                // (A run of one byte under a minimum distance can go out as literals.)
+                assert!(r.min_distance > 1 || min_distance_used(&e).is_some());
             }
         }
         // A copy never reaches past the ring less the lookahead.
@@ -667,6 +692,26 @@ mod tests {
             encode_tree(b"ab", TreeRules::ALL[0]).unwrap(),
             [0x10, 2, 0, 0, 0, b'a', b'b']
         );
+    }
+
+    #[test]
+    fn tree_min_distance_writes_runs_as_literals_until_the_lookahead_leaves_them() {
+        // Two unique bytes, a 30-byte run, two more unique bytes.
+        let mut d = vec![0x08, 0x17];
+        d.extend_from_slice(&[0x1F; 30]);
+        d.extend_from_slice(&[0x1E, 0x1C]);
+        let r = TreeRules {
+            fill: Some(0x20),
+            min_distance: 2,
+        };
+        let e = encode_tree(&d, r).unwrap();
+        assert_eq!(decode_tagged_lz77(&e, d.len()).unwrap().bytes, d);
+        // Literals until 16 run bytes are left (the 18-byte keys of the run positions
+        // before are all equal, so only the newest, 1 back, is in the tree), then one
+        // 16-byte copy from 2 back, then the two literals.
+        assert_eq!(min_distance_used(&e), Some(2));
+        let literals = 2 + (30 - 16);
+        assert_eq!(e.len(), 4 + 3 + literals + 2 + 2);
     }
 
     #[test]

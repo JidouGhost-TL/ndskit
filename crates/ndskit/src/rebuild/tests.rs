@@ -315,3 +315,20 @@ fn arm9_size_running_into_the_next_tables_is_cut_there() {
     );
     assert!(arm9["cut_from"].as_u64().is_some());
 }
+
+#[test]
+fn zero_tail_that_is_not_four_byte_padding_is_kept_as_layout() {
+    use ndskit::compress::reproduce::Outcome;
+    let data = b"tail tail tail tail tail".repeat(8);
+    let mut stored = lz::encode(&data, lz::Rules::ALL[0]).unwrap();
+    // Zero bytes that do not pad the stream to the next multiple of 4.
+    let tail = if stored.len() % 4 == 3 { 2 } else { 1 };
+    stored.resize(stored.len() + tail, 0);
+    match pack::reproduce("lz10", &data, &stored, tail) {
+        Outcome::Exact { bytes, variant } => {
+            assert_eq!(bytes, stored);
+            assert!(variant.ends_with(&format!("zero tail {tail}")), "{variant}");
+        }
+        o => panic!("{o:?}"),
+    }
+}
