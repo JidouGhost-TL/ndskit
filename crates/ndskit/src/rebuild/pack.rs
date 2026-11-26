@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use ndskit::compress::reproduce::{Outcome, PassThrough, Reason};
 use ndskit::compress::{self, backward, wrapped, DEFAULT_MAX_OUTPUT};
 use ndskit::fs::overlay::table_to_bytes;
 use ndskit::fs::{Fat, FatEntry};
@@ -61,8 +62,10 @@ pub struct MethodStat {
     pub stored_bytes: u64,
     pub encoded_bytes: u64,
     pub variants: BTreeMap<String, u64>,
-    /// A few streams our encoders did not reproduce: path, sizes, first difference.
+    /// A few streams our encoders did not reproduce: path, reason, detail.
     pub mismatches: Vec<String>,
+    /// Streams carried as stored, by [`Reason`] name (their sum is `not_encoded`).
+    pub passed: BTreeMap<String, u64>,
 }
 
 #[derive(Default)]
@@ -83,6 +86,9 @@ pub struct PackStats {
     /// download-play signature).
     pub carried_code_bytes: u64,
     pub carried_opaque_bytes: u64,
+    /// Level 2: every compressed stream carried as stored instead of re-encoded:
+    /// `{path, method, bytes, reason, detail}`.
+    pub passed_through: Vec<Value>,
 }
 
 pub struct Packer<'p> {
@@ -115,6 +121,9 @@ fn wrapper_of(method: &str) -> Option<wrapped::Wrapper> {
 
 /// Decode a stored stream of `method`.
 fn decode(method: &str, stored: &[u8]) -> Result<Vec<u8>, String> {
+    if let Some(r) = ndskit::engine_codec::layer::decode(method, stored) {
+        return r.map_err(|e| e.to_string());
+    }
     if let Some(w) = wrapper_of(method) {
         return wrapped::decode(stored, DEFAULT_MAX_OUTPUT)
             .map(|(s, o)| {
@@ -134,15 +143,21 @@ fn decode(method: &str, stored: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Encode with every variant our encoders offer for `method`; returns the variant that
-/// reproduces `stored` exactly if one does, else the default one.
-fn encode(
-    method: &str,
-    data: &[u8],
-    stored: &[u8],
-    tail: usize,
-) -> Result<(Vec<u8>, String), String> {
-    let pad = |mut v: Vec<u8>| {
+/// One encoder policy for a stored stream: its name and a producer, run only when the
+/// policies before it missed.
+type Candidate<'a> = (String, Box<dyn Fn() -> Option<Vec<u8>> + 'a>);
+
+/// Reproduce the stored stream of `method` from its decoded bytes: the first encoder
+/// policy whose output (zero-padded to 4 bytes when the stored stream has a `tail`) is
+/// byte-identical, else a recorded pass-through with the reason.
+fn reproduce(method: &str, data: &[u8], stored: &[u8], tail: usize) -> Outcome {
+    if let Some(o) = ndskit::engine_codec::layer::reproduce(method, stored, data) {
+        return o;
+    }
+    if method == "zlib" {
+        return compress::deflate::reproduce(stored, data);
+    }
+    let pad = move |mut v: Vec<u8>| {
         if tail > 0 {
             while !v.len().is_multiple_of(4) {
                 v.push(0);
@@ -150,97 +165,65 @@ fn encode(
         }
         v
     };
-    let mut variants: Vec<(String, Result<Vec<u8>, String>)> = Vec::new();
-    if let Some(w) = wrapper_of(method) {
-        variants.push((
-            "default".into(),
-            wrapped::encode(w, data).map_err(|e| e.to_string()),
-        ));
-    } else {
-        match method {
-            "blz" => {
-                for (name, r) in BACKWARD_RULES {
-                    variants.push((
-                        name.to_string(),
-                        backward::encode_with(data, r)
-                            .ok_or_else(|| "backward encoder: no gain".to_string()),
-                    ));
-                }
-            }
-            "zlib" => variants.push(("default".into(), Ok(formatkit_codec::zlib_compress(data)))),
-            "huff4" | "huff8" => {
-                let w = if method == "huff4" {
-                    compress::huffman::Width::Bits4
-                } else {
-                    compress::huffman::Width::Bits8
+    let mut cands: Vec<Candidate> = Vec::new();
+    match (wrapper_of(method), method) {
+        (Some(w), _) => {
+            let default = wrapped::encode(w, data).ok().map(pad);
+            if w == wrapped::Wrapper::Plain && default.as_deref() != Some(stored) {
+                let framing = compress::lz::Framing {
+                    extended: false,
+                    prefix: wrapped::PREFIX,
+                    pad4: false,
                 };
-                variants.push((
-                    "shipped".into(),
-                    compress::huffman::encode(data, w)
-                        .ok_or_else(|| "huffman: no shipped-rule layout".to_string()),
-                ));
-                let tag = w.tag();
-                variants.push((
-                    "default".into(),
-                    compress::encode(tag, data).map_err(|e| e.to_string()),
-                ));
+                return compress::lz::reproduce(stored, data, framing);
             }
-            "lz10" | "lz11" => {
-                let enc = |r| {
-                    if method == "lz10" {
-                        compress::lz::encode(data, r)
-                    } else {
-                        compress::lz::encode_extended(data, r)
-                    }
-                    .map_err(|e| e.to_string())
-                };
-                for r in compress::lz::Rules::ALL {
-                    variants.push((r.name(), enc(r)));
-                }
-                // Encoders with a far minimum distance: probe at the stream's own one,
-                // only when the usual rule sets miss.
-                if !variants
-                    .iter()
-                    .any(|(_, v)| v.as_ref().is_ok_and(|v| pad(v.clone()) == stored))
-                {
-                    // A stream without copies (data shorter than the encoder's minimum)
-                    // is probed at the largest distance.
-                    let m = compress::lz::min_distance_used(stored).unwrap_or(4096);
-                    if m > 2 {
-                        for tie in [compress::lz::Tie::Nearest, compress::lz::Tie::Farthest] {
-                            let r = compress::lz::Rules {
-                                min_distance: m,
-                                tie,
-                            };
-                            variants.push((r.name(), enc(r)));
-                        }
-                    }
-                }
-            }
-            m => {
-                let tag = tag_of(m).ok_or_else(|| format!("unknown compression {m:?}"))?;
-                variants.push((
-                    "default".into(),
-                    compress::encode(tag, data).map_err(|e| e.to_string()),
+            cands.push(("default".into(), Box::new(move || default.clone())));
+        }
+        (None, "blz") => {
+            for (name, r) in BACKWARD_RULES {
+                cands.push((
+                    name.to_string(),
+                    Box::new(move || backward::encode_with(data, r)),
                 ));
             }
         }
-    }
-    let mut first: Option<(Vec<u8>, String)> = None;
-    let mut err = None;
-    for (name, r) in variants {
-        match r {
-            Ok(v) => {
-                let v = pad(v);
-                if v == stored {
-                    return Ok((v, name));
-                }
-                first.get_or_insert((v, name));
-            }
-            Err(e) => err = Some(e),
+        (None, "huff4" | "huff8") => {
+            let w = if method == "huff4" {
+                compress::huffman::Width::Bits4
+            } else {
+                compress::huffman::Width::Bits8
+            };
+            cands.push((
+                "shipped".into(),
+                Box::new(move || compress::huffman::encode(data, w)),
+            ));
+            cands.push((
+                "default".into(),
+                Box::new(move || compress::encode(w.tag(), data).ok()),
+            ));
+        }
+        (None, "lz10" | "lz11") => {
+            let framing = compress::lz::Framing {
+                extended: method == "lz11",
+                prefix: b"",
+                pad4: tail > 0,
+            };
+            return compress::lz::reproduce(stored, data, framing);
+        }
+        (None, m) => {
+            let Some(tag) = tag_of(m) else {
+                return Outcome::pass(Reason::NoEncoder, format!("unknown compression {m:?}"));
+            };
+            cands.push((
+                "default".into(),
+                Box::new(move || compress::encode(tag, data).ok()),
+            ));
         }
     }
-    first.ok_or_else(|| err.unwrap_or_else(|| "no encoder".into()))
+    Outcome::first_exact(
+        stored,
+        cands.into_iter().map(|(name, f)| (name, f().map(pad))),
+    )
 }
 
 /// Backward encoder rule sets, tried in order.
@@ -255,18 +238,6 @@ const BACKWARD_RULES: [(&str, backward::EncodeRules); 3] = [
 
 /// Bytes at the start of the ARM9 static module that hold the secure area.
 const ARM9_SECURE_LEN: usize = SECURE_AREA.end - SECURE_AREA.start;
-
-fn note_mismatch(st: &mut MethodStat, path: &Value, stored: &[u8], enc: &[u8]) {
-    if enc != stored && st.mismatches.len() < 8 {
-        st.mismatches.push(format!(
-            "{}: stored {} bytes, re-encoded {}, first difference at 0x{:x}",
-            path.as_str().unwrap_or(""),
-            stored.len(),
-            enc.len(),
-            first_diff(enc, stored)
-        ));
-    }
-}
 
 fn first_diff(a: &[u8], b: &[u8]) -> usize {
     a.iter()
@@ -420,35 +391,39 @@ impl<'p> Packer<'p> {
             return Ok(stored.as_ref().clone());
         }
         let tail = get_usize(v, "tail").unwrap_or(0);
-        let r = encode(&method, &child, &stored, tail);
+        let r = reproduce(&method, &child, &stored, tail);
         let st = self.method_stat(&method);
         st.streams += 1;
         st.stored_bytes += stored.len() as u64;
         match r {
-            Ok((enc, variant)) => {
-                st.encoded_bytes += enc.len() as u64;
-                note_mismatch(st, &v["path"], &stored, &enc);
-                if enc.as_slice() == stored.as_slice() {
-                    st.exact += 1;
-                    *st.variants.entry(variant).or_default() += 1;
-                }
-                if decode(&method, &enc).ok().as_deref() != Some(child.as_slice()) {
-                    self.method_stat(&method).roundtrip_failed += 1;
-                }
-                Ok(enc)
+            Outcome::Exact { bytes, variant } => {
+                st.encoded_bytes += bytes.len() as u64;
+                st.exact += 1;
+                *st.variants.entry(variant).or_default() += 1;
+                Ok(bytes)
             }
-            Err(e) => {
-                st.not_encoded += 1;
-                st.encoded_bytes += stored.len() as u64;
-                if self.stats.notes.len() < 50 {
-                    self.stats.notes.push(format!(
-                        "{}: {method} not re-encoded ({e}); stored stream kept",
-                        v["path"].as_str().unwrap_or("")
-                    ));
-                }
+            Outcome::PassThrough(p) => {
+                self.pass_through(&method, v, stored.len(), p);
                 Ok(stored.as_ref().clone())
             }
         }
+    }
+
+    /// Carry a stored stream that was not reproduced, and record it.
+    fn pass_through(&mut self, method: &str, v: &Value, len: usize, p: PassThrough) {
+        let path = v["path"].as_str().unwrap_or("").to_string();
+        let st = self.method_stat(method);
+        st.not_encoded += 1;
+        st.encoded_bytes += len as u64;
+        *st.passed.entry(p.reason.name().to_string()).or_default() += 1;
+        if st.mismatches.len() < 8 {
+            st.mismatches
+                .push(format!("{path}: {} ({})", p.reason, p.detail));
+        }
+        self.stats
+            .passed_through
+            .push(json!({"path": path, "method": method,
+            "bytes": len, "reason": p.reason.name(), "detail": p.detail}));
     }
 
     fn arm9(&mut self, v: &Value) -> Result<Vec<u8>, String> {
@@ -470,11 +445,11 @@ impl<'p> Packer<'p> {
         st.streams += 1;
         st.stored_bytes += stored.len() as u64;
         if po + 0x18 > k || k > child.len() {
-            st.not_encoded += 1;
-            st.encoded_bytes += stored.len() as u64;
-            self.stats.notes.push(
-                "arm9: module parameters lie in the packed region; stored module kept".into(),
-            );
+            let p = PassThrough {
+                reason: Reason::NoEncoder,
+                detail: "module parameters lie in the packed region".into(),
+            };
+            self.pass_through("arm9-backward", v, stored.len(), p);
             return Ok(stored.as_ref().clone());
         }
         // The packed part starts after the secure area (the first 16 KiB of the module)
@@ -510,18 +485,29 @@ impl<'p> Packer<'p> {
                 break;
             }
         }
-        let st = self.method_stat("arm9-backward");
-        let Some((out, packed_len, name)) = chosen else {
-            st.not_encoded += 1;
-            st.encoded_bytes += stored.len() as u64;
-            return Ok(stored.as_ref().clone());
+        let (out, packed_len, name) = match chosen {
+            Some(c) if c.0.as_slice() == stored.as_slice() => c,
+            other => {
+                let detail = match other {
+                    Some((out, _, name)) => format!(
+                        "tried {}; {name} differs at 0x{:x}",
+                        BACKWARD_RULES.map(|r| r.0).join(", "),
+                        first_diff(&out, &stored)
+                    ),
+                    None => "no backward rule set packs the module".into(),
+                };
+                let p = PassThrough {
+                    reason: Reason::NoPolicyMatch,
+                    detail,
+                };
+                self.pass_through("arm9-backward", v, stored.len(), p);
+                return Ok(stored.as_ref().clone());
+            }
         };
+        let st = self.method_stat("arm9-backward");
         st.encoded_bytes += out.len() as u64;
-        note_mismatch(st, &v["path"], &stored, &out);
-        if out.as_slice() == stored.as_slice() {
-            st.exact += 1;
-            *st.variants.entry(name).or_default() += 1;
-        }
+        st.exact += 1;
+        *st.variants.entry(name).or_default() += 1;
         put_u32(&mut child, po + 0x14, ram + packed_len as u32);
         if backward::decode(&out[..packed_len], DEFAULT_MAX_OUTPUT)
             .ok()
@@ -563,18 +549,29 @@ impl<'p> Packer<'p> {
                 break;
             }
         }
-        let st = self.method_stat("overlay-backward");
-        let Some((enc, packed, name)) = chosen else {
-            st.not_encoded += 1;
-            st.encoded_bytes += stored.len() as u64;
-            return Ok(stored.as_ref().clone());
+        let (enc, packed, name) = match chosen {
+            Some(c) if c.0.as_slice() == stored.as_slice() => c,
+            other => {
+                let detail = match other {
+                    Some((enc, _, name)) => format!(
+                        "tried {}; {name} differs at 0x{:x}",
+                        BACKWARD_RULES.map(|r| r.0).join(", "),
+                        first_diff(&enc, &stored)
+                    ),
+                    None => "no backward rule set packs the overlay".into(),
+                };
+                let p = PassThrough {
+                    reason: Reason::NoPolicyMatch,
+                    detail,
+                };
+                self.pass_through("overlay-backward", v, stored.len(), p);
+                return Ok(stored.as_ref().clone());
+            }
         };
+        let st = self.method_stat("overlay-backward");
         st.encoded_bytes += enc.len() as u64;
-        note_mismatch(st, &v["path"], &stored, &enc);
-        if enc.as_slice() == stored.as_slice() {
-            st.exact += 1;
-            *st.variants.entry(name.to_string()).or_default() += 1;
-        }
+        st.exact += 1;
+        *st.variants.entry(name.to_string()).or_default() += 1;
         if backward::decode(&enc[..packed], DEFAULT_MAX_OUTPUT)
             .ok()
             .as_deref()

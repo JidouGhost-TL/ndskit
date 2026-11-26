@@ -34,6 +34,11 @@ fn code(n: usize, seed: u32) -> Vec<u8> {
 /// The image: header, ARM9, ARM7, FNT (`/data.narc`, `/plain.bin`),
 /// ARM9 overlay table, FAT, V1 banner, then the overlay and both files.
 fn build() -> Vec<u8> {
+    build_with(b"plain bytes, stored as they are".to_vec())
+}
+
+/// [`build`] with `plain` as the contents of `/plain.bin`.
+fn build_with(plain: Vec<u8>) -> Vec<u8> {
     let mut b = vec![0u8; 0x20000];
     b[..8].copy_from_slice(b"REBUILD1");
     b[0x0C..0x10].copy_from_slice(b"TRBE");
@@ -113,7 +118,6 @@ fn build() -> Vec<u8> {
     nb.add("/two.bin", vec![7u8; 300]).unwrap();
     let narc = nb.build().unwrap().to_bytes().unwrap();
     let narc_lz = lz::encode(&narc, lz::Rules::ALL[0]).unwrap();
-    let plain = b"plain bytes, stored as they are".to_vec();
     let mut fat = Vec::new();
     for (data, pad) in [(&ov, 0xFF), (&narc_lz, 0xFF), (&plain, 0xFF)] {
         let s = place(&mut b, data, 0x200, pad);
@@ -197,5 +201,33 @@ fn level_two_relocates_a_grown_member() {
     );
     assert!(!s2.moved.is_empty());
     assert!(ndskit::rom::Header::parse(&l2).unwrap().header_crc16_ok);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn level_two_records_streams_carried_as_stored() {
+    // A `1OZL` file whose stream is all literals: it decodes, but no encoder here makes
+    // it, so level 2 carries it as stored and records why.
+    let data = b"abcabcabcabcabcabc".to_vec();
+    let mut stream = vec![0x11 + data.len() as u8];
+    stream.extend_from_slice(&data);
+    stream.extend_from_slice(&[0x11, 0, 0]);
+    let file = ndskit::engine_codec::lzo1::Lzo1File {
+        decoded_size: data.len() as u32,
+        stream,
+    }
+    .to_bytes();
+    let image = build_with(file);
+    let dir = scratch("carried");
+    unpack_into(&image, &dir).unwrap();
+    let (l2, s2, _) = pack_from(&dir, Level::Two, 1).unwrap();
+    assert!(l2 == image, "level 2 byte-identical with the stream carried");
+    assert_eq!(s2.methods["1ozl"].not_encoded, 1);
+    assert_eq!(s2.passed_through.len(), 1);
+    let p = &s2.passed_through[0];
+    assert_eq!(p["method"], "1ozl");
+    assert_eq!(p["path"], "/plain.bin");
+    assert_eq!(p["reason"], "no-encoder");
+    assert_eq!(s2.methods["lz10"].exact, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

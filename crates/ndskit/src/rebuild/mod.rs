@@ -245,12 +245,14 @@ fn stats_json(s: &PackStats, level: Level) -> Value {
                 "roundtrip_failed": m.roundtrip_failed, "stored_bytes": m.stored_bytes,
                 "encoded_bytes": m.encoded_bytes,
                 "size_delta": m.encoded_bytes as i64 - m.stored_bytes as i64,
-                "exact_variants": m.variants, "mismatches": m.mismatches}),
+                "exact_variants": m.variants, "passed_through": m.passed,
+                "mismatches": m.mismatches}),
             )
         })
         .collect::<serde_json::Map<_, _>>()
         .into();
     v["relayouts"] = json!(s.relayouts);
+    v["passed_through"] = passed_through_json(s);
     let rewritten: u64 = s
         .formats
         .iter()
@@ -263,7 +265,8 @@ fn stats_json(s: &PackStats, level: Level) -> Value {
         "leaf_bytes_without_a_writer": unsupported,
         "code_bytes_carried": s.carried_code_bytes,
         "opaque_bytes_carried": if level == Level::Two { s.carried_opaque_bytes } else { 0 },
-        "compressed_stored_bytes_reencoded": s.methods.values().map(|m| m.stored_bytes).sum::<u64>(),
+        "compressed_stored_bytes_reencoded": s.methods.values().map(|m| m.stored_bytes).sum::<u64>()
+            - s.passed_through.iter().filter_map(|p| p["bytes"].as_u64()).sum::<u64>(),
     });
     v["moved_regions"] = json!(s.moved.len());
     v["moved_sample"] = json!(s
@@ -273,6 +276,29 @@ fn stats_json(s: &PackStats, level: Level) -> Value {
         .map(|(l, a, b)| json!({"region": l, "from": a, "to": b}))
         .collect::<Vec<_>>());
     v
+}
+
+/// Level 2: the compressed streams carried as stored, counted by method and reason and
+/// listed one by one.
+fn passed_through_json(s: &PackStats) -> Value {
+    let mut by: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>> =
+        Default::default();
+    for p in &s.passed_through {
+        let (m, r) = (
+            p["method"].as_str().unwrap_or(""),
+            p["reason"].as_str().unwrap_or(""),
+        );
+        *by.entry(m.to_string())
+            .or_default()
+            .entry(r.to_string())
+            .or_default() += 1;
+    }
+    json!({
+        "streams": s.passed_through.len(),
+        "bytes": s.passed_through.iter().filter_map(|p| p["bytes"].as_u64()).sum::<u64>(),
+        "by_method": by,
+        "list": s.passed_through,
+    })
 }
 
 fn owner(placements: &[(usize, usize, String)], off: usize) -> Value {
@@ -342,6 +368,9 @@ pub fn rebuild(
         let mut c2 = compare(&image, &l2, &s2, &orig_place);
         c2["timing"] = t2;
         c2["stats"] = stats_json(&s2, Level::Two);
+        // Identical with every compressed stream re-encoded (none carried as stored).
+        c2["passed_through_streams"] = json!(s2.passed_through.len());
+        c2["identical_reencoded"] = json!(c2["identical"] == true && s2.passed_through.is_empty());
         c2["capacity_bytes"] = json!(h.capacity_bytes());
         c2["fits_capacity"] = json!(h.capacity_bytes().is_none_or(|c| l2.len() as u64 <= c));
         c2["parses"] = json!(ndskit::fs::FileSystem::parse(&l2).is_ok());
@@ -380,6 +409,14 @@ pub fn rebuild(
         },
         doc["total_sec"].as_f64().unwrap_or(0.0)
     );
+    let line = match doc["level2"]["passed_through_streams"].as_u64() {
+        Some(n) if n > 0 => line.replacen(
+            " (",
+            &format!(", {n} compressed streams carried as stored ("),
+            1,
+        ),
+        _ => line,
+    };
     let mut report = crate::Report::new(line, doc);
     report.failure = res.err();
     Ok(report)

@@ -60,6 +60,16 @@ fn ext_of(name: &str) -> String {
 
 /// Undo one compression layer: `(method, decoded, stored bytes after the stream)`.
 fn decompress(data: &[u8], ext: &str) -> Option<(String, Vec<u8>, usize)> {
+    // Engine wrappers the asset walker treats as containers are layers here, so their
+    // streams are re-encoded at level 2: a `PACK` part of a split object decodes to its
+    // own bytes, and an `RLE!` file of several blocks to the blocks back to back.
+    use ndskit::engine_codec::{layer, pack, rle};
+    if (pack::is_pack(data) || rle::is_rle(data)) && walk::decompress(data, ext).is_none() {
+        let name = if pack::is_pack(data) { "pack" } else { "rle!" };
+        if let Some(Ok(out)) = layer::decode(name, data) {
+            return Some((name.to_string(), out, 0));
+        }
+    }
     if let Some(shape) = wrapped::detect(data) {
         if let Ok((shape, out)) = wrapped::decode(data, DEFAULT_MAX_OUTPUT) {
             if wrapped::encode(shape, &out).is_ok() {
