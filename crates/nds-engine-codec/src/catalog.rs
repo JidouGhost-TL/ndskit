@@ -14,7 +14,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["1OZL"],
         corpus_keys: &["engine-1ozl"],
-        notes: "Engine 1OZL header in front of one LZO1X-grammar stream: decoded to the declared size and re-encoded from arbitrary input, kept byte-identical.",
+        notes: "Engine 1OZL header in front of one LZO1X-grammar stream: decoded to the declared size and re-encoded from arbitrary input, kept byte-identical. The shipped streams come from an optimal-parse LZO1X encoder that is not reproduced here; a rebuild carries them as stored unless an encoder is registered (layer::set_lzo1x_engine).",
     },
     FormatEntry {
         id: "compression.pack",
@@ -24,7 +24,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["PACK"],
         corpus_keys: &["engine-pack"],
-        notes: "Engine PACK header in front of one tagged (0x10) LZ stream, possibly one part of a decoded object split across several files: decoded, joined across parts and re-encoded from arbitrary input, kept byte-identical.",
+        notes: "Engine PACK header in front of one tagged (0x10) LZ stream, possibly one part of a decoded object split across several files: decoded, joined across parts and re-encoded from arbitrary input, kept byte-identical; every part's stream re-encodes byte-identically with the shipped greedy rules.",
     },
     FormatEntry {
         id: "compression.rle-block",
@@ -34,7 +34,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["RLE!"],
         corpus_keys: &["engine-rle"],
-        notes: "Engine RLE! run-length blocks (byte or 16-bit units): decoded and re-encoded from arbitrary input, kept byte-identical.",
+        notes: "Engine RLE! run-length blocks (byte or 16-bit units): decoded and re-encoded from arbitrary input, kept byte-identical; every block re-encodes byte-identically with the shipped encoder.",
     },
     FormatEntry {
         id: "compression.lmpk",
@@ -44,7 +44,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["LMPK"],
         corpus_keys: &["engine-lmpk"],
-        notes: "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical.",
+        notes: "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical. A rebuild reproduces the shipped stream through the pluggable deflate engine (nds_compress::deflate) and carries it as stored when none is registered.",
     },
     FormatEntry {
         id: "compression.lmp2",
@@ -54,17 +54,17 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["LMP2"],
         corpus_keys: &["engine-lmp2"],
-        notes: "Engine LMP2 header in front of one LZMA-alone stream: decoded and kept byte-identical; no encoder is provided.",
+        notes: "Engine LMP2 header in front of one LZMA-alone stream: decoded and kept byte-identical; no encoder is provided (a rebuild carries the stream as stored unless one is registered with layer::set_lzma_engine).",
     },
     FormatEntry {
         id: "compression.asba",
         category: Category::Compression,
         crate_name: "nds-engine-codec",
-        capabilities: DA,
+        capabilities: &[Capability::Decode, Capability::Reproduce, Capability::Author],
         tier: 2,
         signatures: &[],
         corpus_keys: &["engine-asba"],
-        notes: "Engine ASBASEFILE00 header in front of one SDK tagged LZ stream: decoded to the declared size and re-encoded from arbitrary input with the shipped greedy match rules.",
+        notes: "Engine ASBASEFILE00 header in front of one SDK tagged LZ stream: decoded to the declared size and re-encoded from arbitrary input with the shipped greedy match rules, which reproduce the shipped file byte-identically.",
     },
     FormatEntry {
         id: "compression.bpe",

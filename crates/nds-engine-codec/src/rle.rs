@@ -222,6 +222,36 @@ impl RleFile {
         v
     }
 
+    /// The same layout (block modes and sizes, pad) with every block's stream rewritten
+    /// by the shipped encoder from `decoded`, the blocks' outputs back to back.
+    pub fn reencode_from(&self, decoded: &[u8]) -> Result<Self> {
+        let mut at = 0;
+        let mut blocks = Vec::with_capacity(self.blocks.len());
+        for b in &self.blocks {
+            let part = decoded
+                .get(at..at + b.size as usize)
+                .ok_or_else(|| crate::CodecError("RLE!: decoded data too short".into()))?;
+            blocks.push(Block::encode(part, b.mode)?);
+            at += b.size as usize;
+        }
+        if at != decoded.len() {
+            return err("RLE!: decoded data longer than the blocks");
+        }
+        Ok(Self {
+            blocks,
+            final_pad: self.final_pad,
+        })
+    }
+
+    /// [`RleFile::reencode_from`] this file's own decoded blocks.
+    pub fn reencode(&self) -> Result<Self> {
+        let mut d = Vec::new();
+        for b in &self.blocks {
+            d.extend_from_slice(&b.decode()?);
+        }
+        self.reencode_from(&d)
+    }
+
     /// The byte range of each block (header through stream, pad excluded).
     pub fn block_ranges(&self) -> Vec<(usize, usize)> {
         let mut p = 0;
