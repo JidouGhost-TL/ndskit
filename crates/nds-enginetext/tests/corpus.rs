@@ -2,7 +2,8 @@
 //!
 //! Keys: `enginetext-taginfo` (`<INFO>` records; payload hashes), `enginetext-labeldefs`
 //! (converter label headers), `enginetext-comment-text` (comment-led scripts and tables)
-//! and `enginetext-manifest` (keyword manifests). Each digest records the typed fields,
+//! `enginetext-manifest` (keyword manifests), `enginetext-loch` and `enginetext-rtx`
+//! (`.rtx` string tables). Each digest records the typed fields,
 //! whether the file writes back byte-identically, and a hash of the decoded text or the
 //! extracted payloads.
 //!
@@ -194,4 +195,50 @@ impl Digest for LochSubject {
 #[test]
 fn enginetext_loch_matches_spec() {
     formatkit_corpus_test::run_dir("enginetext-loch", &LochSubject);
+}
+
+struct RtxSubject;
+
+impl Digest for RtxSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        let t = nds_enginetext::rtx::Rtx::parse(bytes).map_err(|e| malformed("rtx", e))?;
+        let rt = t.to_bytes().map_err(|e| malformed("rtx write", e))? == bytes;
+        let mut c = BTreeSet::new();
+        let texts = t.texts();
+        if texts.iter().any(|s| s.is_empty()) {
+            c.insert("string:empty".to_string());
+        }
+        if texts.iter().any(|s| !s.is_ascii()) {
+            c.insert("string:non-ascii".to_string());
+        }
+        if texts.iter().any(|s| s.contains('%')) {
+            c.insert("string:format-spec".to_string());
+        }
+        if t.strings.iter().any(|s| s.flags != 0) {
+            c.insert("flags:set".to_string());
+        }
+        c.insert(
+            if rt {
+                "roundtrip:exact"
+            } else {
+                "roundtrip:differs"
+            }
+            .to_string(),
+        );
+        with_file_hash(
+            json!({
+                "coverage": c,
+                "roundtrip_ok": rt,
+                "version": t.version,
+                "strings": texts.len(),
+                "text_hash": hash_bytes(texts.join("\n").as_bytes()),
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn enginetext_rtx_matches_spec() {
+    formatkit_corpus_test::run_dir("enginetext-rtx", &RtxSubject);
 }

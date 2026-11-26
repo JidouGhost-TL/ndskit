@@ -313,14 +313,18 @@ pub fn run(rom_path: &str, out_dir: &str, opts: &Opts) -> Result<crate::Report, 
                 r.status
             };
         // Headerless files are identified by extension, media by the container kind.
-        let format = match o.ext.as_str() {
-            "nbfp" | "nbfc" | "nbfs" | "ntft" | "ntfp" | "ntfi" if r.decoder.is_some() => {
-                o.ext.clone()
+        let format = if let Some(f) = &r.format {
+            f.clone()
+        } else {
+            match o.ext.as_str() {
+                "nbfp" | "nbfc" | "nbfs" | "ntft" | "ntfp" | "ntfi" if r.decoder.is_some() => {
+                    o.ext.clone()
+                }
+                _ => match r.info.get("kind").and_then(Value::as_str) {
+                    Some(k) if matches!(r.decoder, Some("nds-media" | "nds-text")) => k.to_string(),
+                    _ => o.sig.clone(),
+                },
             }
-            _ => match r.info.get("kind").and_then(Value::as_str) {
-                Some(k) if matches!(r.decoder, Some("nds-media" | "nds-text")) => k.to_string(),
-                _ => o.sig.clone(),
-            },
         };
         let mut row = json!({
             "i": i,

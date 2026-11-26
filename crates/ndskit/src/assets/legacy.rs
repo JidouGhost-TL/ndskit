@@ -289,7 +289,17 @@ pub fn ntf(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 Err(e) => out.errors.push(format!("render: {e}")),
             }
         }
-        Err(e) => out.errors.push(format!("infer: {e}")),
+        // The texels verified; only the picture is out of reach. NTF files record
+        // neither format nor size, and a texel run shorter than the smallest hardware
+        // texture (8x8) in the inferred format is a `-nal` image under 8x8 or a part the
+        // program sizes itself: nothing to draw without the program's dimensions.
+        Err(e) => {
+            out.info = json!({"shape": Value::Null, "inference": e.to_string()});
+            out.pairing = json!({"set": {"ntfp": p.map(|j| ctx.objs[j].path.clone()),
+                                         "ntfi": x.map(|j| ctx.objs[j].path.clone())},
+                                 "how": "basename", "confidence": "none",
+                                 "note": "texels verified; no shape inferable (under 8x8 in the inferred format)"});
+        }
     }
     out
 }

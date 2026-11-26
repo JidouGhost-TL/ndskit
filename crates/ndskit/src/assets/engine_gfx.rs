@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::decode::{atlas, ex, json_file, png, sheet, verify, Ctx, Outcome};
+use super::decode::{atlas, ex, file, json_file, png, sheet, verify, Ctx, Outcome};
 use super::pair::Pick;
 use ndskit::engine_gfx::bldt::{self, Bldt, Body, Kind};
 use ndskit::engine_gfx::fnt1::Fnt1;
@@ -30,6 +30,8 @@ pub fn claims(sig: &str, data: &[u8]) -> bool {
         "PIFF" => true,
         "NGR1" => Ngr1::parse(data).is_ok(),
         "FNT1" => Fnt1::parse(data).is_ok(),
+        // Onyx HSEM objects are claimed first (see decode); the rest may be this mesh.
+        "HSEM" => ndskit::engine_gfx::colmesh::CollisionMesh::probe(data),
         _ => false,
     }
 }
@@ -47,6 +49,7 @@ pub fn decode(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
         "PIFF" => piff(ctx, i, data),
         "NGR1" => ngr1(ctx, i, data),
         "FNT1" => fnt1(ctx, i, data),
+        "HSEM" => colmesh(ctx, i, data),
         _ => unreachable!("claims() admits only the signatures handled here"),
     }
 }
@@ -672,5 +675,24 @@ fn piff(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         Some(Err(e)) => fail(&mut out, "FRAMEPOOL", e),
         None => {}
     }
+    out
+}
+
+/// Engine `HSEM` triangle mesh: OBJ of the triangles, JSON of the header.
+fn colmesh(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    use ndskit::engine_gfx::colmesh::CollisionMesh;
+    let mut out = Outcome::new("nds-engine-gfx");
+    let o = &ctx.objs[i];
+    let m = match CollisionMesh::parse(data) {
+        Ok(m) => m,
+        Err(e) => {
+            out.errors.push(format!("HSEM: {e}"));
+            return out;
+        }
+    };
+    verify(&mut out, ctx, data, Ok(m.to_bytes()));
+    out.info =
+        json!({"kind": "collision-mesh", "triangles": m.triangles.len(), "attribute": m.attribute});
+    file(ctx, &mut out, ex(o, ".obj"), m.to_obj().as_bytes());
     out
 }

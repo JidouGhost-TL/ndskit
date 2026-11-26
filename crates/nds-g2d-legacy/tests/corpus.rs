@@ -369,7 +369,19 @@ impl Digest for NbfSetSubject {
                 &mut coverage,
             )?,
         };
-        let shape = set.infer().map_err(|e| malformed("infer", e))?;
+        let shape = match set.infer() {
+            Ok(shape) => shape,
+            // Texels too few for any 8x8 texture in the inferred format: the set
+            // verifies but has no shape to draw.
+            Err(e) => {
+                coverage.insert("shape:none".into());
+                return with_file_hash(
+                    json!({"coverage": coverage, "shape": Value::Null,
+                           "reason_hash": hash_bytes(e.to_string().as_bytes())}),
+                    bytes,
+                );
+            }
+        };
         coverage.insert(format!("kind:{}", shape.kind.name()));
         coverage.insert(format!("bpp:{:?}", shape.bpp));
         if shape.screen_extra > 0 {
@@ -442,7 +454,19 @@ impl Digest for NtfSetSubject {
             palette,
             index,
         };
-        let shape = set.infer().map_err(|e| malformed("infer", e))?;
+        let shape = match set.infer() {
+            Ok(shape) => shape,
+            // Texels too few for any 8x8 texture in the inferred format: the set
+            // verifies but has no shape to draw.
+            Err(e) => {
+                coverage.insert("shape:none".into());
+                return with_file_hash(
+                    json!({"coverage": coverage, "shape": Value::Null,
+                           "reason_hash": hash_bytes(e.to_string().as_bytes())}),
+                    bytes,
+                );
+            }
+        };
         coverage.insert(format!("format:{}", shape.format.name()));
         if shape.texel_extra > 0 {
             coverage.insert("texels:extra".into());

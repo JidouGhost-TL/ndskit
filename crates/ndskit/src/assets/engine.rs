@@ -23,6 +23,7 @@ pub fn engine(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         .or_else(|| enginetext(ctx, i, data))
         .or_else(|| rev(ctx, i, data))
         .or_else(|| soundlist(ctx, i, data))
+        .or_else(|| rtx(ctx, i, data))
         .or_else(|| spotdata(ctx, i, data))
         .or_else(|| swdl(ctx, i, data))
         .or_else(|| loch(ctx, i, data))
@@ -97,6 +98,26 @@ pub fn loch(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     Some(out)
 }
 
+/// `.rtx` string table (a `TXET` code that is not an Onyx texture object).
+pub fn rtx(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::enginetext::rtx::Rtx;
+    if !Rtx::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-enginetext");
+    out.format = Some("rtx".into());
+    let o = &ctx.objs[i];
+    match Rtx::parse(data) {
+        Ok(t) => {
+            verify(&mut out, ctx, data, t.to_bytes().map_err(|e| e.to_string()));
+            out.info = json!({"kind": "rtx", "strings": t.strings.len()});
+            json_file(ctx, &mut out, ex(o, ".json"), &t.to_json());
+        }
+        Err(e) => out.errors.push(format!("rtx: {e}")),
+    }
+    Some(out)
+}
+
 /// `SDAT`-signed record pack (no NITRO header): the index as JSON and every record payload.
 pub fn spotdata(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     use ndskit::engine_archive::spotdata::SpotData;
@@ -148,7 +169,8 @@ pub fn rev(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     };
     verify(&mut out, ctx, data, r.to_bytes().map_err(|e| e.to_string()));
     let tag = |t: &[u8; 4]| String::from_utf8_lossy(t).into_owned();
-    out.info = json!({"kind": r.kind, "family": r.family, "name": r.name_str(), "chunks": r.chunks.len()});
+    out.info =
+        json!({"kind": r.kind, "family": r.family, "name": r.name_str(), "chunks": r.chunks.len()});
     let table: Vec<_> = r
         .chunks
         .iter()
@@ -163,7 +185,12 @@ pub fn rev(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     );
     for (n, c) in r.chunks.iter().enumerate() {
         let t = super::walk::safe_component(&tag(&c.tag));
-        file(ctx, &mut out, ex(o, &format!(".chunks/{n:04}_{t}.bin")), &c.payload);
+        file(
+            ctx,
+            &mut out,
+            ex(o, &format!(".chunks/{n:04}_{t}.bin")),
+            &c.payload,
+        );
     }
     Some(out)
 }

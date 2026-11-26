@@ -54,4 +54,14 @@ pub const FORMATS: &[FormatEntry] = &[
         corpus_keys: &["enginetext-loch"],
         notes: "Engine LOCH localized string table (layout from the engine's string lookup): flags, selected LOCL section, counted string offsets from the section start, UTF-16LE strings decoded to JSON, kept byte-identical.",
     },
+    FormatEntry {
+        id: "text.rtx",
+        category: Category::Text,
+        crate_name: "nds-enginetext",
+        capabilities: caps::PDRA,
+        tier: 2,
+        signatures: &["TXET"],
+        corpus_keys: &["enginetext-rtx"],
+        notes: "Engine .rtx string table (a TXET magic that is not the Onyx texture object): flagged entries with UTF-16 lengths and starts over NUL-terminated UTF-16LE strings, layout from the corpus; decoded to escaped text, kept byte-identical and built fresh from strings.",
+    },
 ];

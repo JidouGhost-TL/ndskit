@@ -1714,6 +1714,25 @@
     {
       "capabilities": [
         "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "model",
+      "corpus_keys": [
+        "engine-collision-mesh"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "model.collision-mesh",
+      "notes": "Engine HSEM triangle mesh (not the Onyx object of the same code): triangle count, a one-bit attribute word and 20.12 fixed-point vertex triples; layout from the corpus (every file exactly fits), exported as Wavefront OBJ and built fresh from a triangle list.",
+      "signatures": [
+        "HSEM"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
         "reproduce"
       ],
       "category": "model",
@@ -2073,6 +2092,25 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "text",
+      "corpus_keys": [
+        "enginetext-rtx"
+      ],
+      "crate": "nds-enginetext",
+      "id": "text.rtx",
+      "notes": "Engine .rtx string table (a TXET magic that is not the Onyx texture object): flagged entries with UTF-16 lengths and starts over NUL-terminated UTF-16LE strings, layout from the corpus; decoded to escaped text, kept byte-identical and built fresh from strings.",
+      "signatures": [
+        "TXET"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit",
         "author"
       ],
@@ -2190,19 +2228,19 @@
   "schema": "formatkit.capabilities.v1",
   "summary": {
     "by_capability": {
-      "author": 46,
-      "decode": 88,
+      "author": 48,
+      "decode": 90,
       "edit": 24,
-      "parse": 120,
-      "reproduce": 112
+      "parse": 122,
+      "reproduce": 114
     },
     "by_tier": {
       "0": 0,
       "1": 5,
-      "2": 118,
+      "2": 120,
       "3": 0
     },
-    "formats": 123
+    "formats": 125
   },
   "tool": "ndskit",
   "verified_patches": [

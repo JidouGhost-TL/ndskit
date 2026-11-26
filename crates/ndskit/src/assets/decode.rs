@@ -24,6 +24,21 @@ use ndskit::g3d_anim::{self, AnyAnim};
 use ndskit::snd;
 use ndskit::snd_wave;
 
+/// True when `data` opens with a NUL-terminated name of 5 to 15 printable characters
+/// zero-padded to 16 bytes and has more after it: a record whose first field is a name,
+/// not a magic, so its first four bytes say nothing about its format (files of one
+/// layout would otherwise scatter over their names' first four letters, and land on
+/// real formats' signatures).
+pub(super) fn name_led(data: &[u8]) -> bool {
+    let Some(k) = data.iter().take(16).position(|&b| b == 0) else {
+        return false;
+    };
+    data.len() > 16
+        && k >= 5
+        && data[..k].iter().all(|c| (0x20..0x7F).contains(c))
+        && data[k..16].iter().all(|&b| b == 0)
+}
+
 /// What decoding one object produced.
 #[derive(Default)]
 pub struct Outcome {
@@ -38,6 +53,9 @@ pub struct Outcome {
     pub written: Option<Vec<u8>>,
     pub info: Value,
     pub pairing: Value,
+    /// The row's `format` when it is not the signature: a decoder whose format shares
+    /// its four characters with an unrelated one names its own (`rtx`, ...).
+    pub format: Option<String>,
 }
 
 impl Outcome {
@@ -220,6 +238,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
                     status: "unsupported",
                     info: Value::Null,
                     pairing: Value::Null,
+                    format: name_led(data).then(|| "name-led".to_string()),
                     ..Default::default()
                 }),
         },

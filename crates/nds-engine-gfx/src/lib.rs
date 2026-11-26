@@ -31,6 +31,7 @@ use prelude::*;
 
 pub mod bldt;
 pub mod catalog;
+pub mod colmesh;
 pub mod error;
 pub mod fnt1;
 pub mod ftex;

@@ -3,7 +3,8 @@
 //!
 //! One key per format: `gif`, `engine-nimg`, `engine-rgca`, `engine-ntex`, `engine-ftex`,
 //! `engine-vchr`, `engine-vpal`, `engine-vscr`, `engine-grph`, `engine-bldt` (the body
-//! kind comes from `args.ext`, the extension the file shipped with) and `engine-piff`.
+//! kind comes from `args.ext`, the extension the file shipped with), `engine-piff`,
+//! `engine-ngr1`, `engine-fnt1` and `engine-collision-mesh`.
 //! Each digest records the parsed fields, whether the file writes back byte-identically
 //! and hashes of the decoded output. Images that need a partner file are drawn with a
 //! grey ramp here.
@@ -14,6 +15,7 @@ use std::collections::BTreeSet;
 
 use formatkit_corpus_test::{hash_bytes, with_file_hash, Args, Digest};
 use nds_engine_gfx::bldt::{Bldt, Body, Kind};
+use nds_engine_gfx::colmesh::CollisionMesh;
 use nds_engine_gfx::ftex::Ftex;
 use nds_engine_gfx::gif::{Gif, GifBlock};
 use nds_engine_gfx::grph::{Grph, Pixels as GrphPixels};
@@ -673,4 +675,46 @@ impl Digest for Fnt1Subject {
 #[test]
 fn engine_fnt1_matches_spec() {
     formatkit_corpus_test::run_dir("engine-fnt1", &Fnt1Subject);
+}
+
+struct CollisionMeshSubject;
+
+impl Digest for CollisionMeshSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        let m = CollisionMesh::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let roundtrip_ok = roundtrip(bytes, &m.to_bytes(), &mut coverage);
+        coverage.insert(format!("attribute:{:#x}", m.attribute));
+        coverage.insert(
+            if m.triangles.len() > 64 {
+                "triangles:many"
+            } else {
+                "triangles:few"
+            }
+            .into(),
+        );
+        let (mut lo, mut hi) = ([i32::MAX; 3], [i32::MIN; 3]);
+        for v in m.triangles.iter().flatten() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "roundtrip_ok": roundtrip_ok,
+                "attribute": m.attribute,
+                "triangles": m.triangles.len(),
+                "bounds": [lo, hi],
+                "obj_hash": hash_bytes(m.to_obj().as_bytes()),
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_collision_mesh_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-collision-mesh", &CollisionMeshSubject);
 }

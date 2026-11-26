@@ -134,4 +134,14 @@ pub const FORMATS: &[FormatEntry] = &[
         corpus_keys: &["engine-fnt1"],
         notes: "Engine FNT1 bitmap font (layout from the engine's font loader): one byte-per-pixel glyph strip, 12-byte glyph records ending in 0x0D, BGR555 palette; strip rendered to RGBA and glyph metrics to JSON, kept byte-identical.",
     },
+    FormatEntry {
+        id: "model.collision-mesh",
+        category: Category::Model,
+        crate_name: "nds-engine-gfx",
+        capabilities: caps::PDRA,
+        tier: 2,
+        signatures: &["HSEM"],
+        corpus_keys: &["engine-collision-mesh"],
+        notes: "Engine HSEM triangle mesh (not the Onyx object of the same code): triangle count, a one-bit attribute word and 20.12 fixed-point vertex triples; layout from the corpus (every file exactly fits), exported as Wavefront OBJ and built fresh from a triangle list.",
+    },
 ];

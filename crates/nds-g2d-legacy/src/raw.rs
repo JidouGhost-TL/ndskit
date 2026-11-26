@@ -641,11 +641,13 @@ pub struct RawTexels {
 }
 
 impl RawTexels {
-    /// Strict: a multiple of 4 bytes (the smallest texture, 8×8 at 2 bits, is 16 bytes;
-    /// `-nal` output keeps the source size, so only word alignment is required).
+    /// Any non-empty length. The file is the texel bytes and nothing else; `-nal`
+    /// output keeps the source image's size, so neither a power-of-two size nor word
+    /// alignment is guaranteed (shipped files of odd lengths occur, next to a palette
+    /// that gives them a 4-bit format).
     pub fn parse(data: &[u8]) -> Result<Self> {
-        if !data.len().is_multiple_of(4) {
-            return Err(field("ntft size", data.len() as u64));
+        if data.is_empty() {
+            return Err(field("ntft size", 0));
         }
         Ok(Self {
             data: data.to_vec(),

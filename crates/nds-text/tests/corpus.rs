@@ -286,6 +286,9 @@ impl Digest for GnalSubject {
         let mut coverage = BTreeSet::new();
         coverage.insert(format!("variant:{:?}", g.variant).to_lowercase());
         coverage.insert(format!("encoding:{}", encoding_name(g.encoding)));
+        if !g.trailing.is_empty() {
+            coverage.insert("framing:trailing".into());
+        }
         let mut stats = MessageStats::default();
         let mut ids = HashStream::new();
         let mut max_lines = 0usize;

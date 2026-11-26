@@ -37,6 +37,7 @@ pub mod catalog;
 pub mod labeldefs;
 pub mod loch;
 pub mod manifest;
+pub mod rtx;
 pub mod script;
 pub mod taginfo;
 

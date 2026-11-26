@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 123 | 118 | 5 | 0 |
+| all | 125 | 120 | 5 | 0 |
 
 ## rom
 
@@ -109,6 +109,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 |---|---|---|---:|---|---|---|
 | `model.bdl0` | nds-nspace | parse, decode, reproduce | 2 | `BDL0` | `nspace-bdl0` | nSpace engine model files (.nsbmd, BDL0): a model set with texture and palette bindings and an embedded NITRO-System TEX0 texture block, decoded to RGBA for every bound or guessed texture/palette pair. |
 | `model.bmd0` | nds-g3d | parse, decode, reproduce | 2 | `BMD0` | `g3d-bmd0` | NITRO-System G3D model files (.nsbmd): MDL0 models with nodes, Structure Byte Code, materials, shapes and envelope matrices, evaluated to bind-pose geometry and exported to glTF, with embedded TEX0 textures decoded to RGBA. |
+| `model.collision-mesh` | nds-engine-gfx | parse, decode, reproduce, author | 2 | `HSEM` | `engine-collision-mesh` | Engine HSEM triangle mesh (not the Onyx object of the same code): triangle count, a one-bit attribute word and 20.12 fixed-point vertex triples; layout from the corpus (every file exactly fits), exported as Wavefront OBJ and built fresh from a triangle list. |
 | `model.hsem` | nds-onyx | parse, reproduce | 2 | `HSEM` | `onyx-mesh` | Engine `HSEM` mesh objects: parts naming geometry, texture bindings and material colors; the layout is corpus-inferred. |
 | `model.moeg` | nds-onyx | parse, decode, reproduce | 2 | `MOEG` | `onyx-geometry` | Engine `MOEG` geometry-engine display lists, interpreted into triangles and exported to glTF; the layout is corpus-inferred. |
 | `model.se3b` | nds-onyx | parse, reproduce | 2 | `SE3B` | `onyx-scene` | Engine `SE3B` scene files: a NITRO-style header around a chained block list linking the engine's resources and strings. |
@@ -172,6 +173,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `text.manifest` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-manifest` | Engine keyword-statement manifest text (`Texture "..."`, `Model "..."`, ...): lexed statements decoded to JSON, kept byte-identical. |
 | `text.mesg-table` | nds-text | parse, decode, reproduce | 2 | `MESG` | `text-mesg-table` | Engine MESG message table (a file-size word where MESGbmg1 has its type; corpus-derived): ID/flag/offset entries over NUL-terminated UTF-16LE messages with 0xFFFF control codes of corpus-derived arity, decoded to escaped text and JSON and written back byte-identically. |
 | `text.offset-table` | nds-text | parse, decode, reproduce, edit | 2 |  | `text-offset-table` | Detected offset-table string container (header, offset table and string pool over several addressing and header-field conventions), decoded to escaped text, relaid out after edits and written back byte-identically. |
+| `text.rtx` | nds-enginetext | parse, decode, reproduce, author | 2 | `TXET` | `enginetext-rtx` | Engine .rtx string table (a TXET magic that is not the Onyx texture object): flagged entries with UTF-16 lengths and starts over NUL-terminated UTF-16LE strings, layout from the corpus; decoded to escaped text, kept byte-identical and built fresh from strings. |
 | `text.strl` | nds-text | parse, decode, reproduce, edit, author | 2 |  | `text-strl` | Engine .STRL string table: fixed 16-byte records with a hashed id over a UTF-16LE string pool, decoded to escaped text, edited and built fresh from records. |
 | `text.taginfo` | nds-enginetext | parse, decode, reproduce | 2 |  | `enginetext-taginfo` | Engine `<INFO>` tag-record file (.bxi): tagged records, some carrying embedded binary payloads, decoded to escaped text and JSON, kept byte-identical. |
 
