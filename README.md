@@ -31,10 +31,10 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-wireless` | Local-wireless records: WM parent parameters, beacon game info and the Nintendo beacon vendor element, WM request headers, Download Play beacon fragments (checksum, reassembly into the fixed game info), MB user/game records, chance-encounter headers, distribution date windows; byte-identical write |
 | `nds-slot2` | Slot-2 (GBA slot) devices: cartridge header and peripheral ID detection, Rumble Pak pulse patterns |
 | `nds-ircard` | Infrared game cards: the card-SPI transport a program uses to reach the IR transceiver (framing, checksum, obfuscation) |
-| `nds-engine-gfx` | Engine-specific image and data files (character, palette, screen, texture and resource containers, wrapped 2D bodies) typed from the retail readers, plus GIF87a/89a; byte-identical write; PNG export |
+| `nds-engine-gfx` | Engine-specific image and data files (character, palette, screen, texture and resource containers, wrapped 2D bodies, DST1 textures, RCSP/FLAP bitmaps, NFID glyph metrics) typed from the retail readers, plus GIF87a/89a; byte-identical write; PNG export |
 | `nds-engine-codec` | Engine compression wrappers in front of game files: strict parse, decode and re-encode, with corpus-measured shipped-byte exactness |
 | `nds-lzma` | `no_std` LZMA-alone encoder that reproduces the public-domain LZMA SDK reference encoder byte for byte (optimal parse, `bt2`/`bt4`, any `lc`/`lp`/`pb`, dictionary and fast-byte setting) |
-| `nds-engine-archive` | Engine archive containers (ARCH, KAPH, XapA), `.REV` chunk files and sound bind lists: strict parse, extract, byte-identical repack and build from members |
+| `nds-engine-archive` | Engine archive containers (ARCH, KAPH, XapA), `.REV` chunk files, sound bind lists, swdl/smdl/sedl sound files, CELL manifests and packs, layout tables: strict parse, extract, byte-identical repack and build from members |
 | `nds-texobj` | Name-tagged texture objects (GX texels with palettes) and their texture-pack containers; layout inferred from the corpus and checked on every file |
 | `nds-enginetext` | Engine text formats: tag-record files with embedded binaries, keyword/string statement manifests, converter label-definition headers, comment-led script text; byte-identical write; UTF-8 export |
 | `nds-sad` | Engine stream audio with the lowercase `sadl` signature: header, data framing and its IMA-ADPCM codecs; WAV export |
