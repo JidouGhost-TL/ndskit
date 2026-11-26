@@ -401,39 +401,71 @@ fn assets(a: AssetsArgs, r: Render) -> R<()> {
 fn save(cmd: SaveCmd, r: Render) -> R<()> {
     use ndskit::save_tool as st;
     match cmd {
-        SaveCmd::Info { file, map } => show(st::info(&s(&file), map.as_deref())?, r, None, false),
-        SaveCmd::Verify { file, map } => {
-            show(st::verify(&s(&file), map.as_deref())?, r, None, false)
-        }
-        SaveCmd::Get { file, map, fields } => {
-            show(st::get(&s(&file), map.as_deref(), &fields)?, r, None, false)
-        }
+        SaveCmd::Info { file, map, def } => match def {
+            Some(d) => show(st::def_verify(&s(&file), &d)?, r, None, false),
+            None => show(st::info(&s(&file), map.as_deref())?, r, None, false),
+        },
+        SaveCmd::Verify { file, map, def } => match def {
+            Some(d) => show(st::def_verify(&s(&file), &d)?, r, None, false),
+            None => show(st::verify(&s(&file), map.as_deref())?, r, None, false),
+        },
+        SaveCmd::Get {
+            file,
+            map,
+            def,
+            fields,
+        } => match def {
+            Some(d) => show(st::def_get(&s(&file), &d, &fields)?, r, None, false),
+            None => show(st::get(&s(&file), map.as_deref(), &fields)?, r, None, false),
+        },
         SaveCmd::Set {
             file,
             map,
+            def,
             output,
             assigns,
             no_fix,
+            ignore_rules,
             force,
         } => {
             guard(&output, force)?;
-            let rep = st::set(&s(&file), map.as_deref(), &s(&output), &assigns, no_fix)?;
+            let rep = match def {
+                Some(d) => st::def_set(&s(&file), &d, &s(&output), &assigns, no_fix, ignore_rules)?,
+                None => st::set(&s(&file), map.as_deref(), &s(&output), &assigns, no_fix)?,
+            };
             show(rep, r, None, false)
         }
         SaveCmd::Fix {
             file,
             map,
+            def,
             output,
             force,
         } => {
             guard(&output, force)?;
+            let rep = match def {
+                Some(d) => st::def_fix(&s(&file), &d, &s(&output))?,
+                None => st::fix(&s(&file), map.as_deref(), &s(&output))?,
+            };
+            show(rep, r, None, false)
+        }
+        SaveCmd::Migrate {
+            map,
+            title_key,
+            natural,
+            output,
+            force,
+        } => {
+            guard(&output, force)?;
+            let nat = natural.as_ref().map(|p| s(p));
             show(
-                st::fix(&s(&file), map.as_deref(), &s(&output))?,
+                st::migrate(&map, &title_key, nat.as_deref(), &s(&output))?,
                 r,
                 None,
                 false,
             )
         }
+        SaveCmd::Constraints { def } => show(st::def_constraints(&def)?, r, None, false),
     }
 }
 

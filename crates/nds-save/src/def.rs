@@ -1,0 +1,1575 @@
+//! Declarative save definitions (`ndskit.save-def/1`): one generic engine for every
+//! program's layout.
+//!
+//! A definition is a data file with two parts:
+//!
+//! - **`constraints`** — the cross-kit save-constraint document (`schema_version` `"1.0"`,
+//!   the shape GameTL's `save-constraint-schema.json` fixes and its `validate_constraints.py`
+//!   / `gametl.saves audit` check): `media` (kind, exact byte size, wrong-media guards),
+//!   `slots` (primary / backup / mirror copies), `checksums` (algorithm, covered ranges,
+//!   stored field), typed `fields` with value `constraints` (min / max / allowed values /
+//!   bit mask), certainty tiers and evidence. Offsets are absolute in the device image.
+//! - **kit extensions** — `checksum_impl` (exact parameters of a checksum when the
+//!   schema's algorithm id needs them: summing unit, seed, final XOR, complement,
+//!   ones'-complement fold, CRC polynomial), and an optional `container`: a
+//!   [`FieldMap`](crate::FieldMap) whose family codec relocates units (journals,
+//!   directories, copy pairs) and owns their structural checks.
+//!
+//! ```json
+//! {
+//!   "schema": "ndskit.save-def/1",
+//!   "constraints": { "schema_version": "1.0", "platform": "nds", "title_key": "...",
+//!                    "media": {...}, "slots": [...], "checksums": [...], "fields": [...] },
+//!   "checksum_impl": { "<checksum id>": {"kind": "fold", "unit": 2, "bits": 16, "op": "sum",
+//!                                         "fold": "ones", "post": "complement"} },
+//!   "container": { "family": "...", "device": {...}, "layout": {...}, "fields": [...] },
+//!   "binding": { "natural_save_sha256": "..." }
+//! }
+//! ```
+//!
+//! A bare constraints document (no wrapper) is a definition with no extensions, so a
+//! pipeline's `constraints.json` loads directly.
+//!
+//! The engine ([`SaveDef`]) evaluates guards (the implicit wrong-size guard, magic /
+//! version / header-flag bytes, mirror-slot equality, the device class implied by the
+//! size), every declared checksum, every field's value constraints and the container's
+//! own report; reads and writes fields (writes respect value constraints unless forced);
+//! recomputes checksums; and synthesizes edited saves that must re-verify.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use formatkit_core::checksum::{FoldChecksum, FoldOp, FoldUnit};
+use formatkit_core::{Crc16Params, Crc32Params, Endian, Error, Result};
+use serde_json::{json, Value as Json};
+
+use crate::field::{hex, json_usize, unhex};
+use crate::map::FieldMap;
+use crate::{device_classes, FieldId, SaveFormat, Value};
+
+/// The schema tag of a wrapped definition.
+pub const SCHEMA: &str = "ndskit.save-def/1";
+/// The constraint-document version this engine reads.
+pub const CONSTRAINTS_VERSION: &str = "1.0";
+
+/// Media kinds of the constraint schema.
+pub const MEDIA_KINDS: [&str; 6] = ["sram", "flash", "eeprom", "memcard", "file", "other"];
+/// Checksum algorithm ids of the constraint schema.
+pub const ALGORITHMS: [&str; 22] = [
+    "sum8",
+    "sum16",
+    "sum32",
+    "twos_comp8",
+    "twos_comp16",
+    "twos_comp32",
+    "xor8",
+    "xor16",
+    "xor32",
+    "crc8",
+    "crc16_ccitt",
+    "crc16_ibm",
+    "crc16_xmodem",
+    "crc32_ieee",
+    "fletcher16",
+    "fletcher32",
+    "adler32",
+    "md5",
+    "sha1",
+    "sha256",
+    "hmac_sha1",
+    "custom_decomp",
+];
+
+fn bad(msg: impl Into<String>) -> Error {
+    Error::Malformed(msg.into())
+}
+
+fn req_str<'a>(v: &'a Json, key: &str, what: &str) -> Result<&'a str> {
+    v.get(key)
+        .and_then(Json::as_str)
+        .ok_or_else(|| bad(format!("{what}: missing {key}")))
+}
+
+fn req_usize(v: &Json, key: &str, what: &str) -> Result<usize> {
+    json_usize(v.get(key)).ok_or_else(|| bad(format!("{what}: bad or missing {key}")))
+}
+
+fn opt_u64(v: &Json, key: &str) -> Option<u64> {
+    match v.get(key)? {
+        Json::Number(n) => n.as_u64().or_else(|| n.as_i64().map(|i| i as u64)),
+        Json::String(s) => crate::field::parse_uint(s).ok(),
+        _ => None,
+    }
+}
+
+fn opt_i64(v: &Json, key: &str) -> Option<i64> {
+    match v.get(key)? {
+        Json::Number(n) => n.as_i64(),
+        Json::String(s) => crate::field::parse_uint(s).ok().map(|u| u as i64),
+        _ => None,
+    }
+}
+
+fn little(v: &Json, key: &str, default: bool) -> bool {
+    match v.get(key).and_then(Json::as_str) {
+        Some("big") => false,
+        Some("little") => true,
+        _ => default,
+    }
+}
+
+// ---- model ------------------------------------------------------------------------------------
+
+/// One wrong-media / wrong-size guard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guard {
+    /// `magic`, `version`, `size_check`, `mirror_match` or `header_flag`.
+    pub kind: String,
+    pub offset: Option<usize>,
+    pub expected: Option<Vec<u8>>,
+    pub description: String,
+}
+
+/// One slot (record copy) of the image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot {
+    pub id: String,
+    pub offset: usize,
+    pub length: usize,
+    /// `primary`, `backup`, `global`, `settings` or `replay`.
+    pub role: String,
+    pub mirror_of: Option<String>,
+}
+
+/// How a checksum is computed, in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Impl {
+    /// Fold over `unit`-byte words (sum or xor) masked to `bits`, then an optional
+    /// ones'-complement end-around fold, negation or complement.
+    Fold {
+        unit: usize,
+        big: bool,
+        xor: bool,
+        bits: u8,
+        seed: u64,
+        ones_fold: bool,
+        post: Post,
+    },
+    Crc16 {
+        poly: u16,
+        init: u16,
+        xor_out: u16,
+        reflected: bool,
+    },
+    Crc32 {
+        poly: u32,
+        init: u32,
+        xor_out: u32,
+        reflected: bool,
+    },
+    Crc8 {
+        poly: u8,
+        init: u8,
+    },
+    Fletcher16,
+    Fletcher32,
+    Adler32,
+    /// Owned by the container family codec (checked by its report, recomputed by its fix).
+    Container,
+}
+
+/// The final step of a fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Post {
+    None,
+    /// Two's complement (`-s`).
+    Negate,
+    /// One's complement (`!s`).
+    Complement,
+}
+
+/// One declared checksum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checksum {
+    pub id: String,
+    pub algorithm: String,
+    pub imp: Impl,
+    pub covered: Vec<Range<usize>>,
+    pub stored_offset: usize,
+    pub stored_width: usize,
+    pub little: bool,
+    pub final_xor: u64,
+    pub certainty: String,
+}
+
+/// Field encodings of the constraint schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    U8,
+    U16,
+    U32,
+    I8,
+    I16,
+    I32,
+    Bcd,
+    Bitfield,
+    Ascii,
+    ShiftJis,
+    Bytes,
+}
+
+impl Encoding {
+    pub fn parse(s: &str) -> Result<Self> {
+        Ok(match s {
+            "u8" => Self::U8,
+            "u16" => Self::U16,
+            "u32" => Self::U32,
+            "i8" => Self::I8,
+            "i16" => Self::I16,
+            "i32" => Self::I32,
+            "bcd" => Self::Bcd,
+            "bitfield" => Self::Bitfield,
+            "ascii" => Self::Ascii,
+            "shift_jis" => Self::ShiftJis,
+            "bytes" => Self::Bytes,
+            _ => return Err(bad(format!("unknown encoding {s:?}"))),
+        })
+    }
+
+    fn fixed_width(self) -> Option<usize> {
+        match self {
+            Self::U8 | Self::I8 => Some(1),
+            Self::U16 | Self::I16 => Some(2),
+            Self::U32 | Self::I32 => Some(4),
+            _ => None,
+        }
+    }
+
+    fn signed(self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32)
+    }
+
+    fn integer(self) -> bool {
+        !matches!(self, Self::Ascii | Self::ShiftJis | Self::Bytes)
+    }
+}
+
+/// Value rules a reader enforces on one field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub allowed: Option<Vec<i64>>,
+    pub invariant: Option<String>,
+}
+
+/// One declared field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    pub slot_id: Option<String>,
+    pub offset: usize,
+    pub width: usize,
+    pub encoding: Encoding,
+    pub little: bool,
+    pub bit_mask: Option<u64>,
+    pub rules: Rules,
+    pub unlock_candidate: bool,
+    pub certainty: String,
+}
+
+impl Field {
+    /// Absolute bytes the field occupies.
+    pub fn range(&self) -> Range<usize> {
+        self.offset..self.offset + self.width
+    }
+}
+
+/// A loaded definition.
+pub struct SaveDef {
+    pub title_key: String,
+    pub platform: String,
+    pub media_kind: String,
+    pub byte_size: usize,
+    pub guards: Vec<Guard>,
+    pub slots: Vec<Slot>,
+    pub checksums: Vec<Checksum>,
+    pub fields: Vec<Field>,
+    pub open_questions: Vec<String>,
+    /// The container family codec, if the definition carries one.
+    pub container: Option<Box<dyn SaveFormat>>,
+    /// The container map as given (for re-serialisation).
+    pub container_map: Option<FieldMap>,
+    /// The constraint document exactly as given.
+    pub constraints: Json,
+    pub binding: Json,
+    pub checksum_impl: Json,
+}
+
+impl std::fmt::Debug for SaveDef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SaveDef")
+            .field("title_key", &self.title_key)
+            .field("byte_size", &self.byte_size)
+            .field("checksums", &self.checksums.len())
+            .field("fields", &self.fields.len())
+            .field(
+                "container",
+                &self.container.as_ref().map(|c| c.family().name()),
+            )
+            .finish()
+    }
+}
+
+// ---- parsing ----------------------------------------------------------------------------------
+
+fn parse_impl(algorithm: &str, decl: &Json, ext: Option<&Json>) -> Result<Impl> {
+    let init = opt_u64(decl, "init_value");
+    if let Some(e) = ext {
+        let kind = req_str(e, "kind", "checksum_impl")?;
+        return Ok(match kind {
+            "fold" => {
+                let unit = json_usize(e.get("unit")).unwrap_or(1);
+                if ![1, 2, 4].contains(&unit) {
+                    return Err(bad(format!("checksum_impl: fold unit {unit}")));
+                }
+                let bits = json_usize(e.get("bits")).unwrap_or(unit * 8);
+                if !(1..=64).contains(&bits) {
+                    return Err(bad(format!("checksum_impl: fold bits {bits}")));
+                }
+                Impl::Fold {
+                    unit,
+                    big: e.get("endianness").and_then(Json::as_str) == Some("big"),
+                    xor: e.get("op").and_then(Json::as_str) == Some("xor"),
+                    bits: bits as u8,
+                    seed: opt_u64(e, "seed").or(init).unwrap_or(0),
+                    ones_fold: e.get("fold").and_then(Json::as_str) == Some("ones"),
+                    post: match e.get("post").and_then(Json::as_str) {
+                        Some("negate") => Post::Negate,
+                        Some("complement") => Post::Complement,
+                        None | Some("none") => Post::None,
+                        Some(p) => return Err(bad(format!("checksum_impl: post {p:?}"))),
+                    },
+                }
+            }
+            "crc16" => Impl::Crc16 {
+                poly: opt_u64(e, "poly").ok_or_else(|| bad("crc16 needs poly"))? as u16,
+                init: opt_u64(e, "init").or(init).unwrap_or(0) as u16,
+                xor_out: opt_u64(e, "xor_out").unwrap_or(0) as u16,
+                reflected: e.get("reflected").and_then(Json::as_bool).unwrap_or(false),
+            },
+            "crc32" => Impl::Crc32 {
+                poly: opt_u64(e, "poly").ok_or_else(|| bad("crc32 needs poly"))? as u32,
+                init: opt_u64(e, "init").or(init).unwrap_or(0xFFFF_FFFF) as u32,
+                xor_out: opt_u64(e, "xor_out").unwrap_or(0xFFFF_FFFF) as u32,
+                reflected: e.get("reflected").and_then(Json::as_bool).unwrap_or(true),
+            },
+            "container" => Impl::Container,
+            other => return Err(bad(format!("checksum_impl: unknown kind {other:?}"))),
+        });
+    }
+    let fold = |unit: usize, bits: u8, xor: bool, post: Post| Impl::Fold {
+        unit,
+        big: false,
+        xor,
+        bits,
+        seed: init.unwrap_or(0),
+        ones_fold: false,
+        post,
+    };
+    Ok(match algorithm {
+        "sum8" => fold(1, 8, false, Post::None),
+        "sum16" => fold(1, 16, false, Post::None),
+        "sum32" => fold(1, 32, false, Post::None),
+        "twos_comp8" => fold(1, 8, false, Post::Negate),
+        "twos_comp16" => fold(1, 16, false, Post::Negate),
+        "twos_comp32" => fold(1, 32, false, Post::Negate),
+        "xor8" => fold(1, 8, true, Post::None),
+        "xor16" => fold(2, 16, true, Post::None),
+        "xor32" => fold(4, 32, true, Post::None),
+        "crc8" => Impl::Crc8 {
+            poly: 0x07,
+            init: init.unwrap_or(0) as u8,
+        },
+        "crc16_ccitt" => Impl::Crc16 {
+            poly: 0x1021,
+            init: init.unwrap_or(0xFFFF) as u16,
+            xor_out: 0,
+            reflected: false,
+        },
+        "crc16_xmodem" => Impl::Crc16 {
+            poly: 0x1021,
+            init: init.unwrap_or(0) as u16,
+            xor_out: 0,
+            reflected: false,
+        },
+        "crc16_ibm" => Impl::Crc16 {
+            poly: 0x8005,
+            init: init.unwrap_or(0) as u16,
+            xor_out: 0,
+            reflected: true,
+        },
+        "crc32_ieee" => Impl::Crc32 {
+            poly: 0x04C1_1DB7,
+            init: init.unwrap_or(0xFFFF_FFFF) as u32,
+            xor_out: 0xFFFF_FFFF,
+            reflected: true,
+        },
+        "fletcher16" => Impl::Fletcher16,
+        "fletcher32" => Impl::Fletcher32,
+        "adler32" => Impl::Adler32,
+        "custom_decomp" => {
+            return Err(bad(
+                "custom_decomp checksum needs a checksum_impl entry (its exact parameters)",
+            ))
+        }
+        other => {
+            return Err(bad(format!(
+                "checksum algorithm {other:?} is not implemented"
+            )))
+        }
+    })
+}
+
+impl SaveDef {
+    pub fn from_json_str(text: &str) -> Result<Self> {
+        let v: Json =
+            serde_json::from_str(text).map_err(|e| bad(format!("save definition: {e}")))?;
+        Self::from_json(&v)
+    }
+
+    /// Load a wrapped definition or a bare constraint document.
+    pub fn from_json(v: &Json) -> Result<Self> {
+        let (constraints, ext, container, binding) = match v.get("schema").and_then(Json::as_str) {
+            Some(SCHEMA) => (
+                v.get("constraints")
+                    .cloned()
+                    .ok_or_else(|| bad("save definition without constraints"))?,
+                v.get("checksum_impl").cloned().unwrap_or(Json::Null),
+                v.get("container").cloned(),
+                v.get("binding").cloned().unwrap_or(Json::Null),
+            ),
+            Some(other) => {
+                return Err(bad(format!(
+                    "save definition schema {other:?}, expected {SCHEMA:?}"
+                )))
+            }
+            None => (v.clone(), Json::Null, None, Json::Null),
+        };
+        let c = &constraints;
+        match c.get("schema_version").and_then(Json::as_str) {
+            Some(CONSTRAINTS_VERSION) => {}
+            other => {
+                return Err(bad(format!(
+                    "constraints schema_version {other:?}, expected {CONSTRAINTS_VERSION:?}"
+                )))
+            }
+        }
+        let media = c
+            .get("media")
+            .ok_or_else(|| bad("constraints: missing media"))?;
+        let media_kind = req_str(media, "kind", "media")?.to_string();
+        if !MEDIA_KINDS.contains(&media_kind.as_str()) {
+            return Err(bad(format!("media kind {media_kind:?}")));
+        }
+        let byte_size = req_usize(media, "byte_size", "media")?;
+        let default_little = media.get("endianness").and_then(Json::as_str) != Some("big");
+        let mut guards = Vec::new();
+        for g in media
+            .get("wrong_media_guards")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            guards.push(Guard {
+                kind: req_str(g, "kind", "guard")?.to_string(),
+                offset: json_usize(g.get("offset")),
+                expected: g
+                    .get("expected_hex")
+                    .and_then(Json::as_str)
+                    .map(unhex)
+                    .transpose()?,
+                description: g
+                    .get("description")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            });
+        }
+        let mut slots = Vec::new();
+        for s in c
+            .get("slots")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            let slot = Slot {
+                id: req_str(s, "slot_id", "slot")?.to_string(),
+                offset: req_usize(s, "offset", "slot")?,
+                length: req_usize(s, "length", "slot")?,
+                role: req_str(s, "role", "slot")?.to_string(),
+                mirror_of: s
+                    .get("mirror_of")
+                    .and_then(Json::as_str)
+                    .map(str::to_string),
+            };
+            if slot.offset + slot.length > byte_size {
+                return Err(bad(format!("slot {} exceeds the media size", slot.id)));
+            }
+            slots.push(slot);
+        }
+        for s in &slots {
+            if let Some(m) = &s.mirror_of {
+                let Some(t) = slots.iter().find(|t| &t.id == m) else {
+                    return Err(bad(format!("slot {} mirrors unknown slot {m:?}", s.id)));
+                };
+                if t.length != s.length {
+                    return Err(bad(format!(
+                        "slot {} mirrors {m} with another length",
+                        s.id
+                    )));
+                }
+            }
+        }
+        let mut checksums = Vec::new();
+        for k in c
+            .get("checksums")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            let id = req_str(k, "id", "checksum")?.to_string();
+            let algorithm = req_str(k, "algorithm", "checksum")?.to_string();
+            if !ALGORITHMS.contains(&algorithm.as_str()) {
+                return Err(bad(format!("checksum {id}: algorithm {algorithm:?}")));
+            }
+            let imp = parse_impl(&algorithm, k, ext.get(&id))?;
+            let mut covered = Vec::new();
+            for r in k
+                .get("covered_ranges")
+                .and_then(Json::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                let (s, e) = (
+                    req_usize(r, "start", "range")?,
+                    req_usize(r, "end", "range")?,
+                );
+                if s >= e || e > byte_size {
+                    return Err(bad(format!("checksum {id}: covered range {s}..{e}")));
+                }
+                covered.push(s..e);
+            }
+            if covered.is_empty() {
+                return Err(bad(format!("checksum {id}: no covered range")));
+            }
+            let stored_width = req_usize(k, "stored_width", "checksum")?;
+            let stored_offset = req_usize(k, "stored_offset", "checksum")?;
+            if stored_offset + stored_width > byte_size || stored_width == 0 || stored_width > 8 {
+                return Err(bad(format!("checksum {id}: stored field")));
+            }
+            checksums.push(Checksum {
+                id,
+                algorithm,
+                imp,
+                covered,
+                stored_offset,
+                stored_width,
+                little: little(k, "endianness", default_little),
+                final_xor: opt_u64(k, "final_xor").unwrap_or(0),
+                certainty: k
+                    .get("certainty")
+                    .and_then(Json::as_str)
+                    .unwrap_or("plausible")
+                    .to_string(),
+            });
+        }
+        let mut fields = Vec::new();
+        for f in c
+            .get("fields")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            let name = req_str(f, "name", "field")?.to_string();
+            let encoding = Encoding::parse(req_str(f, "encoding", "field")?)?;
+            let width = req_usize(f, "width", "field")?;
+            if let Some(w) = encoding.fixed_width() {
+                if w != width {
+                    return Err(bad(format!("field {name}: width {width} for {encoding:?}")));
+                }
+            }
+            if encoding.integer() && width > 8 {
+                return Err(bad(format!("field {name}: integer wider than 8 bytes")));
+            }
+            let offset = req_usize(f, "offset", "field")?;
+            if offset + width > byte_size {
+                return Err(bad(format!("field {name} exceeds the media size")));
+            }
+            let r = f.get("constraints").cloned().unwrap_or(Json::Null);
+            let rules = Rules {
+                min: opt_i64(&r, "min"),
+                max: opt_i64(&r, "max"),
+                allowed: r
+                    .get("allowed_values")
+                    .and_then(Json::as_array)
+                    .map(|a| a.iter().filter_map(Json::as_i64).collect()),
+                invariant: r
+                    .get("invariant_expr")
+                    .and_then(Json::as_str)
+                    .map(str::to_string),
+            };
+            if let (Some(a), Some(b)) = (rules.min, rules.max) {
+                if a > b {
+                    return Err(bad(format!("field {name}: min > max")));
+                }
+            }
+            if fields.iter().any(|g: &Field| g.name == name) {
+                return Err(bad(format!("duplicate field {name:?}")));
+            }
+            fields.push(Field {
+                name,
+                slot_id: f.get("slot_id").and_then(Json::as_str).map(str::to_string),
+                offset,
+                width,
+                encoding,
+                little: little(f, "endianness", default_little),
+                bit_mask: opt_u64(f, "bit_mask"),
+                rules,
+                unlock_candidate: f
+                    .get("unlock_candidate")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
+                certainty: f
+                    .get("certainty")
+                    .and_then(Json::as_str)
+                    .unwrap_or("plausible")
+                    .to_string(),
+            });
+        }
+        let (container, container_map) = match container {
+            Some(m) => {
+                let mut m = m;
+                if m.get("schema").is_none() {
+                    m["schema"] = json!(crate::map::SCHEMA);
+                }
+                let map = FieldMap::from_json(&m)?;
+                if let Some(b) = map.device_bytes {
+                    if b != byte_size {
+                        return Err(bad("container device size differs from media.byte_size"));
+                    }
+                }
+                (Some(map.open()?), Some(map))
+            }
+            None => (None, None),
+        };
+        if container.is_none() && checksums.iter().any(|k| k.imp == Impl::Container) {
+            return Err(bad("a container checksum needs a container"));
+        }
+        Ok(Self {
+            title_key: req_str(c, "title_key", "constraints")?.to_string(),
+            platform: req_str(c, "platform", "constraints")?.to_string(),
+            media_kind,
+            byte_size,
+            guards,
+            slots,
+            checksums,
+            fields,
+            open_questions: c
+                .get("open_questions")
+                .and_then(Json::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Json::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            container,
+            container_map,
+            constraints,
+            binding,
+            checksum_impl: ext,
+        })
+    }
+
+    /// The wrapped definition as JSON.
+    pub fn to_json(&self) -> Json {
+        let mut v = json!({"schema": SCHEMA, "constraints": self.constraints});
+        if !self.checksum_impl.is_null() {
+            v["checksum_impl"] = self.checksum_impl.clone();
+        }
+        if let Some(m) = &self.container_map {
+            v["container"] = m.to_json();
+        }
+        if !self.binding.is_null() {
+            v["binding"] = self.binding.clone();
+        }
+        v
+    }
+}
+
+// ---- checksum arithmetic ------------------------------------------------------------------------
+
+fn fletcher16(b: &[u8]) -> u64 {
+    let (mut a, mut c) = (0u32, 0u32);
+    for &x in b {
+        a = (a + u32::from(x)) % 255;
+        c = (c + a) % 255;
+    }
+    u64::from((c << 8) | a)
+}
+
+fn fletcher32(b: &[u8]) -> u64 {
+    let (mut a, mut c) = (0u32, 0u32);
+    for w in b.chunks(2) {
+        let v = u32::from(w[0]) | (u32::from(*w.get(1).unwrap_or(&0)) << 8);
+        a = (a + v) % 65535;
+        c = (c + a) % 65535;
+    }
+    u64::from((c << 16) | a)
+}
+
+fn crc8(b: &[u8], poly: u8, init: u8) -> u64 {
+    let mut c = init;
+    for &x in b {
+        c ^= x;
+        for _ in 0..8 {
+            c = if c & 0x80 != 0 {
+                (c << 1) ^ poly
+            } else {
+                c << 1
+            };
+        }
+    }
+    u64::from(c)
+}
+
+impl Impl {
+    /// The checksum value of `bytes` (before the declared final XOR).
+    pub fn compute(&self, bytes: &[u8]) -> Result<u64> {
+        Ok(match *self {
+            Impl::Fold {
+                unit,
+                big,
+                xor,
+                bits,
+                seed,
+                ones_fold,
+                post,
+            } => {
+                let e = if big { Endian::Big } else { Endian::Little };
+                let fu = match unit {
+                    1 => FoldUnit::Byte,
+                    2 => FoldUnit::U16(e),
+                    _ => FoldUnit::U32(e),
+                };
+                let mask = if bits >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << bits) - 1
+                };
+                let mut v = if ones_fold {
+                    // end-around-carry sum: accumulate wide, then fold the carries back in
+                    let wide = FoldChecksum {
+                        unit: fu,
+                        op: FoldOp::Sum,
+                        bits: 64,
+                        seed,
+                        xor_out: 0,
+                    };
+                    let mut s = wide.compute(bytes)?;
+                    while s > mask {
+                        s = (s & mask) + (s >> bits);
+                    }
+                    s
+                } else {
+                    FoldChecksum {
+                        unit: fu,
+                        op: if xor { FoldOp::Xor } else { FoldOp::Sum },
+                        bits,
+                        seed: seed & mask,
+                        xor_out: 0,
+                    }
+                    .compute(bytes)?
+                };
+                v = match post {
+                    Post::None => v,
+                    Post::Negate => v.wrapping_neg() & mask,
+                    Post::Complement => !v & mask,
+                };
+                v
+            }
+            Impl::Crc16 {
+                poly,
+                init,
+                xor_out,
+                reflected,
+            } => {
+                let poly = if reflected { poly.reverse_bits() } else { poly };
+                u64::from(
+                    Crc16Params {
+                        polynomial: poly,
+                        seed: init,
+                        xor_out,
+                        reflected,
+                        swap_bytes: false,
+                    }
+                    .compute(bytes),
+                )
+            }
+            Impl::Crc32 {
+                poly,
+                init,
+                xor_out,
+                reflected,
+            } => {
+                let poly = if reflected { poly.reverse_bits() } else { poly };
+                u64::from(
+                    Crc32Params {
+                        polynomial: poly,
+                        seed: init,
+                        xor_out,
+                        reflected,
+                        swap_bytes: false,
+                    }
+                    .compute(bytes),
+                )
+            }
+            Impl::Crc8 { poly, init } => crc8(bytes, poly, init),
+            Impl::Fletcher16 => fletcher16(bytes),
+            Impl::Fletcher32 => fletcher32(bytes),
+            Impl::Adler32 => u64::from(formatkit_core::checksum::adler32(bytes)),
+            Impl::Container => return Err(bad("container checksums are computed by the family")),
+        })
+    }
+}
+
+fn read_uint(data: &[u8], at: usize, width: usize, little: bool) -> Result<u64> {
+    let b = formatkit_core::bytes_at(data, at, width)?;
+    Ok(if little {
+        b.iter().rev().fold(0u64, |a, &x| (a << 8) | u64::from(x))
+    } else {
+        b.iter().fold(0u64, |a, &x| (a << 8) | u64::from(x))
+    })
+}
+
+fn write_uint(data: &mut [u8], at: usize, width: usize, little: bool, v: u64) -> Result<()> {
+    let b = formatkit_core::bytes_at_mut(data, at, width)?;
+    for i in 0..width {
+        let byte = ((v >> (8 * i)) & 0xFF) as u8;
+        if little {
+            b[i] = byte;
+        } else {
+            b[width - 1 - i] = byte;
+        }
+    }
+    Ok(())
+}
+
+impl Checksum {
+    fn stored_range(&self) -> Range<usize> {
+        self.stored_offset..self.stored_offset + self.stored_width
+    }
+
+    /// Covered bytes, concatenated in declaration order, with the stored field read as zero.
+    fn covered_bytes(&self, data: &[u8]) -> Result<Vec<u8>> {
+        let st = self.stored_range();
+        let mut out = Vec::new();
+        for r in &self.covered {
+            let b = formatkit_core::bytes_at(data, r.start, r.end - r.start)?;
+            for (i, &x) in b.iter().enumerate() {
+                out.push(if st.contains(&(r.start + i)) { 0 } else { x });
+            }
+        }
+        Ok(out)
+    }
+
+    /// `(stored, expected)` values.
+    pub fn evaluate(&self, data: &[u8]) -> Result<(u64, u64)> {
+        let mask = if self.stored_width >= 8 {
+            u64::MAX
+        } else {
+            (1u64 << (8 * self.stored_width)) - 1
+        };
+        let expected = (self.imp.compute(&self.covered_bytes(data)?)? ^ self.final_xor) & mask;
+        Ok((
+            read_uint(data, self.stored_offset, self.stored_width, self.little)?,
+            expected,
+        ))
+    }
+
+    fn covers(&self, at: Range<usize>) -> bool {
+        self.covered
+            .iter()
+            .any(|r| r.start < at.end && at.start < r.end)
+    }
+}
+
+// ---- reports ----------------------------------------------------------------------------------
+
+/// One evaluated rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// `guard`, `checksum`, `field` or `container`.
+    pub kind: &'static str,
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+impl Finding {
+    pub fn to_json(&self) -> Json {
+        json!({"kind": self.kind, "name": self.name, "ok": self.ok, "detail": self.detail})
+    }
+}
+
+/// Everything the engine evaluated for one image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefReport {
+    pub size_ok: bool,
+    pub findings: Vec<Finding>,
+    /// The container codec's verdict label, if there is a container.
+    pub container_verdict: Option<String>,
+}
+
+impl DefReport {
+    /// No guard, checksum, field rule or container check failed.
+    pub fn ok(&self) -> bool {
+        self.size_ok && self.findings.iter().all(|f| f.ok)
+    }
+
+    pub fn failures(&self) -> Vec<String> {
+        self.findings
+            .iter()
+            .filter(|f| !f.ok)
+            .map(|f| format!("{} {}: {}", f.kind, f.name, f.detail))
+            .collect()
+    }
+
+    pub fn to_json(&self) -> Json {
+        json!({
+            "ok": self.ok(),
+            "size_ok": self.size_ok,
+            "container_verdict": self.container_verdict,
+            "failures": self.failures(),
+            "findings": self.findings.iter().map(Finding::to_json).collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn bcd_decode(b: &[u8], little: bool) -> Option<u64> {
+    let mut v = 0u64;
+    let bytes: Vec<u8> = if little {
+        b.iter().rev().copied().collect()
+    } else {
+        b.to_vec()
+    };
+    for x in bytes {
+        let (hi, lo) = (x >> 4, x & 0xF);
+        if hi > 9 || lo > 9 {
+            return None;
+        }
+        v = v * 100 + u64::from(hi) * 10 + u64::from(lo);
+    }
+    Some(v)
+}
+
+fn bcd_encode(mut v: u64, width: usize, little: bool) -> Option<Vec<u8>> {
+    let mut out = vec![0u8; width];
+    for i in 0..width {
+        let d = v % 100;
+        v /= 100;
+        out[width - 1 - i] = (((d / 10) << 4) | (d % 10)) as u8;
+    }
+    if v != 0 {
+        return None;
+    }
+    if little {
+        out.reverse();
+    }
+    Some(out)
+}
+
+impl SaveDef {
+    /// The field named `name`.
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+
+    /// Decode a declared field.
+    pub fn get(&self, data: &[u8], name: &str) -> Result<Value> {
+        if let Some(f) = self.field(name) {
+            return decode(data, f);
+        }
+        if let Some(c) = &self.container {
+            return c.get(data, &FieldId::parse(name)?);
+        }
+        Err(bad(format!("no field {name:?}")))
+    }
+
+    /// Write a field. Value rules are enforced unless `force`; checksums are not touched.
+    pub fn set(&self, data: &mut [u8], name: &str, value: &Value, force: bool) -> Result<()> {
+        if let Some(f) = self.field(name) {
+            if !force {
+                if let Some(why) = rule_violation(f, value) {
+                    return Err(bad(format!("{name}: {why}")));
+                }
+            }
+            return encode(data, f, value);
+        }
+        if let Some(c) = &self.container {
+            return c.set(data, &FieldId::parse(name)?, value);
+        }
+        Err(bad(format!("no field {name:?}")))
+    }
+
+    /// Evaluate every guard, checksum, field rule and container check.
+    pub fn check(&self, data: &[u8]) -> DefReport {
+        let mut findings = Vec::new();
+        let size_ok = data.len() == self.byte_size;
+        findings.push(Finding {
+            kind: "guard",
+            name: "size".into(),
+            ok: size_ok,
+            detail: format!(
+                "image {} bytes, definition {} bytes",
+                data.len(),
+                self.byte_size
+            ),
+        });
+        let classes = device_classes(self.byte_size);
+        let media_ok = match self.media_kind.as_str() {
+            "eeprom" => classes.iter().any(|c| c.starts_with("EEPROM")),
+            "flash" => classes.iter().any(|c| c.starts_with("FLASH")),
+            "sram" | "other" => classes.iter().any(|c| c.starts_with("FRAM")) || classes.is_empty(),
+            _ => true,
+        };
+        findings.push(Finding {
+            kind: "guard",
+            name: "media".into(),
+            ok: media_ok,
+            detail: format!(
+                "{} with {} bytes ({:?})",
+                self.media_kind, self.byte_size, classes
+            ),
+        });
+        if !size_ok {
+            return DefReport {
+                size_ok,
+                findings,
+                container_verdict: None,
+            };
+        }
+        for (i, g) in self.guards.iter().enumerate() {
+            let name = format!("{}#{i}", g.kind);
+            let (ok, detail) = match (g.kind.as_str(), g.offset, &g.expected) {
+                ("size_check", _, _) => (true, "image size equals the media size".to_string()),
+                ("mirror_match", _, _) => continue,
+                (_, Some(off), Some(exp)) => {
+                    let got = formatkit_core::bytes_at(data, off, exp.len()).ok();
+                    (
+                        got == Some(&exp[..]),
+                        format!(
+                            "at 0x{off:x}: expected {}, got {}",
+                            hex(exp),
+                            got.map(hex).unwrap_or_default()
+                        ),
+                    )
+                }
+                _ => (true, "descriptive guard (no bytes to compare)".to_string()),
+            };
+            findings.push(Finding {
+                kind: "guard",
+                name,
+                ok,
+                detail,
+            });
+        }
+        for s in &self.slots {
+            let Some(m) = &s.mirror_of else { continue };
+            let Some(t) = self.slots.iter().find(|t| &t.id == m) else {
+                continue;
+            };
+            let eq = data[s.offset..s.offset + s.length] == data[t.offset..t.offset + t.length];
+            findings.push(Finding {
+                kind: "slot",
+                name: format!("{}~{}", s.id, t.id),
+                // copies may legitimately differ (one stale); report, never fail
+                ok: true,
+                detail: if eq {
+                    "mirror identical".into()
+                } else {
+                    "mirror differs".into()
+                },
+            });
+        }
+        for k in &self.checksums {
+            if k.imp == Impl::Container {
+                continue;
+            }
+            let (ok, detail) = match k.evaluate(data) {
+                Ok((s, e)) => (
+                    s == e,
+                    format!("stored 0x{s:x}, computed 0x{e:x} ({})", k.algorithm),
+                ),
+                Err(e) => (false, e.to_string()),
+            };
+            findings.push(Finding {
+                kind: "checksum",
+                name: k.id.clone(),
+                ok,
+                detail,
+            });
+        }
+        for f in &self.fields {
+            let (ok, detail) = match decode(data, f) {
+                Ok(v) => match rule_violation(f, &v) {
+                    None => (true, format!("{v}")),
+                    Some(why) => (false, format!("{v}: {why}")),
+                },
+                Err(e) => (false, e.to_string()),
+            };
+            findings.push(Finding {
+                kind: "field",
+                name: f.name.clone(),
+                ok,
+                detail,
+            });
+        }
+        let mut container_verdict = None;
+        if let Some(c) = &self.container {
+            let r = c.verify(data);
+            container_verdict = Some(r.verdict.label().to_string());
+            let fails = r.failures();
+            findings.push(Finding {
+                kind: "container",
+                name: c.family().name().into(),
+                ok: r.ok(),
+                detail: if fails.is_empty() {
+                    r.verdict.label().into()
+                } else {
+                    fails.join("; ")
+                },
+            });
+        }
+        DefReport {
+            size_ok,
+            findings,
+            container_verdict,
+        }
+    }
+
+    /// Recompute every checksum (declared and container). Returns the ids rewritten.
+    pub fn fix(&self, data: &mut [u8]) -> Result<Vec<String>> {
+        if data.len() != self.byte_size {
+            return Err(bad("image size differs from the definition"));
+        }
+        let mut changed = Vec::new();
+        // a checksum whose stored field another checksum covers is written first; iterate
+        // to a fixpoint so nesting in any declaration order converges
+        for _ in 0..=self.checksums.len() + 1 {
+            let mut any = false;
+            if let Some(c) = &self.container {
+                for id in c.fix(data)? {
+                    any = true;
+                    if !changed.contains(&id) {
+                        changed.push(id);
+                    }
+                }
+            }
+            for k in &self.checksums {
+                if k.imp == Impl::Container {
+                    continue;
+                }
+                let (s, e) = k.evaluate(data)?;
+                if s != e {
+                    write_uint(data, k.stored_offset, k.stored_width, k.little, e)?;
+                    any = true;
+                    if !changed.contains(&k.id) {
+                        changed.push(k.id.clone());
+                    }
+                }
+            }
+            if !any {
+                return Ok(changed);
+            }
+        }
+        Err(bad(
+            "checksums do not converge (a checksum covers its own dependency cycle)",
+        ))
+    }
+
+    /// Apply field assignments, recompute checksums and require the result to verify.
+    pub fn synthesize(
+        &self,
+        data: &[u8],
+        edits: &[(String, Value)],
+        force: bool,
+    ) -> Result<Vec<u8>> {
+        let mut out = data.to_vec();
+        for (name, v) in edits {
+            self.set(&mut out, name, v, force)?;
+        }
+        self.fix(&mut out)?;
+        let r = self.check(&out);
+        if !r.ok() && !force {
+            return Err(bad(format!(
+                "synthesized image does not verify: {}",
+                r.failures().join("; ")
+            )));
+        }
+        Ok(out)
+    }
+
+    /// Checksums whose covered bytes include `range`.
+    pub fn checksums_over(&self, range: Range<usize>) -> Vec<String> {
+        self.checksums
+            .iter()
+            .filter(|k| k.covers(range.clone()))
+            .map(|k| k.id.clone())
+            .collect()
+    }
+
+    /// Declared integer fields with value rules, in the order a boundary fuzzer would use.
+    pub fn unlock_candidates(&self) -> Vec<&Field> {
+        self.fields.iter().filter(|f| f.unlock_candidate).collect()
+    }
+}
+
+fn decode(data: &[u8], f: &Field) -> Result<Value> {
+    let b = formatkit_core::bytes_at(data, f.offset, f.width)?;
+    Ok(match f.encoding {
+        Encoding::Ascii | Encoding::ShiftJis => {
+            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            if f.encoding == Encoding::Ascii {
+                Value::Text(b[..end].iter().map(|&c| char::from(c)).collect())
+            } else {
+                Value::Bytes(b[..end].to_vec())
+            }
+        }
+        Encoding::Bytes => Value::Bytes(b.to_vec()),
+        Encoding::Bcd => match bcd_decode(b, f.little) {
+            Some(v) => Value::UInt(v),
+            None => Value::Bytes(b.to_vec()),
+        },
+        enc => {
+            let raw = read_uint(data, f.offset, f.width, f.little)?;
+            let raw = match (enc, f.bit_mask) {
+                (_, Some(m)) if m != 0 => (raw & m) >> m.trailing_zeros(),
+                _ => raw,
+            };
+            if enc.signed() {
+                let bits = 8 * f.width as u32;
+                let sh = 64 - bits;
+                Value::Int(((raw << sh) as i64) >> sh)
+            } else {
+                Value::UInt(raw)
+            }
+        }
+    })
+}
+
+fn encode(data: &mut [u8], f: &Field, v: &Value) -> Result<()> {
+    match (f.encoding, v) {
+        (Encoding::Bytes | Encoding::ShiftJis, Value::Bytes(b))
+        | (Encoding::Ascii, Value::Bytes(b)) => {
+            if b.len() > f.width {
+                return Err(bad(format!(
+                    "{}: {} bytes exceed width {}",
+                    f.name,
+                    b.len(),
+                    f.width
+                )));
+            }
+            let dst = formatkit_core::bytes_at_mut(data, f.offset, f.width)?;
+            dst[..b.len()].copy_from_slice(b);
+            for x in &mut dst[b.len()..] {
+                *x = 0;
+            }
+            Ok(())
+        }
+        (Encoding::Ascii, Value::Text(s)) => encode(data, f, &Value::Bytes(s.bytes().collect())),
+        (Encoding::Bcd, Value::UInt(n)) => {
+            let b = bcd_encode(*n, f.width, f.little).ok_or_else(|| {
+                bad(format!(
+                    "{}: {n} does not fit {} BCD bytes",
+                    f.name, f.width
+                ))
+            })?;
+            formatkit_core::bytes_at_mut(data, f.offset, f.width)?.copy_from_slice(&b);
+            Ok(())
+        }
+        (enc, Value::UInt(_) | Value::Int(_) | Value::Bool(_)) if enc.integer() => {
+            let n: i128 = match v {
+                Value::UInt(u) => i128::from(*u),
+                Value::Int(i) => i128::from(*i),
+                Value::Bool(b) => i128::from(*b),
+                _ => unreachable!(),
+            };
+            let bits = 8 * f.width as u32;
+            let full = if bits >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits) - 1
+            };
+            match f.bit_mask {
+                Some(m) if m != 0 => {
+                    let sh = m.trailing_zeros();
+                    let field_max = i128::from(m >> sh);
+                    if n < 0 || n > field_max {
+                        return Err(bad(format!("{}: {n} does not fit mask 0x{m:x}", f.name)));
+                    }
+                    let old = read_uint(data, f.offset, f.width, f.little)?;
+                    let new = (old & !m) | (((n as u64) << sh) & m);
+                    write_uint(data, f.offset, f.width, f.little, new & full)
+                }
+                _ => {
+                    let (lo, hi) = if enc.signed() {
+                        (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+                    } else {
+                        (0, i128::from(full))
+                    };
+                    if n < lo || n > hi {
+                        return Err(bad(format!(
+                            "{}: {n} does not fit {} bytes",
+                            f.name, f.width
+                        )));
+                    }
+                    write_uint(data, f.offset, f.width, f.little, (n as u64) & full)
+                }
+            }
+        }
+        _ => Err(bad(format!(
+            "{}: value {v} does not suit {:?}",
+            f.name, f.encoding
+        ))),
+    }
+}
+
+/// Why `v` breaks `f`'s value rules, if it does.
+fn rule_violation(f: &Field, v: &Value) -> Option<String> {
+    let n: i128 = match v {
+        Value::UInt(u) => i128::from(*u),
+        Value::Int(i) => i128::from(*i),
+        Value::Bool(b) => i128::from(*b),
+        _ => return None,
+    };
+    if let Some(min) = f.rules.min {
+        if n < i128::from(min) {
+            return Some(format!("below min {min}"));
+        }
+    }
+    if let Some(max) = f.rules.max {
+        if n > i128::from(max) {
+            return Some(format!("above max {max}"));
+        }
+    }
+    if let Some(a) = &f.rules.allowed {
+        if !a.iter().any(|&x| i128::from(x) == n) {
+            return Some(format!("not one of {a:?}"));
+        }
+    }
+    None
+}
+
+// ---- migration from ndskit.save-map/1 ------------------------------------------------------------
+
+fn media_kind_of(device_type: Option<&str>, bytes: usize) -> &'static str {
+    let t = device_type.unwrap_or_default();
+    if t.starts_with("EEPROM") {
+        "eeprom"
+    } else if t.starts_with("FLASH") {
+        "flash"
+    } else if t.starts_with("FRAM") {
+        "sram"
+    } else {
+        match device_classes(bytes).first().copied().unwrap_or_default() {
+            c if c.starts_with("EEPROM") => "eeprom",
+            c if c.starts_with("FLASH") => "flash",
+            c if c.starts_with("FRAM") => "sram",
+            _ => "other",
+        }
+    }
+}
+
+fn encoding_of(ty: crate::FieldType) -> (&'static str, usize) {
+    use crate::FieldType as T;
+    match ty {
+        T::U8 | T::Bool => ("u8", 1),
+        T::U16 => ("u16", 2),
+        T::U32 => ("u32", 4),
+        T::I8 => ("i8", 1),
+        T::I16 => ("i16", 2),
+        T::I32 => ("i32", 4),
+        T::Text(n) => ("ascii", n),
+        T::Bytes(n) => ("bytes", n),
+    }
+}
+
+/// Convert an `ndskit.save-map/1` field map into a definition.
+///
+/// The map becomes the definition's `container` (its family codec keeps relocating units
+/// and owning their checks). With a bound `natural` image, every map field instance present
+/// in it is also declared at its absolute offset in `constraints.fields` (certainty
+/// `plausible`: a migrated map carries prose evidence, not the cited proof a `verified`
+/// claim needs), the family's checks are declared as `custom_decomp` checksums delegated to
+/// the container, and the family's signatures become `magic` guards.
+pub fn migrate_map(map: &FieldMap, title_key: &str, natural: Option<&[u8]>) -> Result<SaveDef> {
+    let bytes = map
+        .device_bytes
+        .ok_or_else(|| bad("map without device bytes cannot become a definition"))?;
+    let codec = map.open()?;
+    let kind = media_kind_of(map.device_type.as_deref(), bytes);
+    let mut guards = vec![json!({
+        "kind": "size_check",
+        "description": format!("image must be exactly {bytes} bytes ({})",
+                               map.device_type.clone().unwrap_or_else(|| "device".into())),
+        "evidence": [{"source": "decomp", "ref": "CARD_IdentifyBackup device type (saves lane)"}],
+    })];
+    let mut checksums = Vec::new();
+    let mut impls = serde_json::Map::new();
+    let mut fields = Vec::new();
+    let mut slots = Vec::new();
+    let mut open = vec![format!(
+        "migrated from ndskit.save-map/1 ({} family); field certainty stays plausible until the \
+         Route D pipeline re-proves each field",
+        map.family.name()
+    )];
+    // fixed-position signatures: copy-pair `signature` (absolute) and the first slot's
+    // `signatures` (relative to `base`); relocating families keep theirs in the container
+    let base = json_usize(map.layout.get("base")).unwrap_or(0);
+    let mut sigs: Vec<(usize, &Json)> = Vec::new();
+    if let Some(sig) = map.layout.get("signature") {
+        sigs.push((0, sig));
+    }
+    if map.family == crate::Family::SlotRecords {
+        for sig in map
+            .layout
+            .get("signatures")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            sigs.push((base, sig));
+        }
+    }
+    for (b0, sig) in sigs {
+        if let (Some(off), Ok(b)) = (
+            json_usize(sig.get("offset")),
+            crate::family::signature_bytes(sig),
+        ) {
+            guards.push(json!({"kind": "magic", "offset": b0 + off, "expected_hex": hex(&b),
+                               "description": "container signature (first unit)",
+                               "evidence": [{"source": "decomp", "ref": "family signature in the save map"}]}));
+        }
+    }
+    if let Some(data) = natural.filter(|d| d.len() == bytes) {
+        let report = codec.verify(data);
+        let mut n = 0usize;
+        for (u, c) in report.checks() {
+            if !c.is_checksum() {
+                continue;
+            }
+            let crate::CheckKind::Checksum(alg) = c.kind else {
+                continue;
+            };
+            let width = alg.width();
+            let covers: Vec<Json> = c
+                .covers
+                .iter()
+                .filter(|r| r.end > r.start)
+                .map(|r| json!({"start": r.start, "end": r.end}))
+                .collect();
+            if ![1, 2, 4, 8].contains(&width) || covers.is_empty() {
+                continue;
+            }
+            let id = format!("{}:{}", u.name, c.name);
+            checksums.push(json!({
+                "id": id, "algorithm": "custom_decomp",
+                "covered_ranges": covers,
+                "stored_offset": c.at, "stored_width": width,
+                "sweep_confirmed": false, "certainty": "plausible",
+                "evidence": [{"source": "decomp", "ref": format!("{} family check {} ({})", map.family.name(), c.name, alg.label())}],
+            }));
+            impls.insert(id, json!({"kind": "container"}));
+            n += 1;
+            if n >= 256 {
+                break;
+            }
+        }
+        for (name, _content) in codec.contents(data) {
+            if let Ok(r) = codec.resolve(data, &name) {
+                if let Some(s) = r.spans.first() {
+                    if r.spans.len() == 1 && s.len > 0 && slots.len() < 64 {
+                        slots.push(json!({"slot_id": name, "offset": s.abs, "length": s.len,
+                                          "role": "primary", "mirror_of": null}));
+                    }
+                }
+            }
+        }
+        let mut seen: Vec<Range<usize>> = Vec::new();
+        for id in codec.field_ids(data) {
+            let Ok((f, _)) = codec.target(data, &id) else {
+                continue;
+            };
+            let Ok(at) = codec.locate(data, &id) else {
+                continue;
+            };
+            if let crate::Loc::Bits { .. } = f.loc {
+                continue;
+            }
+            let (enc, width) = encoding_of(f.ty);
+            let r = at..at + width;
+            if seen.iter().any(|s| s.start < r.end && r.start < s.end) {
+                continue;
+            }
+            seen.push(r);
+            let mut ev = vec![
+                json!({"source": "natural_save", "ref": format!("located by the {} codec", map.family.name())}),
+            ];
+            if let Some(e) = &f.evidence {
+                ev.insert(0, json!({"source": "decomp", "ref": e}));
+            }
+            let mut fj = json!({
+                "name": id.to_string(), "offset": at, "width": width, "encoding": enc,
+                "endianness": "little", "certainty": "plausible", "evidence": ev,
+            });
+            if let Some(m) = &f.meaning {
+                fj["notes"] = json!(m);
+            }
+            fields.push(fj);
+        }
+    } else {
+        open.push("no bound natural save: fields stay region-relative in the container".into());
+    }
+    let constraints = json!({
+        "schema_version": CONSTRAINTS_VERSION,
+        "platform": "nds",
+        "title_key": title_key,
+        "media": {"kind": kind, "byte_size": bytes, "endianness": "little", "wrong_media_guards": guards},
+        "slots": if slots.is_empty() {
+            json!([{"slot_id": "image", "offset": 0, "length": bytes, "role": "global", "mirror_of": null}])
+        } else { json!(slots) },
+        "checksums": checksums,
+        "fields": fields,
+        "open_questions": open,
+    });
+    let mut v = json!({"schema": SCHEMA, "constraints": constraints, "container": map.to_json()});
+    if !impls.is_empty() {
+        v["checksum_impl"] = Json::Object(impls);
+    }
+    if let Some(d) = natural {
+        v["binding"] = json!({"natural_save_bytes": d.len()});
+    }
+    SaveDef::from_json(&v)
+}
+
+/// Indexes of declared checksums by id (for tools that address them).
+pub fn checksum_index(def: &SaveDef) -> BTreeMap<String, usize> {
+    def.checksums
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.id.clone(), i))
+        .collect()
+}

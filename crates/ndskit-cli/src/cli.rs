@@ -180,28 +180,40 @@ pub enum SaveCmd {
     Info {
         file: PathBuf,
         /// A field map (ndskit.save-map/1 JSON) or a directory of maps.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "def")]
         map: Option<String>,
+        /// A save definition (ndskit.save-def/1) or a bare save-constraint document.
+        #[arg(long)]
+        def: Option<String>,
     },
     /// Every check, unit by unit; exit 1 when the save would be rejected.
     Verify {
         file: PathBuf,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "def")]
         map: Option<String>,
+        /// A save definition (ndskit.save-def/1) or a bare save-constraint document.
+        #[arg(long)]
+        def: Option<String>,
     },
     /// Field values with their covering checksums and value rules.
     Get {
         file: PathBuf,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "def")]
         map: Option<String>,
+        /// A save definition (ndskit.save-def/1) or a bare save-constraint document.
+        #[arg(long)]
+        def: Option<String>,
         /// Field ids (`path` or `path[instance]`); all fields when omitted.
         fields: Vec<String>,
     },
     /// Write fields, then recompute checksums unless --no-fix.
     Set {
         file: PathBuf,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "def")]
         map: Option<String>,
+        /// A save definition (ndskit.save-def/1) or a bare save-constraint document.
+        #[arg(long)]
+        def: Option<String>,
         #[arg(short, long, visible_alias = "out")]
         output: PathBuf,
         /// `<field>=<value>` assignments.
@@ -209,18 +221,43 @@ pub enum SaveCmd {
         assigns: Vec<String>,
         #[arg(long)]
         no_fix: bool,
+        /// With --def: write values that break the definition's value rules.
+        #[arg(long)]
+        ignore_rules: bool,
         #[arg(long)]
         force: bool,
     },
     /// Recompute every checksum.
     Fix {
         file: PathBuf,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "def")]
         map: Option<String>,
+        /// A save definition (ndskit.save-def/1) or a bare save-constraint document.
+        #[arg(long)]
+        def: Option<String>,
         #[arg(short, long, visible_alias = "out")]
         output: PathBuf,
         #[arg(long)]
         force: bool,
+    },
+    /// A save-map/1 field map as a save definition (ndskit.save-def/1).
+    Migrate {
+        #[arg(long)]
+        map: String,
+        #[arg(long)]
+        title_key: String,
+        /// A natural save to bind field instances and checks to absolute offsets.
+        #[arg(long)]
+        natural: Option<PathBuf>,
+        #[arg(short, long, visible_alias = "out")]
+        output: PathBuf,
+        #[arg(long)]
+        force: bool,
+    },
+    /// The cross-kit save-constraint document of a definition.
+    Constraints {
+        #[arg(long)]
+        def: String,
     },
 }
 

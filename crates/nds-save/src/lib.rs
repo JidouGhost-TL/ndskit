@@ -15,6 +15,14 @@
 //!   for them. Maps describe particular programs, so they are not part of this crate;
 //!   they are loaded at run time.
 //!
+//! - **Definitions** ([`def::SaveDef`], `ndskit.save-def/1`): the generic engine. A
+//!   definition carries the cross-kit save-constraint document (media and wrong-size /
+//!   wrong-media guards, slots and mirrors, checksums by algorithm and covered range,
+//!   typed fields with value rules, certainty and evidence) plus kit extensions (exact
+//!   checksum parameters, an optional container field map). One engine checks, reads,
+//!   writes, fixes and synthesizes every definition; [`def::migrate_map`] turns a field
+//!   map into one.
+//!
 //! Every family implements [`SaveFormat`]: `detect`, `verify` → [`Report`], `fields`,
 //! `get`/`set` of typed [`Value`]s by [`FieldId`], `fix`, and `rewrite` (parse into the
 //! family's model and write it back unchanged, byte for byte).
@@ -25,12 +33,19 @@
 
 pub mod catalog;
 pub mod checksum;
+pub mod def;
 pub mod family;
 pub mod field;
 pub mod map;
 pub mod report;
 
+pub use def::SaveDef;
 pub use field::{FieldDef, FieldId, FieldType, Loc, Region, Span, Value};
+
+/// Parse an unsigned integer in decimal or `0x` hex (command-line field values).
+pub fn field_uint(s: &str) -> formatkit_core::Result<u64> {
+    field::parse_uint(s)
+}
 pub use map::FieldMap;
 pub use report::{Check, CheckKind, Report, Unit, UnitState, Verdict};
 

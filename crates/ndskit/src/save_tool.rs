@@ -315,3 +315,192 @@ pub fn fix(file: &str, map: Option<&str>, out_path: &str) -> R<crate::Report> {
         json!({"fixed": fixed, "verdict": verdict}),
     ))
 }
+
+// ---- declarative definitions (`--def`: ndskit.save-def/1 or a bare save-constraint document) -------
+
+fn read_def(path: &str) -> R<save::SaveDef> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    save::SaveDef::from_json_str(&text).map_err(|e| format!("{path}: {e}"))
+}
+
+fn def_value(d: &save::SaveDef, name: &str, s: &str) -> R<Value> {
+    use save::def::Encoding as E;
+    if let Some(f) = d.field(name) {
+        return match f.encoding {
+            E::Ascii => Ok(Value::Text(s.to_string())),
+            E::Bytes | E::ShiftJis => {
+                Value::parse(save::FieldType::Bytes(f.width), s).map_err(|e| e.to_string())
+            }
+            E::I8 | E::I16 | E::I32 => {
+                Value::parse(save::FieldType::I32, s).map_err(|e| e.to_string())
+            }
+            _ => save::field_uint(s)
+                .map(Value::UInt)
+                .map_err(|e| e.to_string()),
+        };
+    }
+    if let Some(c) = &d.container {
+        let id = FieldId::parse(name).map_err(|e| e.to_string())?;
+        let fd = c
+            .field(&id.path)
+            .ok_or_else(|| format!("no field {name:?}"))?;
+        return Value::parse(fd.ty, s).map_err(|e| e.to_string());
+    }
+    Err(format!("no field {name:?}"))
+}
+
+/// Every guard, declared checksum, field rule and container check of a definition.
+pub fn def_verify(file: &str, def: &str) -> R<crate::Report> {
+    let data = read(file)?;
+    let d = read_def(def)?;
+    let r = d.check(&data);
+    let mut out = String::new();
+    for f in &r.findings {
+        out.push_str(&format!(
+            "{:<4} {:<9} {:<32} {}\n",
+            if f.ok { "ok" } else { "FAIL" },
+            f.kind,
+            f.name,
+            f.detail
+        ));
+    }
+    let mut rep = crate::Report::new(out, r.to_json());
+    if !r.ok() {
+        rep.failure = Some(format!(
+            "save would be rejected: {} failure(s)",
+            r.failures().len()
+        ));
+    }
+    Ok(rep)
+}
+
+/// Field values of a definition (all declared fields, or `ids`; container field ids too).
+pub fn def_get(file: &str, def: &str, ids: &[String]) -> R<crate::Report> {
+    let data = read(file)?;
+    let d = read_def(def)?;
+    let names: Vec<String> = if ids.is_empty() {
+        d.fields.iter().map(|f| f.name.clone()).collect()
+    } else {
+        ids.to_vec()
+    };
+    let mut rows = Vec::new();
+    let mut out = String::new();
+    for n in &names {
+        let v = d.get(&data, n).map_err(|e| format!("{n}: {e}"))?;
+        let cs = d
+            .field(n)
+            .map(|f| d.checksums_over(f.range()))
+            .unwrap_or_default();
+        out.push_str(&format!("{:<40} {:<28} {}\n", n, short(&v), cs.join(", ")));
+        rows.push(json!({"name": n, "value": v.to_json(), "checksums": cs}));
+    }
+    Ok(crate::Report::new(out, json!(rows)))
+}
+
+/// Write fields through a definition: value rules enforced unless `ignore_rules`, then
+/// checksums recomputed and the result re-verified unless `no_fix`.
+pub fn def_set(
+    file: &str,
+    def: &str,
+    out_path: &str,
+    assigns: &[String],
+    no_fix: bool,
+    ignore_rules: bool,
+) -> R<crate::Report> {
+    let data = read(file)?;
+    let d = read_def(def)?;
+    let mut edits = Vec::new();
+    for a in assigns {
+        let (k, v) = a
+            .split_once('=')
+            .ok_or_else(|| format!("{a}: expected <field>=<value>"))?;
+        edits.push((k.to_string(), def_value(&d, k, v)?));
+    }
+    let out = if no_fix {
+        let mut b = data.clone();
+        for (k, v) in &edits {
+            d.set(&mut b, k, v, ignore_rules)
+                .map_err(|e| e.to_string())?;
+        }
+        b
+    } else {
+        d.synthesize(&data, &edits, ignore_rules)
+            .map_err(|e| e.to_string())?
+    };
+    write(out_path, &out)?;
+    let r = d.check(&out);
+    let msg = format!(
+        "{} edit(s); definition check {}\n",
+        edits.len(),
+        if r.ok() { "ok" } else { "FAILS" }
+    );
+    Ok(crate::Report::new(
+        msg,
+        json!({"edits": edits.iter().map(|(k, v)| json!({"field": k, "value": v.to_json()})).collect::<Vec<_>>(),
+               "check": r.to_json()}),
+    ))
+}
+
+/// Recompute every checksum a definition declares (and its container's).
+pub fn def_fix(file: &str, def: &str, out_path: &str) -> R<crate::Report> {
+    let mut data = read(file)?;
+    let d = read_def(def)?;
+    let changed = d.fix(&mut data).map_err(|e| e.to_string())?;
+    write(out_path, &data)?;
+    let ok = d.check(&data).ok();
+    Ok(crate::Report::new(
+        format!(
+            "fixed {}\ndefinition check {}\n",
+            if changed.is_empty() {
+                "nothing".to_string()
+            } else {
+                changed.join(", ")
+            },
+            if ok { "ok" } else { "FAILS" }
+        ),
+        json!({"fixed": changed, "ok": ok}),
+    ))
+}
+
+/// A definition's cross-kit save-constraint document.
+pub fn def_constraints(def: &str) -> R<crate::Report> {
+    let d = read_def(def)?;
+    Ok(crate::Report::pretty(d.constraints.clone()))
+}
+
+/// An `ndskit.save-map/1` field map as a definition, optionally bound to a natural save.
+pub fn migrate(
+    map: &str,
+    title_key: &str,
+    natural: Option<&str>,
+    out_path: &str,
+) -> R<crate::Report> {
+    let m = read_map(Path::new(map))?;
+    let nat = natural.map(read).transpose()?;
+    let d = save::def::migrate_map(&m, title_key, nat.as_deref()).map_err(|e| e.to_string())?;
+    let text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&d.to_json()).unwrap_or_default()
+    );
+    write(out_path, text.as_bytes())?;
+    let mut msg = format!(
+        "definition {title_key}: {} checksums, {} fields, container {}\n",
+        d.checksums.len(),
+        d.fields.len(),
+        m.family.name()
+    );
+    let mut doc = json!({"checksums": d.checksums.len(), "fields": d.fields.len(),
+                         "family": m.family.name()});
+    if let Some(n) = &nat {
+        let r = d.check(n);
+        msg.push_str(&format!(
+            "natural save {}\n",
+            if r.ok() { "verifies" } else { "fails" }
+        ));
+        for f in r.failures() {
+            msg.push_str(&format!("  {f}\n"));
+        }
+        doc["natural_check"] = r.to_json();
+    }
+    Ok(crate::Report::new(msg, doc))
+}

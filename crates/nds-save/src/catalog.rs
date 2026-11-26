@@ -3,6 +3,16 @@ use nds_catalog::{caps, Category, FormatEntry};
 
 pub const FORMATS: &[FormatEntry] = &[
     FormatEntry {
+        id: "save.definition",
+        category: Category::Save,
+        crate_name: "nds-save",
+        capabilities: caps::PDE,
+        tier: 1,
+        signatures: &[],
+        corpus_keys: &[],
+        notes: "Declarative save definition (ndskit.save-def/1): the cross-kit save-constraint document (media and wrong-size guards, slots, checksums by algorithm and covered range, typed fields with value rules) plus exact checksum parameters and an optional container map, checked, read, edited, fixed and synthesized by one engine. Synthetic tests only; per-title definitions are data supplied by the user.",
+    },
+    FormatEntry {
         id: "save.block-journal",
         category: Category::Save,
         crate_name: "nds-save",

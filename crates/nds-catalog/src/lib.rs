@@ -162,6 +162,7 @@ pub mod caps {
     pub const PR: &[Capability] = &[Parse, Reproduce];
     pub const PDR: &[Capability] = &[Parse, Decode, Reproduce];
     pub const PRE: &[Capability] = &[Parse, Reproduce, Edit];
+    pub const PDE: &[Capability] = &[Parse, Decode, Edit];
     pub const PDRE: &[Capability] = &[Parse, Decode, Reproduce, Edit];
     pub const PRA: &[Capability] = &[Parse, Reproduce, Author];
     pub const PDRA: &[Capability] = &[Parse, Decode, Reproduce, Author];

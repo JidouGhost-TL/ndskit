@@ -1812,6 +1812,20 @@
       "capabilities": [
         "parse",
         "decode",
+        "edit"
+      ],
+      "category": "save",
+      "corpus_keys": [],
+      "crate": "nds-save",
+      "id": "save.definition",
+      "notes": "Declarative save definition (ndskit.save-def/1): the cross-kit save-constraint document (media and wrong-size guards, slots, checksums by algorithm and covered range, typed fields with value rules) plus exact checksum parameters and an optional container map, checked, read, edited, fixed and synthesized by one engine. Synthetic tests only; per-title definitions are data supplied by the user.",
+      "signatures": [],
+      "tier": 1
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
         "reproduce",
         "edit"
       ],
@@ -2062,6 +2076,7 @@
     "save.block-journal",
     "save.copy-pair-records",
     "save.crc-chained-blocks",
+    "save.definition",
     "save.flash-directory",
     "save.slot-records"
   ],
@@ -2069,18 +2084,18 @@
   "summary": {
     "by_capability": {
       "author": 45,
-      "decode": 83,
-      "edit": 23,
-      "parse": 113,
+      "decode": 84,
+      "edit": 24,
+      "parse": 114,
       "reproduce": 106
     },
     "by_tier": {
       "0": 0,
-      "1": 4,
+      "1": 5,
       "2": 112,
       "3": 0
     },
-    "formats": 116
+    "formats": 117
   },
   "tool": "ndskit",
   "verified_patches": [
