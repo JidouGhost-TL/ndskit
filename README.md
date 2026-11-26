@@ -37,6 +37,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-onyx` | Serialized resource objects of one 3D engine (palettes, texels, textures, geometry, meshes, scenes, 2D stream objects), version variants chosen by which layout consumes the file |
 | `nds-nspace` | `BDL0` model files of one 3D engine: header, model set, name bindings and the standard `TEX0` texture block |
 | `nds-catalog` | Capability records each format crate contributes (`catalog::FORMATS`), composed into the `formatkit.capabilities.v1` manifest |
+| `ndskit-patches` | Generated registry of verified micro-patches (debug-menu enablements, each with base/patch/target SHA-256 and the embedded IPS bytes); `no_std`, no dependencies; used by `ndskit patch apply --verified` |
 | `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, g2d_legacy, font, g3d, g3d_anim, snd, snd_wave, media, text, save, engine_gfx, engine_codec, engine_archive, texobj, enginetext, sad, onyx, nspace}`) plus the whole-image operations the CLI drives (`ndskit::{assets, rebuild, dump, code, rom_tool, text_edit, save_tool, patch_tool, detect, catalog}`) |
 | `ndskit-cli` | `ndskit` command-line tool: a thin clap front end over the `ndskit` library operations |
 
@@ -44,7 +45,11 @@ Nintendo DS cartridge images and their contents. Built on
 
 The `ndskit` binary follows the GameTL kit CLI standard: `ndskit <verb>` for universal
 queries and `ndskit <noun> <verb>` for domain operations. `ndskit --help` and
-`ndskit <noun> --help` print the full grammar.
+`ndskit <noun> --help` print the full grammar. The examples assume `ndskit` is on your
+`PATH` (see [Building](#building)); after `cargo build --release` it is
+`./target/release/ndskit`. Each example writes to its own output path, because commands refuse
+to write into an existing path without `--force`; `file.NCGR`, `/path/msg.bin` and similar are
+placeholders for files of your own image.
 
 ```sh
 ndskit info game.nds                      # header facts, CRC checks, release key (any file: what it is)
@@ -54,23 +59,23 @@ ndskit --version --json                   # formatkit.build-identity.v1
 
 ndskit archive list game.nds              # name tree with sizes, overlays marked
 ndskit archive list game.nds --flat       # id/kind/start/end/size/path, tab-separated (--jsonl: rows)
-ndskit archive extract game.nds -o out/   # out/files/..., out/overlay9/, out/overlay7/
-ndskit archive extract game.nds -o out/ --path /data/sub   # one file or directory
+ndskit archive extract game.nds -o fs/    # fs/files/..., fs/overlay9/, fs/overlay7/
+ndskit archive extract game.nds -o fs-sub/ --path /data/sub   # one file or directory (an FNT path)
 
-ndskit assets export game.nds -o out/ --verify   # every asset: assets.jsonl, export/, raw/, summary.json
+ndskit assets export game.nds -o assets/ --verify   # every asset: assets.jsonl, export/, raw/, summary.json
 ndskit gfx info file.NCGR                 # one file: format, decoder, facts, byte-identical rewrite
-ndskit gfx export file.NSCR -o out/       # one file (and what it contains) to PNG/glTF/JSON
-ndskit audio decode file.swav -o out/     # WAV, MIDI, JSON
+ndskit gfx export file.NCGR -o gfx/       # one file (and what it contains) to PNG/glTF/JSON
+ndskit audio export file.sdat -o audio/   # WAV, MIDI, JSON (alias: audio decode)
 ndskit video info file.mods
 
-ndskit code unpack game.nds -o out/       # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
+ndskit code unpack game.nds -o code/      # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
 ndskit code overlay game.nds 3 -o ov3.bin [--arm7]
 
 ndskit rom info game.nds
-ndskit rom static game.nds -o out/        # header.json, files.jsonl, overlays.json, manifest.json
-ndskit rom unpack game.nds -o dir/        # manifest.json + parts/ (every layer down to objects)
-ndskit rom pack dir/ -o out.nds --level 2 # rebuild from the parts alone (1: stored, 2: re-encoded)
-ndskit rom rebuild game.nds -o dir/ --log log.json   # both levels, compared with the input
+ndskit rom static game.nds -o static/     # header.json, files.jsonl, overlays.json, manifest.json
+ndskit rom unpack game.nds -o unpacked/   # manifest.json + parts/ (every layer down to objects)
+ndskit rom pack unpacked/ -o out.nds --level 2   # rebuild from the parts alone (1: stored, 2: re-encoded)
+ndskit rom rebuild game.nds -o rebuild/ --log log.json   # both levels, compared with the input
 ndskit rom trim game.nds -o trimmed.nds --verify     # cut to the used length
 
 ndskit text extract game.nds /path/msg.bin            # one text container (auto-detected; --format bmg|gnal|strl|offtab|text:<enc>)
@@ -79,6 +84,7 @@ ndskit text replace game.nds plan.json -o out.nds --report report.json
 
 ndskit patch create old.nds new.nds -o fix.bps --format bps --verify
 ndskit patch apply old.nds fix.bps -o new.nds
+ndskit patch apply game.nds --verified -o patched.nds   # a registry micro-patch (ndskit-patches), by the source's SHA-256 or --id
 ```
 
 Universal flags: `-o/--output`, `--json` (one JSON object on stdout; on failure a
@@ -96,6 +102,9 @@ output, so existing scripts keep working; they do not apply the `--force` guard.
 `rom static` writes the static research layer: header facts and CRC checks, every file with
 its path and extent, and the overlay tables (load slots, mutually-exclusive overlays, and each
 overlay's static-initializer functions, read after expanding compressed overlays).
+
+`gfx export` decodes one file on its own: a screen (NSCR) or cell file needs the characters and
+palette it draws from, so export those through `assets export`, which pairs them across the image.
 
 `code unpack` writes each executable module as it sits in RAM after loading: the ARM9 static
 module expanded as crt0 does, every overlay expanded as `FS_StartOverlay` does, with load
@@ -149,13 +158,20 @@ ndskit save verify game.sav --map maps/        # every check, unit by unit
 ndskit save get game.sav --map map.json        # fields, covering checksums, value rules
 ndskit save set game.sav --map map.json -o out.sav 'opts.volume=3' 'name[0]=ABC'
 ndskit save fix game.sav --map map.json -o out.sav
+ndskit save verify game.sav --def def.json     # the same commands over a save definition
+ndskit save migrate --map map.json --title-key KEY -o def.json   # field map -> ndskit.save-def/1
+ndskit save constraints --def def.json         # the cross-kit save-constraint document
 ```
 
 `save` works on raw backup-device images. `nds-save` carries only the container families;
 which family a program uses, its layout parameters and its fields come from a field map
 (`ndskit.save-map/1` JSON, see the `nds_save::map` docs), supplied by the user. A field is
 reported `unchecked` when the reader accepts any value once the covering checksums are fixed;
-`set` recomputes them unless `--no-fix` is given.
+`set` recomputes them unless `--no-fix` is given. `--def` takes a save definition
+(`ndskit.save-def/1`, see the `nds_save::def` docs) instead of a field map: one declarative
+document with the layout, checks and value rules, run by one generic engine; `save migrate`
+converts a field map into one, and `set --ignore-rules` writes values that break its rules.
+No maps or definitions ship with ndskit.
 
 Repack (`nds_fs::Repacker`) writes files back into an image. Unmodified files are
 reproduced byte for byte; a modified file stays in place when it fits its slot
@@ -179,9 +195,13 @@ exact versions pinned in the workspace `Cargo.toml`; to build against a local fo
 add a `[patch.crates-io]` entry in a local, untracked `.cargo/config.toml`.
 
 ```sh
+cargo build --release                       # the CLI is ./target/release/ndskit
+cargo install --locked --path crates/ndskit-cli   # or put `ndskit` on your PATH (~/.cargo/bin)
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+No other setup, environment variables or network access beyond crates.io is needed.
 
 ## Local validation (optional)
 
