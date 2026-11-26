@@ -131,8 +131,14 @@ down to leaf objects. `rom pack` rebuilds the image from that directory alone. L
 every stored stream and leaf as stored and rebuilds containers and tables with the format
 writers; level 2 re-encodes every leaf through its format crate and every compression
 layer with our encoders (`nds_compress::lz` and `backward::EncodeRules` carry the
-match-selection rules observed in shipped streams) and places regions again, deriving the
-allocation and overlay tables and header fields from the new layout. TWL digests and
+match-selection rules observed in shipped streams, `nds_engine_codec::layer` the engine
+wrappers' shipped policies) and places regions again, deriving the allocation and overlay
+tables and header fields from the new layout. A re-encoded stream is used only when it is
+byte-identical to the stored one; a stream no policy reproduces is carried as stored and
+listed with its reason (`level2.stats.passed_through`), so `identical_reencoded` tells a
+fully re-encoded image from one that carried streams. Encoders whose engine is still to be
+chosen are hooks: zlib (`nds_compress::deflate::set_engine`), LZMA and LZO1X
+(`nds_engine_codec::layer::set_lzma_engine`, `set_lzo1x_engine`). TWL digests and
 signatures are carried, not recomputed. `rom rebuild` runs both levels and logs, per level,
 the SHA-256, the first differing offset and the region that owns it, and the re-encoding
 statistics.
