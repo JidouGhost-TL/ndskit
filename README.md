@@ -29,6 +29,8 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-text` | Text: MessageEditor message data (byte-identical write, escaped/JSON/PO export and import), offset-table and other text containers, lossless encodings, encoding detector, string-table finder |
 | `nds-save` | Backup-memory saves: container families (block journal, slot records, copy-pair records, CRC-chained blocks, flash directory file system), explicit checksum sites, typed fields from data-file field maps; verify, get/set, fix, byte-identical rewrite |
 | `nds-wireless` | Local-wireless records: WM parent parameters, beacon game info and the Nintendo beacon vendor element, WM request headers, Download Play beacon fragments (checksum, reassembly into the fixed game info), MB user/game records, chance-encounter headers, distribution date windows; byte-identical write |
+| `nds-slot2` | Slot-2 (GBA slot) devices: cartridge header and peripheral ID detection, Rumble Pak pulse patterns |
+| `nds-ircard` | Infrared game cards: the card-SPI transport a program uses to reach the IR transceiver (framing, checksum, obfuscation) |
 | `nds-engine-gfx` | Engine-specific image and data files (character, palette, screen, texture and resource containers, wrapped 2D bodies) typed from the retail readers, plus GIF87a/89a; byte-identical write; PNG export |
 | `nds-engine-codec` | Engine compression wrappers in front of game files: strict parse, decode and re-encode, with corpus-measured shipped-byte exactness |
 | `nds-lzma` | `no_std` LZMA-alone encoder that reproduces the public-domain LZMA SDK reference encoder byte for byte (optimal parse, `bt2`/`bt4`, any `lc`/`lp`/`pb`, dictionary and fast-byte setting) |
@@ -214,8 +216,8 @@ Every library crate except the `ndskit` facade is `no_std` + `alloc`, with a def
 feature for what needs the host: writing extracted files, the process-wide encoder
 registries (`nds_compress::deflate::set_engine`, `nds_engine_codec::layer::set_*_engine`) and
 Ogg Vorbis decoding. Depend on a crate with `default-features = false` to drop it.
-`nds-catalog`, `ndskit-patches`, `nds-nitro`, `nds-sad`, `nds-lzma`, `nds-slot2` and `nds-ircard`
-build for bare-metal targets
+`nds-catalog`, `ndskit-patches`, `nds-nitro`, `nds-sad`, `nds-lzma`, `nds-slot2`, `nds-ircard` and
+`nds-wireless` build for bare-metal targets
 (`thumbv7em-none-eabi`); the others build on formatkit, which still needs `std`.
 `tools/check-no-std.sh` checks every crate with and without `std`.
 

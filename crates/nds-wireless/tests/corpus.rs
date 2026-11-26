@@ -106,7 +106,7 @@ impl Digest for GameInfoUserSubject {
         let mut c = BTreeSet::new();
         c.insert(format!(
             "user-len:{}",
-            if b.len() % 2 == 0 { "even" } else { "odd" }
+            if b.len().is_multiple_of(2) { "even" } else { "odd" }
         ));
         let rt = back.user == b && back.to_bytes() == bytes;
         if !rt {

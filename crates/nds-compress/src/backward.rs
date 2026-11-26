@@ -3,7 +3,7 @@
 //!
 //! Provenance: the layout below is our own reading of the in-ROM routine that crt0 calls
 //! on the static module and the overlay loader calls on a compressed overlay (decompiled
-//! with Ghidra from retail images, e.g. A3PJ `0x02000950`); NitroSDK 3.0
+//! with Ghidra from retail images); NitroSDK 3.0
 //! `include/nitro/mi/uncompress.h` names that routine `MIi_UncompressBackward(void
 //! *bottom)` and documents its argument as the address one past the packed data, with the
 //! descriptor stored immediately below it. No SDK source was used.
