@@ -257,3 +257,26 @@ fn capabilities_lists_formats() {
         .collect();
     assert!(rows.iter().any(|r| r["id"] == "rom.header"));
 }
+
+#[test]
+fn single_file_export_with_nothing_decoded_exits_1() {
+    let d = scratch("media-exit");
+    // A NITRO character file whose only block is an empty `CHAR`: identified, not decodable.
+    let mut f = b"RGCN".to_vec();
+    f.extend_from_slice(&0xFEFFu16.to_le_bytes());
+    f.extend_from_slice(&0x0101u16.to_le_bytes());
+    f.extend_from_slice(&24u32.to_le_bytes());
+    f.extend_from_slice(&16u16.to_le_bytes());
+    f.extend_from_slice(&1u16.to_le_bytes());
+    f.extend_from_slice(b"RAHC");
+    f.extend_from_slice(&8u32.to_le_bytes());
+    let path = d.join("x.NCGR");
+    std::fs::write(&path, &f).unwrap();
+    let out = d.join("out");
+    let o = run(&["gfx", "export", path.to_str().unwrap(), "-o", out.to_str().unwrap(), "--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    let summary: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(summary["decoded"], 0);
+    let err: Value = serde_json::from_slice(&o.stderr).unwrap();
+    assert_eq!(err["error"]["code"], "decode_failed");
+}

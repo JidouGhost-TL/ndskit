@@ -106,6 +106,9 @@ overlay's static-initializer functions, read after expanding compressed overlays
 
 `gfx export` decodes one file on its own: a screen (NSCR) or cell file needs the characters and
 palette it draws from, so export those through `assets export`, which pairs them across the image.
+`audio`, `gfx` and `video export` exit 1 when no object in the file decoded (error code
+`decode_failed`) or when `--verify` finds one that does not re-encode byte-identically;
+`assets export` records per-object errors in `assets.jsonl` and keeps going.
 
 `code unpack` writes each executable module as it sits in RAM after loading: the ARM9 static
 module expanded as crt0 does, every overlay expanded as `FS_StartOverlay` does, with load

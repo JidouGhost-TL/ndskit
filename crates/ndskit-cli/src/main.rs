@@ -351,8 +351,31 @@ fn media(noun: &'static str, cmd: MediaCmd, r: Render) -> R<()> {
         Some(e) => {
             guard(&e.output, e.force)?;
             let rep = ndskit::assets::run(&s(&path), &s(&e.output), &asset_opts(&e.opts, false))?;
-            show(rep, r, None, true)
+            let failure = single_file_failure(&rep.json);
+            show(rep, r, None, true)?;
+            failure.map_or(Ok(()), Err)
         }
+    }
+}
+
+/// Exit status of a one-file `audio`/`gfx`/`video export`: a format failure (exit 1) when
+/// no object decoded and at least one failed, or a verification failure when `--verify`
+/// found an object that does not re-encode byte-identically. (A whole-image `assets
+/// export` keeps walking past per-object errors and records them instead.)
+fn single_file_failure(summary: &Value) -> Option<Failure> {
+    let n = |k: &str| summary[k].as_u64().unwrap_or(0);
+    if n("decoded") == 0 && n("failed") > 0 {
+        Some(Failure::with_code(
+            "decode_failed",
+            format!("no object decoded ({} failed; see assets.jsonl)", n("failed")),
+        ))
+    } else if n("verify_failed") > 0 {
+        Some(Failure::with_code(
+            "verification_failed",
+            format!("{} objects do not re-encode byte-identically", n("verify_failed")),
+        ))
+    } else {
+        None
     }
 }
 
