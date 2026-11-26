@@ -27,6 +27,32 @@ pub fn engine(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         .or_else(|| spotdata(ctx, i, data))
         .or_else(|| swdl(ctx, i, data))
         .or_else(|| loch(ctx, i, data))
+        .or_else(|| voice(ctx, i, data))
+}
+
+/// Engine voice stream (`STRM` without a NITRO header): WAV of the decoded frames.
+pub fn voice(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    use ndskit::snd_wave::voice::{VoiceStream, PLAYER_TIMER};
+    if !VoiceStream::probe(data) {
+        return None;
+    }
+    let mut out = Outcome::new("nds-snd-wave");
+    let s = match VoiceStream::parse(data) {
+        Ok(s) => s,
+        Err(e) => {
+            out.errors.push(format!("voice stream: {e}"));
+            return Some(out);
+        }
+    };
+    verify(&mut out, ctx, data, Ok(s.to_bytes()));
+    out.info = json!({"codec": "engine-voice", "bitrate": s.bitrate, "frames": s.frames.len(),
+                      "samples": s.frames.len() * 640, "timer": PLAYER_TIMER,
+                      "rate": VoiceStream::sample_rate()});
+    match s.to_wav() {
+        Ok(b) => file(ctx, &mut out, ex(&ctx.objs[i], ".wav"), &b),
+        Err(e) => out.errors.push(format!("WAV: {e}")),
+    }
+    Some(out)
 }
 
 /// `swdl` sound bank: JSON of the header fields and chunk table, and every chunk payload.

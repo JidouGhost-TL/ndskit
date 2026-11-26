@@ -507,6 +507,24 @@
       "capabilities": [
         "parse",
         "decode",
+        "reproduce"
+      ],
+      "category": "audio",
+      "corpus_keys": [
+        "snd-voice-stream"
+      ],
+      "crate": "nds-snd-wave",
+      "id": "audio.voice-stream",
+      "notes": "Engine voice stream (STRM signature without a NITRO header; from our decompile of the game's own player): 60-byte frames of a 28-region transform speech codec decoded to 640 PCM16 samples each and WAV, sample-exact against the retail decoder; frames written back byte-identically.",
+      "signatures": [
+        "STRM"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
         "reproduce",
         "author"
       ],
@@ -2246,18 +2264,18 @@
   "summary": {
     "by_capability": {
       "author": 49,
-      "decode": 91,
+      "decode": 92,
       "edit": 24,
-      "parse": 123,
-      "reproduce": 115
+      "parse": 124,
+      "reproduce": 116
     },
     "by_tier": {
       "0": 0,
       "1": 5,
-      "2": 121,
+      "2": 122,
       "3": 0
     },
-    "formats": 126
+    "formats": 127
   },
   "tool": "ndskit",
   "verified_patches": [

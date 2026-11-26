@@ -34,4 +34,14 @@ pub const FORMATS: &[FormatEntry] = &[
         corpus_keys: &["snd-strm"],
         notes: "NITRO-Composer STRM stream: multi-channel PCM8, PCM16 and IMA-ADPCM blocks decoded to PCM and WAV, re-encoded from PCM into the same block layout.",
     },
+    FormatEntry {
+        id: "audio.voice-stream",
+        category: Category::Audio,
+        crate_name: "nds-snd-wave",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &["STRM"],
+        corpus_keys: &["snd-voice-stream"],
+        notes: "Engine voice stream (STRM signature without a NITRO header; from our decompile of the game's own player): 60-byte frames of a 28-region transform speech codec decoded to 640 PCM16 samples each and WAV, sample-exact against the retail decoder; frames written back byte-identically.",
+    },
 ];

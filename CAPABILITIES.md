@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 126 | 121 | 5 | 0 |
+| all | 127 | 122 | 5 | 0 |
 
 ## rom
 
@@ -151,6 +151,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `audio.swar` | nds-snd-wave | parse, decode, reproduce, edit, author | 2 | `SWAR` | `snd-swar` | NITRO-Composer SWAR wave archive: an offset table of embedded waves decoded to PCM and WAV, members replaced and the table rebuilt, and archives built fresh from a wave list. |
 | `audio.swav` | nds-snd-wave | parse, decode, reproduce, edit, author | 2 | `SWAV` | `snd-swav` | NITRO-Composer SWAV single wave: PCM8, PCM16 and IMA-ADPCM sample data decoded to PCM and WAV, re-encoded from PCM and built fresh from parameters and samples. |
 | `audio.swdl` | nds-engine-archive | parse, reproduce | 2 | `swdl` | `engine-swdl` | Engine swdl sound bank (layout from the engine's bank loader): header (version 0x0415, bank id, slot counts, mode) and a chunk stream (wavi, prgi, kgrp, pcmd) stepped by each chunk's own alignment to 'eod ', alignment gaps kept as stored; payloads opaque, kept byte-identical. |
+| `audio.voice-stream` | nds-snd-wave | parse, decode, reproduce | 2 | `STRM` | `snd-voice-stream` | Engine voice stream (STRM signature without a NITRO header; from our decompile of the game's own player): 60-byte frames of a 28-region transform speech codec decoded to 640 PCM16 samples each and WAV, sample-exact against the retail decoder; frames written back byte-identically. |
 
 ## video
 

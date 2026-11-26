@@ -51,12 +51,15 @@ pub mod preview;
 pub mod strm;
 pub mod swar;
 pub mod swav;
+pub mod voice;
+mod voice_tables;
 pub mod wav;
 pub mod wave;
 
 pub use strm::{Strm, StrmHead};
 pub use swar::Swar;
 pub use swav::Swav;
+pub use voice::VoiceStream;
 pub use wave::{WaveData, WaveFormat, WaveParam};
 
 /// `HW_CPU_CLOCK_ARM7` (NitroSDK `channel.h`).

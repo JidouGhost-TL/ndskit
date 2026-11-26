@@ -341,3 +341,39 @@ fn snd_strm_matches_spec() {
 fn snd_sbnk_preview_matches_spec() {
     formatkit_corpus_test::run_dir(PREVIEW_KEY, &PreviewSubject);
 }
+
+/// `snd-voice-stream`: engine voice streams (`STRM` signature, no NITRO header). The
+/// spec is written by the retail decoder run in an emulator (ds-research
+/// `voice_codec_golden.py`); this digest recomputes the same fields from
+/// [`nds_snd_wave::VoiceStream`], so a passing key means sample-exact output.
+struct VoiceSubject;
+
+impl Digest for VoiceSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<serde_json::Value> {
+        use nds_snd_wave::VoiceStream;
+        let s = VoiceStream::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let pcm = s.decode().map_err(|e| malformed("decode", e))?;
+        let sat = pcm
+            .iter()
+            .filter(|&&v| v == i16::MAX || v == i16::MIN)
+            .count();
+        let mut coverage = vec!["pcm:s16le"];
+        if sat > 0 {
+            coverage.push("clamp:saturates");
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage,
+                "fields": {"frames": s.frames.len(), "samples": pcm.len(), "saturated_samples": sat},
+                "pcm16_hash": hash_bytes(&pcm_bytes(&pcm)),
+                "roundtrip_ok": s.to_bytes() == bytes,
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn snd_voice_stream_matches_retail_decoder() {
+    formatkit_corpus_test::run_dir("snd-voice-stream", &VoiceSubject);
+}
