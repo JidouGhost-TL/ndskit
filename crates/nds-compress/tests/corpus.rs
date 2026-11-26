@@ -226,7 +226,9 @@ impl Digest for LzReproduce {
         let tail = &bytes[out.consumed.min(bytes.len())..];
         // Zero padding to a multiple of 4 is the only tail a rebuild re-creates.
         let pad4 = !tail.is_empty();
-        if pad4 && (tail.len() > 3 || tail.iter().any(|&b| b != 0) || bytes.len() % 4 != 0) {
+        if pad4
+            && (tail.len() > 3 || tail.iter().any(|&b| b != 0) || !bytes.len().is_multiple_of(4))
+        {
             return Err(malformed("tail", "not zero padding to 4 bytes"));
         }
         let framing = lz::Framing {
@@ -240,7 +242,10 @@ impl Digest for LzReproduce {
         let policy = match lz::reproduce(bytes, &out.bytes, framing) {
             Outcome::Exact { bytes: b, variant } => {
                 if b != bytes {
-                    return Err(malformed("reproduce", "exact outcome differs from the input"));
+                    return Err(malformed(
+                        "reproduce",
+                        "exact outcome differs from the input",
+                    ));
                 }
                 // The family, not the measured distance (`min4-near`, `tree-fill00`).
                 let family = if variant.starts_with("tree") {

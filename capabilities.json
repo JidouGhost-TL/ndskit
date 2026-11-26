@@ -499,7 +499,7 @@
       ],
       "crate": "nds-engine-codec",
       "id": "compression.1ozl",
-      "notes": "Engine 1OZL header in front of one LZO1X-grammar stream: decoded to the declared size and re-encoded from arbitrary input, kept byte-identical.",
+      "notes": "Engine 1OZL header in front of one LZO1X-grammar stream: decoded to the declared size and re-encoded from arbitrary input, kept byte-identical. The shipped streams come from an optimal-parse LZO1X encoder that is not reproduced here; a rebuild carries them as stored unless an encoder is registered (layer::set_lzo1x_engine).",
       "signatures": [
         "1OZL"
       ],
@@ -508,6 +508,7 @@
     {
       "capabilities": [
         "decode",
+        "reproduce",
         "author"
       ],
       "category": "compression",
@@ -516,7 +517,7 @@
       ],
       "crate": "nds-engine-codec",
       "id": "compression.asba",
-      "notes": "Engine ASBASEFILE00 header in front of one SDK tagged LZ stream: decoded to the declared size and re-encoded from arbitrary input with the shipped greedy match rules.",
+      "notes": "Engine ASBASEFILE00 header in front of one SDK tagged LZ stream: decoded to the declared size and re-encoded from arbitrary input with the shipped greedy match rules, which reproduce the shipped file byte-identically.",
       "signatures": [],
       "tier": 2
     },
@@ -594,7 +595,7 @@
       ],
       "crate": "nds-engine-codec",
       "id": "compression.lmp2",
-      "notes": "Engine LMP2 header in front of one LZMA-alone stream: decoded and kept byte-identical; no encoder is provided.",
+      "notes": "Engine LMP2 header in front of one LZMA-alone stream: decoded and kept byte-identical; no encoder is provided (a rebuild carries the stream as stored unless one is registered with layer::set_lzma_engine).",
       "signatures": [
         "LMP2"
       ],
@@ -613,7 +614,7 @@
       ],
       "crate": "nds-engine-codec",
       "id": "compression.lmpk",
-      "notes": "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical.",
+      "notes": "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical. A rebuild reproduces the shipped stream through the pluggable deflate engine (nds_compress::deflate) and carries it as stored when none is registered.",
       "signatures": [
         "LMPK"
       ],
@@ -631,7 +632,7 @@
       ],
       "crate": "nds-compress",
       "id": "compression.lz10",
-      "notes": "DS tagged LZ77 (method 0x10) stream: decoded to the declared size, and encoded from arbitrary input with explicit match-selection rules.",
+      "notes": "DS tagged LZ77 (method 0x10) stream: decoded to the declared size, and encoded from arbitrary input with explicit match-selection rules: greedy rule sets (minimum distance, nearest or farthest on ties) and a ring-buffer binary-tree match finder, each reproducing a family of shipped encoders.",
       "signatures": [],
       "tier": 2
     },
@@ -682,7 +683,7 @@
       ],
       "crate": "nds-engine-codec",
       "id": "compression.pack",
-      "notes": "Engine PACK header in front of one tagged (0x10) LZ stream, possibly one part of a decoded object split across several files: decoded, joined across parts and re-encoded from arbitrary input, kept byte-identical.",
+      "notes": "Engine PACK header in front of one tagged (0x10) LZ stream, possibly one part of a decoded object split across several files: decoded, joined across parts and re-encoded from arbitrary input, kept byte-identical; every part's stream re-encodes byte-identically with the shipped greedy rules.",
       "signatures": [
         "PACK"
       ],
@@ -717,7 +718,7 @@
       ],
       "crate": "nds-engine-codec",
       "id": "compression.rle-block",
-      "notes": "Engine RLE! run-length blocks (byte or 16-bit units): decoded and re-encoded from arbitrary input, kept byte-identical.",
+      "notes": "Engine RLE! run-length blocks (byte or 16-bit units): decoded and re-encoded from arbitrary input, kept byte-identical; every block re-encodes byte-identically with the shipped encoder.",
       "signatures": [
         "RLE!"
       ],
@@ -2071,7 +2072,7 @@
       "decode": 83,
       "edit": 23,
       "parse": 113,
-      "reproduce": 105
+      "reproduce": 106
     },
     "by_tier": {
       "0": 0,
