@@ -565,9 +565,9 @@ pub fn min_distance_used(stream: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
+    use super::*;
     use formatkit_codec::{
         decode_tagged_lz77, decode_tagged_lz77_extended, encode_tagged_lz77,
         encode_tagged_lz77_extended, encode_tagged_lz77_with_min_distance,

@@ -106,9 +106,9 @@ pub fn diff_at(a: &[u8], b: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
+    use super::*;
 
     #[test]
     fn first_exact_picks_the_matching_policy() {

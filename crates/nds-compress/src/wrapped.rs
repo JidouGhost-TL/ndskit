@@ -150,9 +150,9 @@ pub fn encode(shape: Wrapper, data: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
+    use super::*;
 
     fn sample(n: usize) -> Vec<u8> {
         (0..n)
