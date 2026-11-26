@@ -213,7 +213,8 @@ Every library crate except the `ndskit` facade is `no_std` + `alloc`, with a def
 feature for what needs the host: writing extracted files, the process-wide encoder
 registries (`nds_compress::deflate::set_engine`, `nds_engine_codec::layer::set_*_engine`) and
 Ogg Vorbis decoding. Depend on a crate with `default-features = false` to drop it.
-`nds-catalog`, `ndskit-patches`, `nds-nitro`, `nds-sad` and `nds-lzma` build for bare-metal targets
+`nds-catalog`, `ndskit-patches`, `nds-nitro`, `nds-sad`, `nds-lzma`, `nds-slot2` and `nds-ircard`
+build for bare-metal targets
 (`thumbv7em-none-eabi`); the others build on formatkit, which still needs `std`.
 `tools/check-no-std.sh` checks every crate with and without `std`.
 
