@@ -571,6 +571,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nds-ircard"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
+ "serde_json",
+]
+
+[[package]]
 name = "nds-lzma"
 version = "0.1.0"
 
@@ -665,6 +674,15 @@ dependencies = [
  "formatkit-corpus-test",
  "formatkit-layout",
  "nds-catalog",
+ "serde_json",
+]
+
+[[package]]
+name = "nds-slot2"
+version = "0.1.0"
+dependencies = [
+ "formatkit-core",
+ "formatkit-corpus-test",
  "serde_json",
 ]
 

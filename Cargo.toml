@@ -28,6 +28,8 @@ members = [
     "crates/nds-sad",
     "crates/nds-onyx",
     "crates/nds-nspace",
+    "crates/nds-slot2",
+    "crates/nds-ircard",
     "crates/ndskit",
     "crates/ndskit-patches",
     "crates/ndskit-cli",
