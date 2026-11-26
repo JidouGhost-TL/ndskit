@@ -109,9 +109,13 @@ impl Piff {
             tag_offset: 0,
             tag_len: 4,
             size_field: IntFieldSpec::u32_le(4),
+            size_unit: 1,
             size_mode: ChunkSizeMode::PayloadOnly,
             alignment: 1,
+            alignment_base: formatkit_layout::ChunkAlignmentBase::CarrierStart,
+            trailer_size: 0,
             terminator_tag: None,
+            terminate_on_zero_size: false,
             require_eof_closure: true,
             max_chunks: 65_536,
         };

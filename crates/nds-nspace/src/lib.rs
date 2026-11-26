@@ -296,7 +296,11 @@ impl ModelFile {
             offset_unit: 1,
             trailing_zero_trim: false,
             has_eof_sentinel: false,
-            require_monotonic: true,
+            bit_shift: 0,
+            bit_mask: u64::MAX,
+            skip_zero_entries: false,
+            skip_sentinel: None,
+            order_policy: formatkit_layout::OffsetOrderPolicy::RequireMonotonic,
             max_entries: u16::MAX as usize,
         };
         let spans = parse_counted_offset_array_with_count(s, &MODEL_SET_SPEC, n)
@@ -336,7 +340,11 @@ impl ModelFile {
             offset_unit: 1,
             trailing_zero_trim: false,
             has_eof_sentinel: false,
-            require_monotonic: true,
+            bit_shift: 0,
+            bit_mask: u64::MAX,
+            skip_zero_entries: false,
+            skip_sentinel: None,
+            order_policy: formatkit_layout::OffsetOrderPolicy::RequireMonotonic,
             max_entries: u16::MAX as usize,
         };
         let payloads: Vec<&[u8]> = self.models.iter().map(|m| m.data.as_slice()).collect();

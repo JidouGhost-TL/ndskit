@@ -40,7 +40,7 @@ const SIZED_SPEC: FixedRecordTableSpec = FixedRecordTableSpec::new(
     0x18,
     SLOTS,
     Some(IntFieldSpec::u32_le(0)),
-    SizeMode::CumulativeFrom(0x58),
+    SizeMode::cumulative_from(formatkit_layout::OffsetBase::Fixed(0x58)),
     TableTermination::Counted(SLOTS),
 );
 

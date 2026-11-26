@@ -74,7 +74,11 @@ impl Swar {
             offset_unit: 1,
             trailing_zero_trim: false,
             has_eof_sentinel: false,
-            require_monotonic: true,
+            bit_shift: 0,
+            bit_mask: u64::MAX,
+            skip_zero_entries: false,
+            skip_sentinel: None,
+            order_policy: formatkit_layout::OffsetOrderPolicy::RequireMonotonic,
             max_entries: MAX_WAVES as usize,
         };
         let spans = parse_counted_offset_array_with_count(bytes, &SWAR_TOC_SPEC, count)
