@@ -30,6 +30,7 @@ members = [
     "crates/nds-nspace",
     "crates/nds-slot2",
     "crates/nds-ircard",
+    "crates/nds-wireless",
     "crates/ndskit",
     "crates/ndskit-patches",
     "crates/ndskit-cli",
@@ -73,6 +74,7 @@ nds-g2d-legacy = { path = "crates/nds-g2d-legacy", version = "=0.1.0", default-f
 nds-media = { path = "crates/nds-media", version = "=0.1.0", default-features = false }
 nds-text = { path = "crates/nds-text", version = "=0.1.0", default-features = false }
 nds-save = { path = "crates/nds-save", version = "=0.1.0", default-features = false }
+nds-wireless = { path = "crates/nds-wireless", version = "=0.1.0", default-features = false }
 nds-engine-gfx = { path = "crates/nds-engine-gfx", version = "=0.1.0", default-features = false }
 nds-engine-codec = { path = "crates/nds-engine-codec", version = "=0.1.0", default-features = false }
 nds-lzma = { path = "crates/nds-lzma", version = "=0.1.0" }
