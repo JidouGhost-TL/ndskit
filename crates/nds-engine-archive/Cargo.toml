@@ -9,7 +9,7 @@ description = "Engine archive containers found in DS cartridges: parse, extract,
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-engine-codec/std"]
+std = ["nds-catalog/std", "nds-engine-codec/std", "formatkit-layout/std"]
 
 [dependencies]
 nds-catalog.workspace = true
@@ -18,6 +18,6 @@ nds-engine-codec.workspace = true
 
 [dev-dependencies]
 nds-compress = { workspace = true, features = ["std"] }
-formatkit-core.workspace = true
+formatkit-core = { workspace = true, features = ["std"] }
 formatkit-corpus-test.workspace = true
 serde_json.workspace = true

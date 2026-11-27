@@ -9,7 +9,7 @@ description = "NITRO-System NFTR fonts: glyphs, width tables, code maps, exports
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-nitro/std"]
+std = ["nds-catalog/std", "nds-nitro/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "formatkit-pixel/std", "serde_json/std"]
 
 [dependencies]
 formatkit-core.workspace = true
@@ -17,7 +17,7 @@ formatkit-pixel.workspace = true
 formatkit-codec.workspace = true
 nds-catalog.workspace = true
 nds-nitro.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true

@@ -89,6 +89,7 @@ impl Swar {
             skip_zero_entries: false,
             skip_sentinel: None,
             order_policy: formatkit_layout::OffsetOrderPolicy::RequireMonotonic,
+            zero_count_implicit_blob: false,
             max_entries: MAX_WAVES as usize,
         };
         let spans = parse_counted_offset_array_with_count(bytes, &SWAR_TOC_SPEC, count)
@@ -169,9 +170,9 @@ impl Swar {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
     use crate::wave::{WaveFormat, WaveParam};
 
     fn wave(n: u32) -> WaveData {

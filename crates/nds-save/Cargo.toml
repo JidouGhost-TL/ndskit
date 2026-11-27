@@ -9,13 +9,13 @@ description = "Nintendo DS backup-memory saves: container families, checksums, t
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std"]
+std = ["nds-catalog/std", "formatkit-core/std", "formatkit-layout/std", "serde_json/std"]
 
 [dependencies]
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
 nds-catalog.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true

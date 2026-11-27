@@ -9,13 +9,14 @@ description = "Middleware audio/video containers found on Nintendo DS cartridges
 
 [features]
 default = ["std"]
-std = ["dep:lewton", "nds-catalog/std", "nds-snd-wave/std", "mobiclip/std"]
+std = ["dep:lewton", "nds-catalog/std", "nds-snd-wave/std", "mobiclip/std", "formatkit-core/std", "formatkit-layout/std", "serde_json/std"]
 
 [dependencies]
+libm = "0.2"
 nds-catalog.workspace = true
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 nds-snd-wave.workspace = true
 mobiclip.workspace = true
 lewton = { version = "0.10.2", optional = true }

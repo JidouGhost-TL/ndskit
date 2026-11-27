@@ -9,9 +9,10 @@ description = "NITRO-System G2D cells, cell animations, multi-cells and entities
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-nitro/std", "nds-g2d/std"]
+std = ["nds-catalog/std", "nds-nitro/std", "nds-g2d/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "formatkit-pixel/std", "formatkit-layout/std", "serde_json/std"]
 
 [dependencies]
+libm = "0.2"
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
 formatkit-layout.workspace = true
@@ -19,7 +20,7 @@ formatkit-pixel.workspace = true
 nds-catalog.workspace = true
 nds-nitro.workspace = true
 nds-g2d.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true

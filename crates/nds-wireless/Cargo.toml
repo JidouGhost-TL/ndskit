@@ -15,5 +15,5 @@ std = []
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-formatkit-core.workspace = true
+formatkit-core = { workspace = true, features = ["std"] }
 serde_json.workspace = true

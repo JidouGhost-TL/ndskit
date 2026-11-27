@@ -17,4 +17,4 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-formatkit-core.workspace = true
+formatkit-core = { workspace = true, features = ["std"] }

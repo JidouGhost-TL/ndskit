@@ -9,14 +9,14 @@ description = "Name-tagged texture objects found on Nintendo DS cartridges: Text
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std"]
+std = ["nds-catalog/std", "formatkit-layout/std", "serde_json/std"]
 
 [dependencies]
 formatkit-layout.workspace = true
 nds-catalog.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-formatkit-core.workspace = true
+formatkit-core = { workspace = true, features = ["std"] }
 nds-g3d = { workspace = true, features = ["std"] }

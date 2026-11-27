@@ -9,15 +9,15 @@ description = "nSpace engine model files (BDL0): header, model set, bindings and
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-g3d/std"]
+std = ["nds-catalog/std", "nds-g3d/std", "formatkit-core/std", "formatkit-layout/std", "serde_json/std"]
 
 [dependencies]
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
 nds-catalog.workspace = true
 nds-g3d.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
-formatkit-core.workspace = true
+formatkit-core = { workspace = true, features = ["std"] }

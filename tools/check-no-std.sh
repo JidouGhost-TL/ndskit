@@ -8,20 +8,17 @@
 #
 #   1. `cargo clippy -p <crate> --no-default-features -- -D warnings`
 #   2. `cargo clippy -p <crate> -- -D warnings` (default features)
-#   3. for crates whose whole dependency graph is no_std, a bare-metal
-#      `cargo check --target thumbv7em-none-eabi --no-default-features`
+#   3. a bare-metal `cargo check --target thumbv7em-none-eabi --no-default-features`
 #      (needs `rustup target add thumbv7em-none-eabi`; skipped with a notice if absent)
 #
-# The other crates build on formatkit, which links `std` today, so they can only be
-# checked without their own `std` feature on the host target.
+# Every library crate builds bare-metal: formatkit's crates are `no_std` + `alloc`
+# with default features off, and `std` turns theirs on.
 #
 # usage: tools/check-no-std.sh [crate...]
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Library crates whose dependency graph has no std-only crate.
-BARE_METAL=(nds-catalog ndskit-patches nds-nitro nds-sad nds-lzma nds-slot2 nds-ircard nds-wireless)
 BARE_TARGET=thumbv7em-none-eabi
 
 if (($# > 0)); then
@@ -58,7 +55,7 @@ for c in "${crates[@]}"; do
 done
 
 if rustup target list --installed 2>/dev/null | grep -qx "$BARE_TARGET"; then
-    for c in "${BARE_METAL[@]}"; do
+    for c in "${crates[@]}"; do
         if cargo check -q -p "$c" --no-default-features --target "$BARE_TARGET"; then
             echo "ok   $c ($BARE_TARGET)"
         else

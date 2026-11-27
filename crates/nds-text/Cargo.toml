@@ -9,14 +9,14 @@ description = "Message resources (MESGbmg1), control tags, text encodings, encod
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-font/std"]
+std = ["nds-catalog/std", "nds-font/std", "formatkit-core/std", "formatkit-layout/std", "serde_json/std"]
 
 [dependencies]
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
 nds-catalog.workspace = true
 nds-font = { path = "../nds-font", version = "=0.1.0", default-features = false }
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
@@ -25,4 +25,4 @@ nds-compress = { workspace = true, features = ["std"] }
 nds-narc = { workspace = true, features = ["std"] }
 nds-rom = { workspace = true, features = ["std"] }
 sha2.workspace = true
-formatkit-codec.workspace = true
+formatkit-codec = { workspace = true, features = ["std", "lzma"] }

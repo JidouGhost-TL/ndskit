@@ -9,16 +9,17 @@ description = "NITRO-CHARACTER data files (ncg/ncl/nsc/nce/nmc), headerless ntex
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-nitro/std", "nds-g2d/std", "nds-g3d/std"]
+std = ["nds-catalog/std", "nds-nitro/std", "nds-g2d/std", "nds-g3d/std", "formatkit-core/std", "formatkit-pixel/std", "serde_json/std"]
 
 [dependencies]
+libm = "0.2"
 formatkit-core.workspace = true
 formatkit-pixel.workspace = true
 nds-catalog.workspace = true
 nds-nitro.workspace = true
 nds-g2d.workspace = true
 nds-g3d.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true

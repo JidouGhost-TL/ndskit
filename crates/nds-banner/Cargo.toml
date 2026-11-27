@@ -9,7 +9,7 @@ description = "Nintendo DS cartridge banner: localized titles, 32x32 icon, TWL i
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-rom/std"]
+std = ["nds-catalog/std", "nds-rom/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "formatkit-pixel/std", "serde_json/std"]
 
 [dependencies]
 formatkit-core.workspace = true
@@ -17,7 +17,7 @@ formatkit-codec.workspace = true
 formatkit-pixel.workspace = true
 nds-catalog.workspace = true
 nds-rom.workspace = true
-serde_json.workspace = true
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true

@@ -9,7 +9,7 @@ description = "Engine compression wrappers found in DS cartridges: decode and re
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-compress/std"]
+std = ["nds-catalog/std", "nds-compress/std", "formatkit-codec/std", "formatkit-codec/lzma"]
 
 [dependencies]
 nds-catalog.workspace = true
@@ -18,6 +18,6 @@ nds-compress.workspace = true
 nds-lzma.workspace = true
 
 [dev-dependencies]
-formatkit-core.workspace = true
+formatkit-core = { workspace = true, features = ["std"] }
 formatkit-corpus-test.workspace = true
 serde_json.workspace = true

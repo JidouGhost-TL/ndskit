@@ -33,6 +33,8 @@ extern crate std;
 /// `alloc` names the `std` prelude would otherwise provide.
 #[allow(unused_imports)]
 mod prelude {
+    #[cfg(not(feature = "std"))]
+    pub(crate) use crate::float::FloatExt;
     pub(crate) use alloc::borrow::ToOwned;
     pub(crate) use alloc::boxed::Box;
     pub(crate) use alloc::string::{String, ToString};
@@ -41,6 +43,8 @@ mod prelude {
 }
 #[allow(unused_imports)]
 use prelude::*;
+
+mod float;
 
 pub mod catalog;
 pub mod dict;

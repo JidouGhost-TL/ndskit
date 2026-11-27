@@ -149,10 +149,16 @@ Every library crate except the `ndskit` facade starts with
 - A crate's `std` feature enables `std` on the ndskit crates it depends on; workspace
   dependencies on ndskit crates are `default-features = false`, and the facade, the CLI
   and dev-dependencies turn `std` on.
-- Floating-point methods (`sqrt`, `floor`, `sin`, ...) come from `std`. They resolve while
-  any dependency links `std` (formatkit does), but not on a bare-metal target.
+- formatkit dependencies are `default-features = false` in the workspace; a crate's `std`
+  feature turns on `std` for each formatkit crate it uses (and `formatkit-codec/lzma`,
+  which needs `std`). Code that only exists with formatkit's `std` (for example LZMA
+  decoding) is behind `#[cfg(feature = "std")]`.
+- Floating-point methods (`sqrt`, `floor`, `sin`, ...) come from `std`. Without `std` a
+  crate's private `float` module implements the ones it uses through `libm`, and the
+  prelude brings that trait into scope, so call sites stay `x.sqrt()`; with `std` the
+  module is empty and the inherent methods are used.
 - `tools/check-no-std.sh` runs clippy on each crate with and without default features
-  and checks the crates whose whole dependency graph is `no_std` on `thumbv7em-none-eabi`.
+  and checks every library crate on `thumbv7em-none-eabi`.
 - The standalone synth crates the facade takes by path, `nitro-sequencer`
   (`../nitro-sequencer-rs`, the NitroSDK SND sequencer) and the `nds-spu` hardware model it
   builds on (`../nds-spu-rs`), follow the same rules in their own repositories and check

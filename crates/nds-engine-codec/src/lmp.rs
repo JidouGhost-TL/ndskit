@@ -109,12 +109,16 @@ impl LmpFile {
         let out = match self.kind {
             Kind::Zlib => formatkit_codec::zlib_inflate_with_limit(&self.stream, n)
                 .ok_or_else(|| crate::CodecError("LMPK: zlib stream does not inflate".into()))?,
+            #[cfg(feature = "std")]
             Kind::Lzma => {
                 let mut alone = self.header()[4..].to_vec();
                 alone.extend_from_slice(&self.stream);
                 formatkit_codec::lzma_alone_decompress_with_limit(&alone, n)
                     .ok_or_else(|| crate::CodecError("LMP2: LZMA stream does not decode".into()))?
             }
+            // formatkit's LZMA decoder (lzma-rs) needs `std`.
+            #[cfg(not(feature = "std"))]
+            Kind::Lzma => return err("LMP2: LZMA decoding needs the std feature"),
         };
         if out.len() != n {
             return err(format!(

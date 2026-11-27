@@ -117,8 +117,12 @@ impl Piff {
             alignment_base: formatkit_layout::ChunkAlignmentBase::CarrierStart,
             trailer_size: 0,
             terminator_tag: None,
+            emit_terminator: false,
+            allowed_tags: None,
+            stop_on_unknown_tag: false,
             terminate_on_zero_size: false,
             require_eof_closure: true,
+            allow_truncated_final_chunk: false,
             max_chunks: 65_536,
         };
         let mut chunks = Vec::new();

@@ -9,12 +9,12 @@ description = "Checked Nintendo DS cartridge headers, CRCs, and release identity
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std"]
+std = ["nds-catalog/std", "formatkit-core/std", "sha2/std"]
 
 [dependencies]
 formatkit-core.workspace = true
 nds-catalog.workspace = true
-sha2.workspace = true
+sha2 = { version = "0.10", default-features = false }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
