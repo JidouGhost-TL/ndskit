@@ -44,14 +44,14 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-formatkit-core = { version = "=0.1.16", default-features = false, features = ["shift-jis"] }
-formatkit-codec = { version = "=0.1.16", default-features = false, features = ["dds"] }
-formatkit-pixel = { version = "=0.1.16", default-features = false }
-formatkit-archive = { version = "=0.1.16", default-features = false }
-formatkit-layout = { version = "=0.1.16", default-features = false }
-formatkit-gltf = { version = "=0.1.16", default-features = false, features = ["png"] }
-formatkit-corpus-test = "=0.1.16"
-formatkit-patch = { version = "=0.1.16", default-features = false }
+formatkit-core = { version = "=0.1.18", default-features = false, features = ["shift-jis"] }
+formatkit-codec = { version = "=0.1.18", default-features = false, features = ["dds"] }
+formatkit-pixel = { version = "=0.1.18", default-features = false }
+formatkit-archive = { version = "=0.1.18", default-features = false }
+formatkit-layout = { version = "=0.1.18", default-features = false }
+formatkit-gltf = { version = "=0.1.18", default-features = false, features = ["png"] }
+formatkit-corpus-test = "=0.1.18"
+formatkit-patch = { version = "=0.1.18", default-features = false }
 sha2 = "0.10"
 mobiclip = { version = "=0.2.0", default-features = false, features = ["alloc"] }
 serde_json = "1"

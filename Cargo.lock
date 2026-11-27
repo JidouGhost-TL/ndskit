@@ -131,7 +131,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
 ]
 
 [[package]]
@@ -225,9 +225,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-codec"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3cb9721f9c21ac28e8bf1728ea8daebab7bc4ca821d4aa3b8743deab4a6d590"
+checksum = "3b27e0f5a5f956fb6ed8274d53671d56439bcdbdcb3f59e59e72ce1c6a9549f9"
 dependencies = [
  "formatkit-core",
  "formatkit-pixel",
@@ -237,26 +237,26 @@ dependencies = [
 
 [[package]]
 name = "formatkit-core"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46f6f64ea09cdcb6c14f3b52c3e416c40222208eec980cc29c5c10dd93bbb309"
+checksum = "673d1845935152dd67220ca7d18bf99ee31721ab31539adc597c3933ee78ca76"
 dependencies = [
  "sha2",
- "thiserror 1.0.69",
+ "thiserror",
  "windows-sys",
 ]
 
 [[package]]
 name = "formatkit-corpus"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7dd38f6e574ad32dc170c68057e175dddc2f60deeb57945741adf67c31d12367"
+checksum = "671ef25577a630f9f1fcedfd4ecd793e2924ecd9ba33fe02524c99dde4dadfbd"
 
 [[package]]
 name = "formatkit-corpus-test"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8908353780f2ad56bfbf944bd814aa0b42e3092ac1819b2db3d7f6836e10e717"
+checksum = "ab54e2d51fc581f824d9950668f85bdb043196264b43c580e4717cd97b28aeb7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus",
@@ -268,9 +268,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-gltf"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "104e302688a0bbf760961e9f41ad039b9d5a4cc1792ce7bb9aed9c4c5d7cdf9a"
+checksum = "f5457c86ced3d4489eb35365eb408548530bd211110f367f78f3546321a75b37"
 dependencies = [
  "formatkit-codec",
  "formatkit-core",
@@ -278,27 +278,27 @@ dependencies = [
 
 [[package]]
 name = "formatkit-layout"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e24fff2cfb09ba35ff50364cfc8751089b4907eefc8a95958eb107dffed4eb14"
+checksum = "5212beee8e3901647bb9e103698088d60839132941135216dc51a68b743d6610"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-patch"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71f596a4fbfb35888c1b3ad443514762a0ee62da5186f7721f795711cd0366c8"
+checksum = "212472dde24c58b60e69236a52d952efaf63150ce1b2f7d070a6e3ccf2a71d9a"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-pixel"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41e9637f7419de292f4978bbb785edd6e0b2f9094c8b0a8232b099ff224a857a"
+checksum = "bd40f8cef70310b8fd13318e68145a6ee581ef918845cac5bc8dcfba542d6d9e"
 dependencies = [
  "formatkit-core",
 ]
@@ -347,6 +347,12 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "linux-raw-sys"
@@ -529,6 +535,7 @@ dependencies = [
  "formatkit-corpus-test",
  "formatkit-layout",
  "formatkit-pixel",
+ "libm",
  "nds-catalog",
  "nds-compress",
  "nds-fs",
@@ -545,6 +552,7 @@ dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
  "formatkit-pixel",
+ "libm",
  "nds-catalog",
  "nds-g2d",
  "nds-g3d",
@@ -561,6 +569,7 @@ dependencies = [
  "formatkit-corpus-test",
  "formatkit-gltf",
  "formatkit-pixel",
+ "libm",
  "nds-catalog",
  "nds-compress",
  "nds-fs",
@@ -576,6 +585,7 @@ dependencies = [
  "formatkit-corpus-test",
  "formatkit-gltf",
  "formatkit-layout",
+ "libm",
  "nds-catalog",
  "nds-compress",
  "nds-fs",
@@ -607,6 +617,7 @@ dependencies = [
  "formatkit-corpus-test",
  "formatkit-layout",
  "lewton",
+ "libm",
  "mobiclip",
  "nds-catalog",
  "nds-snd-wave",
@@ -656,6 +667,7 @@ dependencies = [
  "formatkit-codec",
  "formatkit-core",
  "formatkit-corpus-test",
+ "libm",
  "nds-catalog",
  "nds-compress",
  "nds-g3d",
@@ -725,6 +737,7 @@ dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
  "formatkit-layout",
+ "libm",
  "nds-catalog",
  "nds-compress",
  "nds-fs",
@@ -885,7 +898,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7105e98c1e12eb2d8a4e003419455b13747f5b31d02740f451f5413491d1cf84"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror",
 ]
 
 [[package]]
@@ -955,7 +968,7 @@ checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
 ]
 
 [[package]]
@@ -990,17 +1003,6 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "syn"
-version = "2.0.119"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
-]
-
-[[package]]
-name = "syn"
 version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
@@ -1012,31 +1014,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
-dependencies = [
- "thiserror-impl 1.0.69",
-]
-
-[[package]]
-name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
- "thiserror-impl 2.0.21",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "thiserror-impl",
 ]
 
 [[package]]
@@ -1047,7 +1029,7 @@ checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
 ]
 
 [[package]]
