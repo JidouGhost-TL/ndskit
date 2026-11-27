@@ -434,7 +434,7 @@
       "corpus_keys": [
         "snd-synth-render"
       ],
-      "crate": "nitro-snd",
+      "crate": "nitro-sequencer",
       "id": "audio.snd-sequence-render",
       "notes": "SSEQ/SSAR sequences played through a port of the retail ARM7 NitroSDK SND driver (NitroSDK 2.x and 3.x+/TwlSDK generations, detected from the ARM7 module) and the DS sound-hardware model, written as WAV: the per-tick sound-register state is byte-exact against the retail drivers; the PCM mix is modelled from the NITRO Programming Manual, not verified against hardware.",
       "signatures": [],

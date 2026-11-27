@@ -1,11 +1,11 @@
 //! `ndskit audio render`: play one NITRO-Composer sequence of an SDAT through the NitroSDK
-//! SND driver emulation of the standalone `nitro-snd` crate and write the mixed output as
+//! SND driver emulation of the standalone `nitro-sequencer` crate and write the mixed output as
 //! WAV.
 //!
 //! The driver (sequencer, envelopes, LFOs, channel allocation, register writes) is a port
 //! of the retail ARM7 driver and its per-tick register state is byte-exact against the
 //! retail drivers over the `snd-synth-render` corpus key. The PCM mix comes from
-//! `ntr-sound`'s hardware model, which follows the NITRO Programming Manual's block diagram
+//! `nds-spu`'s hardware model, which follows the NITRO Programming Manual's block diagram
 //! but is not verified against hardware; the WAV is therefore a model render, not a capture.
 
 use std::fmt::Write as _;
@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use ndskit::fs::FileSystem;
 use ndskit::snd::sdat::{Sdat, Section};
 use ndskit::snd::ssar::Ssar;
-use nitro_snd::{Renderer, SequenceData, Variant, TICK_TIMER_CLOCKS};
+use nitro_sequencer::{Renderer, SequenceData, Variant, TICK_TIMER_CLOCKS};
 use serde_json::json;
 
 use crate::Report;
@@ -196,7 +196,7 @@ pub fn render(path: &str, output: &str, o: &RenderOpts) -> R<Report> {
         wave_archives: waves,
     };
     let mut r = Renderer::new(&sd, variant).map_err(|e| format!("{label}: {e}"))?;
-    let (num, den) = ntr_sound_rate();
+    let (num, den) = nds_spu_rate();
     let max_ticks = ((o.seconds.max(0.0) * num as f64 / den as f64 * 512.0)
         / TICK_TIMER_CLOCKS as f64)
         .ceil() as u64;
@@ -222,7 +222,7 @@ pub fn render(path: &str, output: &str, o: &RenderOpts) -> R<Report> {
             *s = (f64::from(*s) * gain).round().clamp(-32768.0, 32767.0) as i16;
         }
     }
-    let rate = nitro_snd::ntr_sound::OUTPUT_RATE_HZ;
+    let rate = nitro_sequencer::nds_spu::OUTPUT_RATE_HZ;
     let wav = ndskit::snd_wave::wav::write(rate, 2, 16, &pcm, None).map_err(|e| e.to_string())?;
     std::fs::write(output, &wav).map_err(|e| format!("{output}: {e}"))?;
     if let Some(p) = &o.registers {
@@ -254,6 +254,6 @@ pub fn render(path: &str, output: &str, o: &RenderOpts) -> R<Report> {
     Ok(Report::new(text, doc))
 }
 
-fn ntr_sound_rate() -> (u32, u32) {
-    nitro_snd::ntr_sound::OUTPUT_RATE_FRACTION
+fn nds_spu_rate() -> (u32, u32) {
+    nitro_sequencer::nds_spu::OUTPUT_RATE_FRACTION
 }

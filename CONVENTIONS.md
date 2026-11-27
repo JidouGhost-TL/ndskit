@@ -153,3 +153,7 @@ Every library crate except the `ndskit` facade starts with
   any dependency links `std` (formatkit does), but not on a bare-metal target.
 - `tools/check-no-std.sh` runs clippy on each crate with and without default features
   and checks the crates whose whole dependency graph is `no_std` on `thumbv7em-none-eabi`.
+- The standalone synth crates the facade takes by path, `nitro-sequencer`
+  (`../nitro-sequencer-rs`, the NitroSDK SND sequencer) and the `nds-spu` hardware model it
+  builds on (`../nds-spu-rs`), follow the same rules in their own repositories and check
+  there, including on `thumbv7em-none-eabi`.

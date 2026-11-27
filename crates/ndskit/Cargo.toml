@@ -28,7 +28,7 @@ nds-g3d = { workspace = true, features = ["std"] }
 nds-g3d-anim = { workspace = true, features = ["std"] }
 nds-snd = { workspace = true, features = ["std"] }
 nds-snd-wave = { workspace = true, features = ["std"] }
-nitro-snd.workspace = true
+nitro-sequencer.workspace = true
 nds-g2d-legacy = { workspace = true, features = ["std"] }
 nds-media = { workspace = true, features = ["std"] }
 nds-text = { workspace = true, features = ["std"] }

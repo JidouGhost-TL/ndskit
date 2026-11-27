@@ -33,7 +33,7 @@ pub use nds_snd as snd;
 pub use nds_snd_wave as snd_wave;
 pub use nds_texobj as texobj;
 pub use nds_text as text;
-pub use nitro_snd;
+pub use nitro_sequencer;
 
 pub mod assets;
 pub mod catalog;

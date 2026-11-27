@@ -43,11 +43,11 @@ pub const SOURCES: &[&[FormatEntry]] = &[
     SYNTH,
 ];
 
-/// Sequence rendering through the standalone `nitro-snd` crate (`ndskit audio render`).
+/// Sequence rendering through the standalone `nitro-sequencer` crate (`ndskit audio render`).
 pub const SYNTH: &[FormatEntry] = &[FormatEntry {
     id: "audio.snd-sequence-render",
     category: nds_catalog::Category::Audio,
-    crate_name: "nitro-snd",
+    crate_name: "nitro-sequencer",
     capabilities: nds_catalog::caps::PD,
     tier: 1,
     signatures: &[],

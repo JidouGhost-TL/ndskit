@@ -70,7 +70,7 @@ nds-banner = { path = "crates/nds-banner", version = "=0.1.0", default-features 
 ndskit = { path = "crates/ndskit", version = "=0.1.0" }
 nds-snd-wave = { path = "crates/nds-snd-wave", version = "=0.1.0", default-features = false }
 # standalone SND driver + DS sound hardware crates (sibling checkouts; not published yet)
-nitro-snd = { path = "../nitro-snd-rs", version = "=0.1.0" }
+nitro-sequencer = { path = "../nitro-sequencer-rs", version = "=0.1.0" }
 zlib-historic = { path = "../zlib-historic", version = "=0.1.0" }
 nds-font = { path = "crates/nds-font", version = "=0.1.0", default-features = false }
 nds-g2d-cell = { path = "crates/nds-g2d-cell", version = "=0.1.0", default-features = false }

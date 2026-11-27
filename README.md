@@ -71,7 +71,7 @@ ndskit assets export game.nds -o assets/ --verify   # every asset: assets.jsonl,
 ndskit gfx info file.NCGR                 # one file: format, decoder, facts, byte-identical rewrite
 ndskit gfx export file.NCGR -o gfx/       # one file (and what it contains) to PNG/glTF/JSON
 ndskit audio export file.sdat -o audio/   # WAV, MIDI, JSON (alias: audio decode)
-ndskit audio render game.nds -o bgm.wav   # play a sequence through the SND driver emulation (nitro-snd) to WAV
+ndskit audio render game.nds -o bgm.wav   # play a sequence through the SND driver emulation (nitro-sequencer) to WAV
 ndskit video info file.mods
 
 ndskit code unpack game.nds -o code/      # arm9.bin (expanded), arm7.bin, overlay9/ov0000.bin..., code.json
@@ -219,7 +219,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 No other setup, environment variables or network access beyond crates.io is needed, apart
-from the sibling checkouts the workspace takes by path (`nitro-snd-rs`, `zlib-historic`).
+from the sibling checkouts the workspace takes by path (`nitro-sequencer-rs`, `zlib-historic`).
 
 Every library crate except the `ndskit` facade is `no_std` + `alloc`, with a default `std`
 feature for what needs the host: writing extracted files, the process-wide encoder
