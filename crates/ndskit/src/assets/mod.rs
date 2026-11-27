@@ -121,6 +121,36 @@ impl Sink {
         Ok(())
     }
 
+    /// Whether exports are written (false when only re-encoding).
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Stream `rel` through `fill` (for exports too large to build in memory). A failed
+    /// `fill` removes the partial file.
+    pub fn write_with(
+        &self,
+        rel: &str,
+        fill: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+        let p = self.root.join(rel);
+        if let Some(d) = p.parent() {
+            self.ensure_dir(d)?;
+        }
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&p)?);
+        let done = fill(&mut w).and_then(|()| w.flush());
+        drop(w);
+        if let Err(e) = done {
+            let _ = std::fs::remove_file(&p);
+            return Err(e);
+        }
+        self.count_file(&p);
+        Ok(())
+    }
+
     pub fn png(&self, rel: &str, img: &Image) -> std::io::Result<()> {
         if !self.enabled {
             return Ok(());

@@ -27,7 +27,8 @@
 //! Audio codec numbers follow the QuickStart table order: 0 none, 1 Standard, 2 FastAudio,
 //! 3 IMA-ADPCM, 4 PCM (2 and 3 match the documented demo movies; 1 is the only codec with a
 //! codebook; 4 holds 16 bits per sample). Every frame stores its audio packets inside the
-//! payload; where they sit in the payload and how the video bitstream is coded is unknown.
+//! payload, after the frame's video. This module keeps the payload opaque; [`crate::movie`]
+//! decodes the video and audio through the `mobiclip` crate.
 #[allow(unused_imports)]
 use crate::prelude::*;
 

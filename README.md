@@ -25,7 +25,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-g3d-anim` | G3D animations: BCA0 joint, BTP0 texture pattern, BTA0 texture SRT, BMA0 material color, BVA0 visibility; byte-identical write; JSON per-frame export; glTF animation |
 | `nds-snd` | NITRO-Composer sound data: SDAT archives (symbols, info records, FAT/FILE; list, extract by name, byte-identical repack), SSEQ/SSAR sequence command streams with SMF export, SBNK instrument banks with JSON export |
 | `nds-snd-wave` | SWAV, SWAR and STRM over PCM8/PCM16/IMA-ADPCM; byte-identical write; WAV export with loop points |
-| `nds-media` | Middleware media containers: Mobiclip MODS, VX, ADX/AHX, Bink, Ogg, RIFF, NITRO-Composer label files, the engine FMV! movie container; byte-identical write; metadata catalog; Vorbis/RIFF PCM decode |
+| `nds-media` | Middleware media containers: Mobiclip MODS, VX, ADX/AHX, Bink, Ogg, RIFF, NITRO-Composer label files, the engine FMV! movie container; byte-identical write; metadata catalog; Vorbis/RIFF PCM decode; Mobiclip/VX video to `.y4m` and audio tracks to WAV via [`mobiclip`](https://crates.io/crates/mobiclip) |
 | `nds-text` | Text: MessageEditor message data (byte-identical write, escaped/JSON/PO export and import), offset-table and other text containers, lossless encodings, encoding detector, string-table finder |
 | `nds-save` | Backup-memory saves: container families (block journal, slot records, copy-pair records, CRC-chained blocks, flash directory file system), explicit checksum sites, typed fields from data-file field maps; verify, get/set, fix, byte-identical rewrite |
 | `nds-wireless` | Local-wireless records: WM parent parameters, beacon game info and the Nintendo beacon vendor element, WM request headers, Download Play beacon fragments (checksum, reassembly into the fixed game info), MB user/game records, chance-encounter headers, distribution date windows; byte-identical write |
@@ -67,6 +67,7 @@ ndskit archive extract game.nds -o fs/    # fs/files/..., fs/overlay9/, fs/overl
 ndskit archive extract game.nds -o fs-sub/ --path /data/sub   # one file or directory (an FNT path)
 
 ndskit assets export game.nds -o assets/ --verify   # every asset: assets.jsonl, export/, raw/, summary.json
+                                                    # (Mobiclip/VX movies: .y4m + one .trackN.wav per audio track)
 ndskit gfx info file.NCGR                 # one file: format, decoder, facts, byte-identical rewrite
 ndskit gfx export file.NCGR -o gfx/       # one file (and what it contains) to PNG/glTF/JSON
 ndskit audio export file.sdat -o audio/   # WAV, MIDI, JSON (alias: audio decode)

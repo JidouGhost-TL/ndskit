@@ -402,5 +402,77 @@ pub fn media(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
         Some(Err(e)) => out.errors.push(format!("WAV: {e}")),
         None => {}
     }
+    if ndskit::media::movie::is_movie(data) {
+        movie(ctx, &mut out, o, data);
+    }
     Some(out)
+}
+
+/// Mobiclip / VX movies: the video as `.y4m`, each audio track as `.track<N>.wav`.
+fn movie(ctx: &Ctx, out: &mut Outcome, o: &super::walk::Obj, data: &[u8]) {
+    use ndskit::media::movie::{decode_movie, track_wav, y4m_header, Y4M_FRAME_TAG};
+    if let Some(why) = ndskit::media::movie::unsupported(data) {
+        out.info["movie"] = json!(why);
+        return;
+    }
+    if !ctx.sink.enabled() {
+        return;
+    }
+    let rel = ex(o, ".y4m");
+    let mut decoded = None;
+    let mut fail = None;
+    let written = ctx.sink.write_with(&rel, &mut |w| {
+        let h = match y4m_header(data) {
+            Ok(h) => h,
+            Err(e) => {
+                fail = Some(e.to_string());
+                return Err(std::io::Error::other("movie header"));
+            }
+        };
+        w.write_all(h.as_bytes())?;
+        let mut io_err = None;
+        let r = decode_movie(data, &mut |f| {
+            let r = w.write_all(Y4M_FRAME_TAG).and_then(|()| w.write_all(f));
+            r.map_err(|e| {
+                let msg = e.to_string();
+                io_err = Some(e);
+                ndskit::media::MediaError::Invalid(msg)
+            })
+        });
+        match r {
+            Ok(d) => {
+                decoded = Some(d);
+                Ok(())
+            }
+            Err(e) => {
+                if let Some(e) = io_err {
+                    return Err(e);
+                }
+                fail = Some(e.to_string());
+                Err(std::io::Error::other("decode failed"))
+            }
+        }
+    });
+    match (written, fail) {
+        (_, Some(e)) => {
+            out.errors.push(format!("movie: {e}"));
+            return;
+        }
+        (Err(e), None) => {
+            out.errors.push(format!("write {rel}: {e}"));
+            return;
+        }
+        (Ok(()), None) => out.exports.push(rel),
+    }
+    let Some(d) = decoded else { return };
+    out.status = "decoded";
+    out.info["frames"] = json!(d.frames);
+    out.info["audio_codec"] = json!(d.audio_codec);
+    out.info["audio_tracks"] = json!(d.tracks.len());
+    for (t, s) in d.tracks.iter().enumerate() {
+        match track_wav(d.audio_rate, s) {
+            Ok(w) => file(ctx, out, ex(o, &format!(".track{t}.wav")), &w),
+            Err(e) => out.errors.push(format!("track {t}: {e}")),
+        }
+    }
 }

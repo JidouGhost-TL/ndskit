@@ -3,7 +3,9 @@
 //! One key per container kind: `media-mods`, `media-vx`, `media-labels`, `media-adx`,
 //! `media-ahx`, `media-bink`, `media-ogg`, `media-riff`, `media-fmv`. Each digest records typed header
 //! fields, a hash of the container metadata, whether the file writes back
-//! byte-identically and, where the crate decodes the audio, a hash of the WAV export.
+//! byte-identically and, where the crate decodes the audio, a hash of the WAV export. Mobiclip
+//! and VX movies (in their keys and the reference views) also record the hash of the `.y4m`
+//! stream and of each audio track's WAV that `ndskit assets` writes.
 //! Codecs the crate lists without decoding are a coverage atom, not a failure.
 //!
 //! Two reference views check movies against documented encoding settings carried in
@@ -255,7 +257,13 @@ fn media_digest(view: View, bytes: &[u8]) -> formatkit_core::Result<(Media, Valu
         coverage.insert("roundtrip:differs".to_owned());
     }
     let f = fields(&m, &mut coverage);
+    let movie = if nds_media::movie::is_movie(bytes) {
+        Some(movie_digest(bytes, &mut coverage)?)
+    } else {
+        None
+    };
     let wav = match m.to_wav() {
+        None if movie.is_some() => Value::Null,
         None => {
             coverage.insert("decode:none".into());
             Value::Null
@@ -278,7 +286,57 @@ fn media_digest(view: View, bytes: &[u8]) -> formatkit_core::Result<(Media, Valu
         "info_hash": hash_bytes(m.info().to_string().as_bytes()),
         "wav_hash": wav,
     });
+    let digest = match movie {
+        Some(mv) => {
+            let mut d = digest;
+            d["movie"] = mv;
+            d
+        }
+        None => digest,
+    };
     Ok((m, digest))
+}
+
+/// A Mobiclip / VX movie decoded through `nds_media::movie`: the SHA-256 of the `.y4m`
+/// stream `ndskit assets` writes and of each track's WAV.
+fn movie_digest(bytes: &[u8], c: &mut BTreeSet<String>) -> formatkit_core::Result<Value> {
+    use nds_media::movie::{decode_movie, track_wav, y4m_header, Y4M_FRAME_TAG};
+    use sha2::{Digest as _, Sha256};
+    if let Some(why) = nds_media::movie::unsupported(bytes) {
+        c.insert(format!(
+            "decode:movie-unsupported:{}",
+            ascii(bytes.get(4..6).unwrap_or(b""))
+        ));
+        return Ok(json!({ "not_decoded": why }));
+    }
+    let header = y4m_header(bytes).map_err(|e| malformed("movie", e))?;
+    let mut y4m = Sha256::new();
+    y4m.update(header.as_bytes());
+    let d = decode_movie(bytes, &mut |f| {
+        y4m.update(Y4M_FRAME_TAG);
+        y4m.update(f);
+        Ok(())
+    })
+    .map_err(|e| malformed("movie", e))?;
+    let hex = |h: &[u8]| h.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut wavs = Vec::new();
+    for (t, s) in d.tracks.iter().enumerate() {
+        let w = track_wav(d.audio_rate, s).map_err(|e| malformed(&format!("track {t}"), e))?;
+        wavs.push(json!({"samples": s.len(), "wav_hash": hash_bytes(&w)}));
+    }
+    c.insert("decode:y4m".into());
+    if !d.tracks.is_empty() {
+        c.insert("decode:wav-per-track".into());
+    }
+    Ok(json!({
+        "y4m_header": d.y4m_header,
+        "frames": d.frames,
+        "frame_bytes": d.frame_bytes,
+        "y4m_hash": hex(&y4m.finalize()),
+        "audio_codec": d.audio_codec,
+        "audio_rate": d.audio_rate,
+        "tracks": wavs,
+    }))
 }
 
 impl Digest for MediaSubject {
@@ -357,6 +415,7 @@ impl Digest for ModsReference {
         if !roundtrip_ok {
             coverage.insert("roundtrip:differs".into());
         }
+        let movie = movie_digest(bytes, &mut coverage)?;
         with_file_hash(
             json!({
                 "coverage": coverage,
@@ -364,6 +423,7 @@ impl Digest for ModsReference {
                 "documented": doc,
                 "roundtrip_ok": roundtrip_ok,
                 "max_keyframe_gap": max_key_gap,
+                "movie": movie,
             }),
             bytes,
         )
@@ -399,12 +459,14 @@ impl Digest for VxReference {
         if !roundtrip_ok {
             coverage.insert("roundtrip:differs".into());
         }
+        let movie = movie_digest(bytes, &mut coverage)?;
         with_file_hash(
             json!({
                 "coverage": coverage,
                 "documented_ok": true,
                 "documented": doc,
                 "roundtrip_ok": roundtrip_ok,
+                "movie": movie,
             }),
             bytes,
         )

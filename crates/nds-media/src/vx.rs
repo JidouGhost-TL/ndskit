@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! 0x00 "VXDS"          0x04 u32 frame count     0x08 u32 width     0x0C u32 height
-//! 0x10 u32 fps (16.16) 0x14 u32 unknown (24..35; a codec parameter)
+//! 0x10 u32 fps (16.16) 0x14 u32 video quantizer (24..35; the mobiclip decoder reads it)
 //! 0x18 u32 audio rate  0x1C u32 audio tracks    0x20 u32 largest frame
 //! 0x24 u32 codebook offset (0 = no audio)       0x28 u32 key-frame index offset
 //! 0x2C u32 key-frame count

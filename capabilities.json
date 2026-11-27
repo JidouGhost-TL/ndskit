@@ -2378,6 +2378,7 @@
     {
       "capabilities": [
         "parse",
+        "decode",
         "reproduce"
       ],
       "category": "video",
@@ -2387,7 +2388,7 @@
       ],
       "crate": "nds-media",
       "id": "video.mods",
-      "notes": "Mobiclip MODS movie container: frame table, audio track parameters and optional codebook/key-frame index kept byte-identical; the Mobiclip audio and video codecs stay opaque.",
+      "notes": "Mobiclip MODS movie container: frame table, audio track parameters and optional codebook/key-frame index kept byte-identical. Decoded through the mobiclip crate for N3 movies (N1/N2 movies, with no retail decoder output to check against, are not decoded): Vx2 video to .y4m (the codec's YUV 4:2:0 planes, before the player's display deblock) and each audio track (Standard, FastAudio, IMA-ADPCM, PCM) to WAV. Checked against the retail decoders: video frame-exact on 1,606 of 1,607 retail MODS streams (the other differs only after a retail clamp-table overflow, where mobiclip clamps), audio sample-exact on every retail track checked.",
       "signatures": [
         "MODS"
       ],
@@ -2396,6 +2397,7 @@
     {
       "capabilities": [
         "parse",
+        "decode",
         "reproduce"
       ],
       "category": "video",
@@ -2405,7 +2407,7 @@
       ],
       "crate": "nds-media",
       "id": "video.vx",
-      "notes": "Actimagine VX movie container: frame table and audio track parameters kept byte-identical; the VX audio and video codecs stay opaque.",
+      "notes": "Actimagine VX movie container: frame table and audio track parameters kept byte-identical. Decoded through the mobiclip crate: video to .y4m (the codec's YUV 4:2:0 planes) and each Standard-audio track to WAV, frame-exact against the retail VxUnpack on all 325 distinct retail VXDS movies, audio sample-exact on every retail track checked.",
       "signatures": [
         "VXDS"
       ],
@@ -2429,7 +2431,7 @@
   "summary": {
     "by_capability": {
       "author": 57,
-      "decode": 97,
+      "decode": 99,
       "edit": 24,
       "parse": 133,
       "reproduce": 124
@@ -2557,6 +2559,22 @@
       "title": "Debug menu enablement (AMNJ-r0-8eb36fb6-dm0)"
     },
     {
+      "base_sha256": "ab90c05e9a857a5ea0b6218f74250a979900b9d3a5a23d5153dfa2442dfe1acc",
+      "category": "debug-menu",
+      "id": "AMNJ-r1-ab90c05e-dm0",
+      "ips_bytes": 14,
+      "ips_sha256": "f8fe033ad8e45e54c83c51bfce5f4fd4d26b87d955de805303cd45b772ad3682",
+      "tags": [
+        "nds",
+        "debug-menu",
+        "skeptic-confirmed",
+        "counterfactual-verified",
+        "proof-predicate+divergence"
+      ],
+      "target_sha256": "164f865e56891f8c88f57df689c6dd2db362c3171368fc495f478a18c3d1dc8a",
+      "title": "Debug menu enablement (AMNJ-r1-ab90c05e-dm0)"
+    },
+    {
       "base_sha256": "0628b6d65bee52569931ab852b6eb13e8b06673ce51b70e4771ead0e9aa6e940",
       "category": "debug-menu",
       "id": "AR4J-r0-0628b6d6-dm0",
@@ -2589,6 +2607,22 @@
       "title": "Debug menu enablement (AR4J-r1-782436f1-dm0)"
     },
     {
+      "base_sha256": "4f93b18955d6ac66288c3221973e2eeac9c8500f3c46956356eb2ef4aa407f0d",
+      "category": "debug-menu",
+      "id": "BRZJ-r0-4f93b189-dm0",
+      "ips_bytes": 15,
+      "ips_sha256": "9f0ad41dc54a1287b55bacd8f4aaef8648f3782e82fe2fae8bdc26186b632636",
+      "tags": [
+        "nds",
+        "debug-menu",
+        "skeptic-confirmed",
+        "counterfactual-verified",
+        "proof-predicate+divergence"
+      ],
+      "target_sha256": "b0da0a570d7b2fce129c980012f9b823782533988bf674bc4fe067b22954ca77",
+      "title": "Debug menu enablement (BRZJ-r0-4f93b189-dm0)"
+    },
+    {
       "base_sha256": "2fa7c6d9bb1b20e9b950b8aca04598529fd7eb23965830109ae392c27fc0bd6d",
       "category": "debug-menu",
       "id": "BYTE-r0-2fa7c6d9-dm0",
@@ -2619,6 +2653,22 @@
       ],
       "target_sha256": "4a4d2c09bbb5ec107785c57e89dffc51debab9402b3b0cb7aed8f08b4d8bb4f2",
       "title": "Debug menu enablement (CCYE-r0-ea7bd7eb-dm0)"
+    },
+    {
+      "base_sha256": "fe7011ed1679d70e5688c724ddfdab0462da60c7d32be7133dfefa0c6cff468c",
+      "category": "debug-menu",
+      "id": "CCYP-r0-fe7011ed-dm0",
+      "ips_bytes": 21,
+      "ips_sha256": "ae849db6b6bb8f79ddc364b8494308b8e22502ff57eb5145ca4cec0d0ee1c066",
+      "tags": [
+        "nds",
+        "debug-menu",
+        "skeptic-confirmed",
+        "counterfactual-verified",
+        "proof-predicate+divergence"
+      ],
+      "target_sha256": "53b3baf6de9c3f5215b2e9106905239fdd1828e358e42122335c4426302bea8f",
+      "title": "Debug menu enablement (CCYP-r0-fe7011ed-dm0)"
     },
     {
       "base_sha256": "9be497f5be28265c01a39ea8895394550ace26fc114b7033ccf75eb52161baa4",
