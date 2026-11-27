@@ -1,13 +1,22 @@
-//! zlib streams (RFC 1950) at rebuild level 2, behind a pluggable deflate engine.
+//! zlib streams (RFC 1950) at rebuild level 2, re-encoded by the historical zlib
+//! release that made them.
 //!
 //! Shipped zlib streams come from a particular zlib release at particular parameters,
 //! and only an engine that reproduces that release's deflate gives the stored bytes.
-//! No such engine is chosen for this crate yet, so the engine is a hook: a caller
-//! registers one with [`set_engine`] and [`reproduce`] then asks it for every
-//! parameter set the stream's header allows. Without an engine, [`reproduce`] tries
-//! formatkit's own encoder (which matches some streams) and otherwise reports
-//! [`Reason::EngineNotSelected`] with the header's parameters, so the stream is carried
-//! as stored and counted as such.
+//! With the `std` feature, [`reproduce`] asks [zlib-historic](zlib_historic) to
+//! identify the stream (`identify()`: profile, i.e. release class, plus level,
+//! windowBits, memLevel and strategy, hinted by the header) and then re-encodes the
+//! decoded bytes with `deflate()` at exactly those parameters. The variant name records
+//! the profile and parameters (`zlib-historic stock (zlib 1.2.13..1.4) l9 w15 m8
+//! default`), so the rebuild log is per-stream encoder metadata.
+//!
+//! The deflate engine stays pluggable at two levels: zlib-historic picks its built-in
+//! engine per release class (today the interim one covers the Stock class, 1.2.13–1.4,
+//! and the one-shot shape of every class from 1.1.1), and a caller may still register
+//! its own [`DeflateEngine`] with [`set_engine`], tried after zlib-historic. A stream no
+//! engine reproduces is carried as stored with [`Reason::EngineUnsupported`] (the
+//! zlib 1.0.x early-cut class needs zlib-historic's own deflate core); without `std`
+//! there is no zlib-historic and it is [`Reason::EngineNotSelected`].
 //!
 //! The header gives the window (`CINFO + 8` bits) and a compression-level class
 //! (`FLEVEL`, RFC 1950 section 2.2: zlib writes 0 for levels 0–1, 1 for 2–5, 2 for 6,
@@ -103,28 +112,76 @@ pub fn candidate_params(stored: &[u8]) -> Vec<ZlibParams> {
     v
 }
 
+/// The zlib-historic parameters that reproduce `stored`, if its built-in engine
+/// covers the stream's release class.
+#[cfg(feature = "std")]
+pub fn identify(stored: &[u8]) -> Option<zlib_historic::Params> {
+    zlib_historic::identify(stored)
+}
+
+/// Log name of a zlib-historic parameter set:
+/// `zlib-historic stock (zlib 1.2.13..1.4) l9 w15 m8 default`.
+#[cfg(feature = "std")]
+pub fn historic_name(p: &zlib_historic::Params) -> String {
+    use zlib_historic::Strategy;
+    let st = match p.strategy_value() {
+        Strategy::Default => "default",
+        Strategy::Filtered => "filtered",
+        Strategy::HuffmanOnly => "huffman-only",
+        Strategy::Rle => "rle",
+        Strategy::Fixed => "fixed",
+    };
+    format!(
+        "zlib-historic {} l{} w{} m{} {st}",
+        p.profile_value(),
+        p.level_value().get(),
+        p.window_value(),
+        p.mem_level_value()
+    )
+}
+
 /// Reproduce the stored zlib stream `stored` from its decoded bytes.
 pub fn reproduce(stored: &[u8], data: &[u8]) -> Outcome {
-    let fk = formatkit_codec::zlib_compress(data);
-    if fk == stored {
-        return Outcome::Exact {
-            bytes: fk,
-            variant: "formatkit".into(),
-        };
-    }
     let Some((window_bits, levels)) = header_params(stored) else {
         return Outcome::pass(Reason::Unparsed, "not a zlib header");
     };
-    let Some(e) = engine() else {
-        return Outcome::pass(
-            Reason::EngineNotSelected,
-            format!("no deflate engine registered; header window {window_bits}, levels {levels:?}"),
+    #[cfg(feature = "std")]
+    if let Some(p) = identify(stored) {
+        if let Ok(bytes) = zlib_historic::deflate(data, &p) {
+            if bytes == stored {
+                return Outcome::Exact {
+                    bytes,
+                    variant: historic_name(&p),
+                };
+            }
+        }
+    }
+    let mut candidates = Vec::new();
+    if let Some(e) = engine() {
+        candidates.extend(
+            candidate_params(stored)
+                .into_iter()
+                .map(|p| (format!("{} {}", e.name(), p.name()), e.zlib(data, p))),
         );
-    };
-    let candidates = candidate_params(stored)
-        .into_iter()
-        .map(|p| (format!("{} {}", e.name(), p.name()), e.zlib(data, p)));
-    Outcome::first_exact(stored, candidates)
+    }
+    candidates.push(("formatkit".into(), Some(formatkit_codec::zlib_compress(data))));
+    if let Outcome::Exact { bytes, variant } = Outcome::first_exact(stored, candidates) {
+        return Outcome::Exact { bytes, variant };
+    }
+    #[cfg(feature = "std")]
+    return Outcome::pass(
+        Reason::EngineUnsupported,
+        format!(
+            "zlib-historic: no release class its built-in engine covers reproduces it \
+             (header window {window_bits}, levels {levels:?}); the zlib 1.0.x early-cut class \
+             needs the zlib-historic deflate core"
+        ),
+    );
+    #[cfg(not(feature = "std"))]
+    Outcome::pass(
+        Reason::EngineNotSelected,
+        format!("no deflate engine registered; header window {window_bits}, levels {levels:?}"),
+    )
 }
 
 #[cfg(test)]
@@ -143,18 +200,35 @@ mod tests {
         assert_eq!(candidate_params(&[0x78, 0x5E]).len(), 8);
     }
 
+    #[cfg(feature = "std")]
     #[test]
-    fn without_an_engine_the_stream_is_carried() {
-        let data = b"hello hello hello hello".repeat(10);
-        let fk = formatkit_codec::zlib_compress(&data);
-        assert!(matches!(reproduce(&fk, &data), Outcome::Exact { .. }));
-        let mut other = fk.clone();
-        other[1] = if fk[1] == 0xDA { 0x9C } else { 0xDA };
-        if engine().is_none() {
-            let Outcome::PassThrough(p) = reproduce(&other, &data) else {
-                panic!("expected a pass-through");
+    fn zlib_historic_reproduces_stock_streams() {
+        let data = b"hello hello hello hello, zlib".repeat(40);
+        for level in [1u8, 6, 9] {
+            let p = zlib_historic::Params::zlib(zlib_historic::Level::new(level).unwrap());
+            let z = zlib_historic::deflate(&data, &p).unwrap();
+            let Outcome::Exact { bytes, variant } = reproduce(&z, &data) else {
+                panic!("level {level} not reproduced");
             };
-            assert_eq!(p.reason, Reason::EngineNotSelected);
+            assert_eq!(bytes, z);
+            assert!(variant.starts_with("zlib-historic stock"), "{variant}");
+            assert!(variant.ends_with(&format!("l{level} w15 m8 default")), "{variant}");
         }
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn an_unreproducible_stream_is_carried_as_engine_unsupported() {
+        // a valid zlib stream no zlib release writes: one stored block for compressible data
+        let data = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_vec();
+        let mut z = vec![0x78, 0xDA, 0x01];
+        z.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(data.len() as u16)).to_le_bytes());
+        z.extend_from_slice(&data);
+        z.extend_from_slice(&zlib_historic::checksum::adler32(&data).to_be_bytes());
+        let Outcome::PassThrough(p) = reproduce(&z, &data) else {
+            panic!("expected a pass-through");
+        };
+        assert_eq!(p.reason, Reason::EngineUnsupported);
     }
 }

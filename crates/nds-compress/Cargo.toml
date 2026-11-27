@@ -9,13 +9,15 @@ description = "Nintendo DS compressed-data streams over formatkit tagged codecs"
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-fs/std"]
+# std brings in zlib-historic (byte-exact historical zlib) for the level-2 zlib streams
+std = ["nds-catalog/std", "nds-fs/std", "dep:zlib-historic"]
 
 [dependencies]
 formatkit-core.workspace = true
 formatkit-codec.workspace = true
 nds-catalog.workspace = true
 nds-fs.workspace = true
+zlib-historic = { workspace = true, optional = true }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true

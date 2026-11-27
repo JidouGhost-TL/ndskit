@@ -18,6 +18,10 @@ pub enum Reason {
     /// The stream's encoder is identified, but its engine is a pluggable hook and none
     /// is registered (see [`crate::deflate`]).
     EngineNotSelected,
+    /// The stream's encoder family has an engine, but the engine does not cover the
+    /// release class that made this stream (for zlib: the 1.0.x early-cut class until
+    /// zlib-historic's own deflate core covers it).
+    EngineUnsupported,
     /// No encoder for the stream's family is available here.
     NoEncoder,
     /// The stored stream did not parse as its layer (it should have at unpack).
@@ -30,6 +34,7 @@ impl Reason {
         match self {
             Self::NoPolicyMatch => "no-policy-match",
             Self::EngineNotSelected => "engine-not-selected",
+            Self::EngineUnsupported => "engine-unsupported",
             Self::NoEncoder => "no-encoder",
             Self::Unparsed => "unparsed",
         }

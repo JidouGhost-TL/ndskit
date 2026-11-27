@@ -46,7 +46,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["LMPK"],
         corpus_keys: &["engine-lmpk"],
-        notes: "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical. A rebuild reproduces the shipped stream through the pluggable deflate engine (nds_compress::deflate) and carries it as stored when none is registered.",
+        notes: "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical. A rebuild reproduces the shipped stream with zlib-historic (identify, then deflate at the identified release class and parameters) and carries it as stored when the class is not covered (zlib 1.0.x).",
     },
     FormatEntry {
         id: "compression.lmp2",

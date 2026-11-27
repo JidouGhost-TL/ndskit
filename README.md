@@ -155,8 +155,13 @@ tables and header fields from the new layout. A re-encoded stream is used only w
 byte-identical to the stored one; a stream no policy reproduces is carried as stored and
 listed with its reason (`level2.stats.passed_through`), so `identical_reencoded` tells a
 fully re-encoded image from one that carried streams. LZMA layers are re-encoded by
-`nds-lzma`, a port of the public-domain LZMA SDK reference encoder. Encoders whose engine is
-still to be chosen are hooks: zlib (`nds_compress::deflate::set_engine`) and LZO1X
+`nds-lzma`, a port of the public-domain LZMA SDK reference encoder. zlib streams (plain and
+`LMPK`) are re-encoded by [zlib-historic](../zlib-historic): `identify()` finds the release
+class and parameters, `deflate()` re-encodes with them, and the log records both
+(`zlib-historic stock (zlib 1.2.13..1.4) l9 w15 m8 default`); streams from a class its
+engine does not cover yet (zlib 1.0.x) are carried as `engine-unsupported`.
+`nds_compress::deflate::set_engine` adds a zlib engine tried after it. Encoders whose engine
+is still to be chosen are hooks: LZO1X
 (`nds_engine_codec::layer::set_lzo1x_engine`); `set_lzma_engine` adds an LZMA encoder tried
 after the built-in one. TWL digests and
 signatures are carried, not recomputed. `rom rebuild` runs both levels and logs, per level,
@@ -212,7 +217,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-No other setup, environment variables or network access beyond crates.io is needed.
+No other setup, environment variables or network access beyond crates.io is needed, apart
+from the sibling checkouts the workspace takes by path (`nitro-snd-rs`, `zlib-historic`).
 
 Every library crate except the `ndskit` facade is `no_std` + `alloc`, with a default `std`
 feature for what needs the host: writing extracted files, the process-wide encoder
