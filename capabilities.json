@@ -700,7 +700,7 @@
       ],
       "crate": "nds-engine-codec",
       "id": "compression.lmpk",
-      "notes": "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical. A rebuild reproduces the shipped stream with zlib-historic (identify, then deflate at the identified release class and parameters) and carries it as stored when the class is not covered (zlib 1.0.x).",
+      "notes": "Engine LMPK header in front of one complete zlib stream: decoded and re-encoded with formatkit's zlib encoder (not the shipped encoder's exact bytes), kept byte-identical. A rebuild reproduces the shipped stream with zlib-historic (identify, then deflate at the identified release class and parameters) and carries it as stored when no covered class reproduces it.",
       "signatures": [
         "LMPK"
       ],

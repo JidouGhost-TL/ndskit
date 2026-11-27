@@ -19,8 +19,7 @@ pub enum Reason {
     /// is registered (see [`crate::deflate`]).
     EngineNotSelected,
     /// The stream's encoder family has an engine, but the engine does not cover the
-    /// release class that made this stream (for zlib: the 1.0.x early-cut class until
-    /// zlib-historic's own deflate core covers it).
+    /// release class that made this stream.
     EngineUnsupported,
     /// No encoder for the stream's family is available here.
     NoEncoder,

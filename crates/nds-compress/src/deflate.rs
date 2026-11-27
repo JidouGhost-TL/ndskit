@@ -11,11 +11,10 @@
 //! default`), so the rebuild log is per-stream encoder metadata.
 //!
 //! The deflate engine stays pluggable at two levels: zlib-historic picks its built-in
-//! engine per release class (today the interim one covers the Stock class, 1.2.13–1.4,
-//! and the one-shot shape of every class from 1.1.1), and a caller may still register
+//! engine per release class (its own deflate core for the Stock class, 1.2.13–1.4, and
+//! the zlib 1.0.x class; the interim oxiarc engine as a fallback), and a caller may still register
 //! its own [`DeflateEngine`] with [`set_engine`], tried after zlib-historic. A stream no
-//! engine reproduces is carried as stored with [`Reason::EngineUnsupported`] (the
-//! zlib 1.0.x early-cut class needs zlib-historic's own deflate core); without `std`
+//! engine reproduces is carried as stored with [`Reason::EngineUnsupported`]; without `std`
 //! there is no zlib-historic and it is [`Reason::EngineNotSelected`].
 //!
 //! The header gives the window (`CINFO + 8` bits) and a compression-level class
@@ -173,8 +172,7 @@ pub fn reproduce(stored: &[u8], data: &[u8]) -> Outcome {
         Reason::EngineUnsupported,
         format!(
             "zlib-historic: no release class its built-in engine covers reproduces it \
-             (header window {window_bits}, levels {levels:?}); the zlib 1.0.x early-cut class \
-             needs the zlib-historic deflate core"
+             (header window {window_bits}, levels {levels:?})"
         ),
     );
     #[cfg(not(feature = "std"))]
@@ -219,12 +217,16 @@ mod tests {
     #[cfg(feature = "std")]
     #[test]
     fn an_unreproducible_stream_is_carried_as_engine_unsupported() {
-        // a valid zlib stream no zlib release writes: one stored block for compressible data
+        // a valid zlib stream no zlib release writes: compressible data in two stored
+        // blocks split at an arbitrary byte
         let data = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_vec();
-        let mut z = vec![0x78, 0xDA, 0x01];
-        z.extend_from_slice(&(data.len() as u16).to_le_bytes());
-        z.extend_from_slice(&(!(data.len() as u16)).to_le_bytes());
-        z.extend_from_slice(&data);
+        let mut z = vec![0x78, 0xDA];
+        for (i, part) in [&data[..7], &data[7..]].into_iter().enumerate() {
+            z.push(u8::from(i == 1));
+            z.extend_from_slice(&(part.len() as u16).to_le_bytes());
+            z.extend_from_slice(&(!(part.len() as u16)).to_le_bytes());
+            z.extend_from_slice(part);
+        }
         z.extend_from_slice(&zlib_historic::checksum::adler32(&data).to_be_bytes());
         let Outcome::PassThrough(p) = reproduce(&z, &data) else {
             panic!("expected a pass-through");

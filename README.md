@@ -158,8 +158,9 @@ fully re-encoded image from one that carried streams. LZMA layers are re-encoded
 `nds-lzma`, a port of the public-domain LZMA SDK reference encoder. zlib streams (plain and
 `LMPK`) are re-encoded by [zlib-historic](../zlib-historic): `identify()` finds the release
 class and parameters, `deflate()` re-encodes with them, and the log records both
-(`zlib-historic stock (zlib 1.2.13..1.4) l9 w15 m8 default`); streams from a class its
-engine does not cover yet (zlib 1.0.x) are carried as `engine-unsupported`.
+(`zlib-historic stock (zlib 1.2.13..1.4) l9 w15 m8 default`, `zlib-historic legacy-1.0 (zlib
+1.0.6..1.0.9) l6 w15 m8 default`); streams from a class its engine does not cover are carried as
+`engine-unsupported`.
 `nds_compress::deflate::set_engine` adds a zlib engine tried after it. Encoders whose engine
 is still to be chosen are hooks: LZO1X
 (`nds_engine_codec::layer::set_lzo1x_engine`); `set_lzma_engine` adds an LZMA encoder tried
