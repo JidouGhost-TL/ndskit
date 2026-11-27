@@ -125,6 +125,19 @@ pub const PATCHES: &[PatchEntry] = &[
         ],
     },
     PatchEntry {
+        id: "AMNJ-r1-ab90c05e-dm0",
+        title: "Debug menu enablement (AMNJ-r1-ab90c05e-dm0)",
+        description: "Makes a debug menu that retail code never requests reachable: mov r1, #6 -> mov r1, #0x0. 1 byte(s) at ROM offset(s) 0x4b90. Verified in DeSmuME: patched ROM reaches the menu handler, retail ROM on the same input does not.",
+        category: "debug-menu",
+        base_sha256: "ab90c05e9a857a5ea0b6218f74250a979900b9d3a5a23d5153dfa2442dfe1acc",
+        ips_sha256: "f8fe033ad8e45e54c83c51bfce5f4fd4d26b87d955de805303cd45b772ad3682",
+        target_sha256: "164f865e56891f8c88f57df689c6dd2db362c3171368fc495f478a18c3d1dc8a",
+        tags: &["nds", "debug-menu", "skeptic-confirmed", "counterfactual-verified", "proof-predicate+divergence"],
+        ips_bytes: &[
+            0x50, 0x41, 0x54, 0x43, 0x48, 0x00, 0x4B, 0x90, 0x00, 0x01, 0x00, 0x45, 0x4F, 0x46,
+        ],
+    },
+    PatchEntry {
         id: "AR4J-r0-0628b6d6-dm0",
         title: "Debug menu enablement (AR4J-r0-0628b6d6-dm0)",
         description: "Makes a debug menu that retail code never requests reachable: mov r1, #1 -> mov r1, #0x0. 1 byte(s) at ROM offset(s) 0x4b94. Verified in DeSmuME: patched ROM reaches the menu handler, retail ROM on the same input does not.",
@@ -151,6 +164,19 @@ pub const PATCHES: &[PatchEntry] = &[
         ],
     },
     PatchEntry {
+        id: "BRZJ-r0-4f93b189-dm0",
+        title: "Debug menu enablement (BRZJ-r0-4f93b189-dm0)",
+        description: "Makes a debug menu that retail code never requests reachable: mov r0, #0x220 -> mov r0, #0x1. 2 byte(s) at ROM offset(s) 0x5348, 0x5349. Verified in DeSmuME: patched ROM reaches the menu handler, retail ROM on the same input does not.",
+        category: "debug-menu",
+        base_sha256: "4f93b18955d6ac66288c3221973e2eeac9c8500f3c46956356eb2ef4aa407f0d",
+        ips_sha256: "9f0ad41dc54a1287b55bacd8f4aaef8648f3782e82fe2fae8bdc26186b632636",
+        target_sha256: "b0da0a570d7b2fce129c980012f9b823782533988bf674bc4fe067b22954ca77",
+        tags: &["nds", "debug-menu", "skeptic-confirmed", "counterfactual-verified", "proof-predicate+divergence"],
+        ips_bytes: &[
+            0x50, 0x41, 0x54, 0x43, 0x48, 0x00, 0x53, 0x48, 0x00, 0x02, 0x01, 0x00, 0x45, 0x4F, 0x46,
+        ],
+    },
+    PatchEntry {
         id: "BYTE-r0-2fa7c6d9-dm0",
         title: "Debug menu enablement (BYTE-r0-2fa7c6d9-dm0)",
         description: "Makes a debug menu that retail code never requests reachable: movs r1, #0 -> mov r1, #0x1. 1 byte(s) at ROM offset(s) 0x60c6a. Verified in DeSmuME: patched ROM reaches the menu handler, retail ROM on the same input does not.",
@@ -174,6 +200,20 @@ pub const PATCHES: &[PatchEntry] = &[
         tags: &["nds", "debug-menu", "skeptic-confirmed", "counterfactual-verified", "proof-predicate+divergence"],
         ips_bytes: &[
             0x50, 0x41, 0x54, 0x43, 0x48, 0x02, 0xD4, 0x78, 0x00, 0x01, 0x01, 0x02, 0xD4, 0x7A, 0x00, 0x02,
+            0xA0, 0xE3, 0x45, 0x4F, 0x46,
+        ],
+    },
+    PatchEntry {
+        id: "CCYP-r0-fe7011ed-dm0",
+        title: "Debug menu enablement (CCYP-r0-fe7011ed-dm0)",
+        description: "Forces the guard of a debug menu that retail never enables: ldr r0, [r0, #0x14] -> mov r0, #0x1. 3 byte(s) at ROM offset(s) 0x2d530. Verified in DeSmuME: patched ROM reaches the menu handler, retail ROM on the same input does not.",
+        category: "debug-menu",
+        base_sha256: "fe7011ed1679d70e5688c724ddfdab0462da60c7d32be7133dfefa0c6cff468c",
+        ips_sha256: "ae849db6b6bb8f79ddc364b8494308b8e22502ff57eb5145ca4cec0d0ee1c066",
+        target_sha256: "53b3baf6de9c3f5215b2e9106905239fdd1828e358e42122335c4426302bea8f",
+        tags: &["nds", "debug-menu", "skeptic-confirmed", "counterfactual-verified", "proof-predicate+divergence"],
+        ips_bytes: &[
+            0x50, 0x41, 0x54, 0x43, 0x48, 0x02, 0xD5, 0x30, 0x00, 0x01, 0x01, 0x02, 0xD5, 0x32, 0x00, 0x02,
             0xA0, 0xE3, 0x45, 0x4F, 0x46,
         ],
     },
@@ -214,7 +254,7 @@ mod tests {
 
     #[test]
     fn test_patches_count() {
-        assert_eq!(PATCHES.len(), 12);
+        assert_eq!(PATCHES.len(), 15);
     }
 
     #[test]
