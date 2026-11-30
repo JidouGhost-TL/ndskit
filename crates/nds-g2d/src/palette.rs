@@ -57,7 +57,29 @@ pub struct PaletteData {
     pub odd_byte: Option<u8>,
 }
 
+/// A `fmt` word whose low half is a palette-using `GXTexFmt` and whose upper half is
+/// non-zero. Corpus-derived: one converter family writes `0x000A0004` into 16-color
+/// palettes. The runtime never validates the word: the SDK palette loader found in our
+/// decompiles compares the whole 32-bit `fmt` with `GX_TEXFMT_PLTT16` (stride 0x20,
+/// otherwise 0x200), and the game code that reads these palettes copies 16 colors from
+/// `pRawData` without testing `fmt`.
+/// Such a word is kept as [`TexFmt::Other`], so it writes back unchanged and its colors
+/// form one palette.
+pub(crate) fn fmt_upper_half_variant(v: u32) -> bool {
+    v >> 16 != 0
+        && !matches!(
+            TexFmt::from_u32(v & 0xFFFF),
+            TexFmt::None | TexFmt::Other(_)
+        )
+}
+
 impl PaletteData {
+    /// True when `fmt` is a known format with a non-zero upper half (see
+    /// [`fmt_upper_half_variant`]); [`PaletteData::format`] is then [`TexFmt::Other`].
+    pub fn fmt_upper_half(&self) -> bool {
+        matches!(self.format, TexFmt::Other(v) if fmt_upper_half_variant(v))
+    }
+
     /// A palette from colors with a standard header.
     pub fn new(format: TexFmt, extended: bool, colors: Vec<u16>) -> Self {
         Self {
@@ -132,10 +154,12 @@ impl PaletteData {
         need("PLTT", payload, PLTT_SHORT_HEADER)?;
         let format = TexFmt::from_u32(u32_at(payload, 0));
         if let TexFmt::Other(v) = format {
-            return Err(G2dError::Field {
-                what: "PLTT fmt",
-                value: v as u64,
-            });
+            if !fmt_upper_half_variant(v) {
+                return Err(G2dError::Field {
+                    what: "PLTT fmt",
+                    value: v as u64,
+                });
+            }
         }
         let extended = u32_at(payload, 4);
         if extended > 1 && !(slot_mask && extended & 0xFFFF <= 1) {

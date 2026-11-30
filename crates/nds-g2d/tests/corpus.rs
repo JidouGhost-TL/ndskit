@@ -147,6 +147,9 @@ impl Digest for PaletteSubject {
         if !p.gap.is_empty() {
             coverage.insert("palette:data-gap".into());
         }
+        if p.fmt_upper_half() {
+            coverage.insert("palette:fmt-upper-half".into());
+        }
         if p.short_header {
             coverage.insert("palette:short-header".into());
         }
