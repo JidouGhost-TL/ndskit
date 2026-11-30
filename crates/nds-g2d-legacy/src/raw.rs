@@ -98,17 +98,34 @@ pub struct RawCharacters {
     pub data: Vec<u8>,
     /// Stored after a `u32` byte count ([`strip_size_prefix`]).
     pub prefixed: bool,
+    /// A text-tool end marker after the characters ([`TEXT_TRAILERS`]), kept as stored;
+    /// empty for converter output.
+    pub trailer: Vec<u8>,
 }
 
+/// End markers found after whole characters (*corpus-derived*): a DOS end-of-file byte
+/// (`0x1A`) or a CR LF pair, as appended by a text-mode copy or edit of the converter
+/// output. ntexconv writes neither, and no module of the titles that ship such files
+/// opens them by name, so the bytes are kept verbatim and not drawn.
+pub const TEXT_TRAILERS: [&[u8]; 2] = [&[0x1A], b"\r\n"];
+
 impl RawCharacters {
-    /// Strict: a non-zero multiple of 32 bytes (one 4bpp character).
+    /// Strict: a non-zero multiple of 32 bytes (one 4bpp character), optionally followed
+    /// by one of the [`TEXT_TRAILERS`].
     pub fn parse(data: &[u8]) -> Result<Self> {
-        if data.is_empty() || !data.len().is_multiple_of(32) {
+        let trailer = TEXT_TRAILERS
+            .iter()
+            .find(|t| data.len() > t.len() && data.ends_with(t))
+            .filter(|t| (data.len() - t.len()).is_multiple_of(32))
+            .map_or(&[][..], |t| &t[..]);
+        let body = &data[..data.len() - trailer.len()];
+        if body.is_empty() || !body.len().is_multiple_of(32) {
             return Err(field("nbfc size", data.len() as u64));
         }
         Ok(Self {
-            data: data.to_vec(),
+            data: body.to_vec(),
             prefixed: false,
+            trailer: trailer.to_vec(),
         })
     }
 
@@ -122,7 +139,9 @@ impl RawCharacters {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        with_prefix(self.prefixed, self.data.clone())
+        let mut body = self.data.clone();
+        body.extend_from_slice(&self.trailer);
+        with_prefix(self.prefixed, body)
     }
 
     /// Characters at `bpp`.

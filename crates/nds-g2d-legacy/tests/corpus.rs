@@ -372,6 +372,13 @@ impl Digest for NbfSetSubject {
                 &mut coverage,
             )?,
         };
+        if set
+            .characters
+            .as_ref()
+            .is_some_and(|c| !c.trailer.is_empty())
+        {
+            coverage.insert("characters:text-trailer".into());
+        }
         let shape = match set.infer() {
             Ok(shape) => shape,
             // Texels too few for any 8x8 texture in the inferred format: the set
