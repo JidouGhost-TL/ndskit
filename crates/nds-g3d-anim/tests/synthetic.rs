@@ -328,6 +328,8 @@ fn joint() -> AnyAnim {
                 b: 0x1000,
             }],
             rot5: vec![],
+            packed3: vec![],
+            packed5: vec![],
         },
     ))
 }
@@ -393,4 +395,33 @@ fn rejects_bad_framing() {
     b[12] = 20; // headerSize
     assert!(AnyAnim::parse(&b).is_err());
     assert!(AnyAnim::parse(b"NCLR").is_err());
+}
+
+#[test]
+fn packed_rotations_match_the_axis_forms() {
+    use nds_g3d_anim::bca::{packed_euler_matrix, packed_pivot_matrix, sin_cos_index};
+    assert_eq!(sin_cos_index(0), (0, 4096));
+    assert_eq!(sin_cos_index(1024), (4096, 0));
+    assert_eq!(packed_euler_matrix(0), [4096, 0, 0, 0, 4096, 0, 0, 0, 4096]);
+    // x only: [1 0 0; 0 c s; 0 -s c]; quarter turn = angle index 1024 = field 256.
+    assert_eq!(
+        packed_euler_matrix(256),
+        [4096, 0, 0, 0, 0, 4096, 0, -4096, 0]
+    );
+    // y only: [c 0 -s; 0 1 0; s 0 c].
+    assert_eq!(
+        packed_euler_matrix(256 << 10),
+        [0, 0, -4096, 0, 4096, 0, 4096, 0, 0]
+    );
+    // z only: [c s 0; -s c 0; 0 0 1].
+    assert_eq!(
+        packed_euler_matrix(256 << 20),
+        [0, 4096, 0, -4096, 0, 0, 0, 0, 4096]
+    );
+    // Pivot 8, A = sin(index 1024) = 1, B = 0, negate the last A: rows (1 0 0), (0 -1 0), (0 0 1).
+    let w = 8 << 22 | 512 | 1 << 31;
+    assert_eq!(
+        packed_pivot_matrix(w),
+        [4096, 0, 0, 0, -4096, 0, 0, 0, 4096]
+    );
 }

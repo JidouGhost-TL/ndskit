@@ -98,6 +98,12 @@ impl Digest for AnimSubject {
         let set = match &parsed {
             AnyAnim::Joint(f) => {
                 for a in &f.anims {
+                    if !a.packed3.is_empty() {
+                        coverage.insert("rot:packed-pivot".into());
+                    }
+                    if !a.packed5.is_empty() {
+                        coverage.insert("rot:packed-euler".into());
+                    }
                     for bit in 0..32 {
                         if a.flag & (1 << bit) != 0 {
                             coverage.insert(format!("joint-flag:{bit}"));

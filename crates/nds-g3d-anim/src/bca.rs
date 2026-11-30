@@ -55,6 +55,67 @@ pub mod srt {
 
 /// `NNS_G3D_JNTANM_RIDX_PIVOT`.
 pub const RIDX_PIVOT: u16 = 0x8000;
+/// A RotIdx with this bit set indexes 4-byte packed rotations (corpus-derived; read by an
+/// application's own joint evaluator that replaces the runtime one): the low 14 bits are
+/// the index, bit 15 still selects the pivot table. The packed tables sit at `ofsRot3` /
+/// `ofsRot5` in place of the 6- and 10-byte tables. See [`packed_pivot_matrix`] and
+/// [`packed_euler_matrix`].
+pub const RIDX_PACKED: u16 = 0x4000;
+
+/// `(sin, cos)` in fx16 units for angle index `i` (0..4096, a full turn): the runtime's
+/// sine table, `floor(sin(2πi/4096) · 4096 + 0.5)` per entry.
+pub fn sin_cos_index(i: usize) -> (i32, i32) {
+    let a = 2.0 * core::f64::consts::PI * (i & 0xFFF) as f64 / 4096.0;
+    let q = |x: f64| libm::floor(x * 4096.0 + 0.5) as i32;
+    (q(libm::sin(a)), q(libm::cos(a)))
+}
+
+/// A packed pivot rotation word: bits 0–10 and 11–21 are angles (`index · 2` into the
+/// sine table) giving the two in-plane values A and B, bits 22–25 the pivot element,
+/// bit 27 its sign (±1), and bits 28–31 negate the four in-plane elements (A, B, B, A in
+/// the order rows-then-columns, as for the 6-byte pivot rotation).
+pub fn packed_pivot_matrix(w: u32) -> [i32; 9] {
+    let mut m = [0i32; 9];
+    let p = ((w >> 22) & 0xF) as usize;
+    if p > 8 {
+        return m;
+    }
+    m[p] = if w & 0x0800_0000 != 0 { -4096 } else { 4096 };
+    let a = sin_cos_index(((w & 0x7FF) as usize) << 1).0;
+    let b = sin_cos_index((((w >> 11) & 0x7FF) as usize) << 1).0;
+    let (r, c) = (p / 3, p % 3);
+    let rows: Vec<usize> = (0..3).filter(|&i| i != r).collect();
+    let cols: Vec<usize> = (0..3).filter(|&i| i != c).collect();
+    let neg = |v: i32, bit: u32| if w & bit != 0 { -v } else { v };
+    m[rows[0] * 3 + cols[0]] = neg(a, 1 << 28);
+    m[rows[0] * 3 + cols[1]] = neg(b, 1 << 29);
+    m[rows[1] * 3 + cols[0]] = neg(b, 1 << 30);
+    m[rows[1] * 3 + cols[1]] = neg(a, 1 << 31);
+    m
+}
+
+/// A packed Euler rotation word: three 10-bit angles x (bits 0–9), y (10–19) and z
+/// (20–29), each `index · 4` into the sine table; the matrix is `Rz · Ry · Rx` in the
+/// runtime's row-vector layout, with fx products shifted right by 12 in the order the
+/// evaluator computes them.
+pub fn packed_euler_matrix(w: u32) -> [i32; 9] {
+    let (sx, cx) = sin_cos_index(((w & 0x3FF) as usize) << 2);
+    let (sy, cy) = sin_cos_index((((w >> 10) & 0x3FF) as usize) << 2);
+    let (sz, cz) = sin_cos_index((((w >> 20) & 0x3FF) as usize) << 2);
+    let t = (sy * sx) >> 12;
+    let u = (sy * cx) >> 12;
+    [
+        (cy * cz) >> 12,
+        (cy * sz) >> 12,
+        -sy,
+        (t * cz - cx * sz) >> 12,
+        (t * sz + cx * cz) >> 12,
+        (sx * cy) >> 12,
+        (u * cz + sx * sz) >> 12,
+        (u * sz - sx * cz) >> 12,
+        (cy * cx) >> 12,
+    ]
+}
 
 /// A frame-format track's info word (`NNSG3dJntAnm[TRS]Info`): bits 31–30 step,
 /// bit 29 FX16ARRAY (translation/scale only), bits 28–16 LAST_INTERP.
@@ -308,6 +369,10 @@ pub struct JntAnm {
     pub rot3: Vec<Rot3>,
     /// `rot5` entries `0..=max referenced`.
     pub rot5: Vec<Rot5>,
+    /// Packed pivot rotations ([`RIDX_PACKED`] with [`RIDX_PIVOT`]) at `ofsRot3`.
+    pub packed3: Vec<u32>,
+    /// Packed Euler rotations ([`RIDX_PACKED`]) at `ofsRot5`.
+    pub packed5: Vec<u32>,
 }
 
 /// A `.nsbca` file.
@@ -325,6 +390,14 @@ pub struct Pose {
 impl JntAnm {
     /// Matrix for a RotIdx.
     pub fn rot_matrix(&self, ridx: u16) -> Option<[i32; 9]> {
+        if ridx & RIDX_PACKED != 0 {
+            let i = (ridx & 0x3FFF) as usize;
+            return if ridx & RIDX_PIVOT != 0 {
+                self.packed3.get(i).map(|&w| packed_pivot_matrix(w))
+            } else {
+                self.packed5.get(i).map(|&w| packed_euler_matrix(w))
+            };
+        }
         let i = (ridx & !RIDX_PIVOT) as usize;
         if ridx & RIDX_PIVOT != 0 {
             self.rot3.get(i).map(Rot3::matrix)
@@ -434,7 +507,7 @@ impl JntAnm {
                 })
             })
             .collect();
-        json!({
+        let mut doc = json!({
             "num_frame": self.num_frame,
             "num_node": self.tags.len(),
             "revision": self.header.revision,
@@ -443,7 +516,12 @@ impl JntAnm {
             "rot3_count": self.rot3.len(),
             "rot5_count": self.rot5.len(),
             "nodes": nodes,
-        })
+        });
+        if !self.packed3.is_empty() || !self.packed5.is_empty() {
+            doc["packed_rot3_count"] = json!(self.packed3.len());
+            doc["packed_rot5_count"] = json!(self.packed5.len());
+        }
+        doc
     }
 }
 
@@ -682,9 +760,18 @@ impl Codec for JntAnm {
             ofs_tag.push(o);
             tags.push(parse_tag(b, at + o as usize, at, num_frame, claims)?);
         }
-        let (mut n3, mut n5) = (0usize, 0usize);
+        let (mut n3, mut n5, mut p3, mut p5) = (0usize, 0usize, 0usize, 0usize);
         for t in &tags {
             for r in t.rot_indices() {
+                if r & RIDX_PACKED != 0 {
+                    let i = (r & 0x3FFF) as usize + 1;
+                    if r & RIDX_PIVOT != 0 {
+                        p3 = p3.max(i);
+                    } else {
+                        p5 = p5.max(i);
+                    }
+                    continue;
+                }
                 let i = (r & !RIDX_PIVOT) as usize + 1;
                 if r & RIDX_PIVOT != 0 {
                     n3 = n3.max(i);
@@ -693,7 +780,30 @@ impl Codec for JntAnm {
                 }
             }
         }
+        // Packed and unpacked rotations would share a table offset.
+        if (p3 > 0 && n3 > 0) || (p5 > 0 && n5 > 0) {
+            return Err(Error::Malformed(
+                "packed and 6/10-byte rotations share a table".into(),
+            ));
+        }
         let limit = b.data.len();
+        let words =
+            |o: u32, n: usize, what: &'static str, claims: &mut Claims| -> Result<Vec<u32>> {
+                let at0 = end_of(at, o as usize)?;
+                let raw = b.slice(at0, array_len(n, 4, limit, what)?)?;
+                claims.claim(at0, raw.len());
+                Ok(raw
+                    .chunks_exact(4)
+                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                    .collect())
+            };
+        let packed3 = words(ofs_rot3, p3, "packed rot3", claims)?;
+        if packed3.iter().any(|w| (w >> 22) & 0xF > 8) {
+            return Err(Error::Malformed(
+                "packed rot3 pivot element beyond 8".into(),
+            ));
+        }
+        let packed5 = words(ofs_rot5, p5, "packed rot5", claims)?;
         let r3 = end_of(at, ofs_rot3 as usize)?;
         let raw = b.slice(r3, array_len(n3, 6, limit, "rot3")?)?;
         claims.claim(r3, raw.len());
@@ -735,6 +845,8 @@ impl Codec for JntAnm {
             tags,
             rot3,
             rot5,
+            packed3,
+            packed5,
         })
     }
 
@@ -763,6 +875,12 @@ impl Codec for JntAnm {
             for (j, w) in r.0.iter().enumerate() {
                 c.u16(r5 + 10 * k + 2 * j, *w)?;
             }
+        }
+        for (k, w) in self.packed3.iter().enumerate() {
+            c.u32(r3 + 4 * k, *w)?;
+        }
+        for (k, w) in self.packed5.iter().enumerate() {
+            c.u32(r5 + 4 * k, *w)?;
         }
         Ok(())
     }
