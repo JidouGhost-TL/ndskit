@@ -193,8 +193,8 @@ pub fn sedl(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     };
     verify(&mut out, ctx, data, s.to_bytes().map_err(|e| e.to_string()));
     let tag = |t: &[u8; 4]| String::from_utf8_lossy(t).into_owned();
-    out.info =
-        json!({"id": s.id, "slots": s.slots.len(), "tracks": s.tracks.len(), "tail": s.tail.len()});
+    out.info = json!({"id": s.id, "slots": s.slots.len(), "tracks": s.tracks.len(), "tail": s.tail.len(),
+                      "chunk_list": s.chunks.is_some()});
     let tracks: Vec<_> = s.tracks.iter().map(|t| {
         json!({"chunks": t.chunks.iter().map(|c| json!({"tag": tag(&c.tag), "size": c.payload.len()})).collect::<Vec<_>>()})
     }).collect();
@@ -213,6 +213,17 @@ pub fn sedl(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
                 &mut out,
                 ex(o, &format!(".tracks/{n:03}_{k:02}_{tg}.bin")),
                 &c.payload,
+            );
+        }
+    }
+    if let Some(c) = &s.chunks {
+        for (k, x) in c.chunks.iter().enumerate().filter(|&(k, _)| k != c.seq) {
+            let tg = super::walk::safe_component(tag(&x.tag).trim());
+            file(
+                ctx,
+                &mut out,
+                ex(o, &format!(".chunks/{k:02}_{tg}.bin")),
+                &x.payload,
             );
         }
     }

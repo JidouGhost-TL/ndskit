@@ -499,6 +499,10 @@ impl Digest for SedlDigest {
         if !s.tail.is_empty() {
             coverage.insert("tail".into());
         }
+        let file_chunks = s.chunks.as_ref().map(|c| {
+            coverage.insert("layout:chunk-list".into());
+            json!({"seq": c.seq, "chunks": chunk_table(&c.chunks)})
+        });
         let roundtrip_ok = s.to_bytes().is_ok_and(|w| w == bytes);
         if !roundtrip_ok {
             coverage.insert("roundtrip:differs".into());
@@ -508,11 +512,12 @@ impl Digest for SedlDigest {
             .iter()
             .map(|t| json!({"header": hash_bytes(&t.header), "chunks": chunk_table(&t.chunks)}))
             .collect();
-        with_file_hash(
-            json!({"coverage": coverage, "id": s.id, "name": s.name(), "slots": s.slots,
-                   "tracks": tracks, "tail": s.tail.len(), "roundtrip_ok": roundtrip_ok}),
-            bytes,
-        )
+        let mut v = json!({"coverage": coverage, "id": s.id, "name": s.name(), "slots": s.slots,
+                   "tracks": tracks, "tail": s.tail.len(), "roundtrip_ok": roundtrip_ok});
+        if let Some(fc) = file_chunks {
+            v["file_chunks"] = fc;
+        }
+        with_file_hash(v, bytes)
     }
 }
 

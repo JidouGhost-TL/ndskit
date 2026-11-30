@@ -22,16 +22,23 @@
 //! ```
 //!
 //! - **`sedl`**: the loader keeps the slot count `u16 @ +0x30` and, when `u8 @ +0x35` is
-//!   not zero, walks file-level chunks from `+0x40` (`seq `, `mcrl`, `bnkl`, until
-//!   `eod `). With `+0x35 == 0` (every corpus file) `+0x40` holds `count` `u16` track
-//!   offsets (0 = empty slot); each track is a 0x30-byte header the player reads fields
-//!   of, then chunks from `track + 0x30` until `eoc `. In the corpus the table is padded
-//!   to 16 bytes, the tracks follow in table order and tile the file up to `file_size`.
+//!   not zero, walks file-level chunks from `+0x40` until `eod `, recording the payloads
+//!   of `seq `, `mcrl` and `bnkl` (same step rule). With `+0x35 == 0` (the table variant)
+//!   `+0x40` holds `count` `u16` track offsets (0 = empty slot); each track is a
+//!   0x30-byte header the player reads fields of, then chunks from `track + 0x30` until
+//!   `eoc `. In the corpus the table is padded to 16 bytes, the tracks follow in table
+//!   order and tile the file up to `file_size`. In the chunk-list variant the `seq `
+//!   payload holds exactly that table, offsets relative to the payload, its tracks
+//!   tiling the payload; `mcrl`/`bnkl` stay opaque.
 //!
 //! ```text
 //! 0x00 'sedl'  u32 0  u32 file_size  u16 0x0415  u16 id   0x10..0x40 header (count at 0x30)
+//! table variant (+0x35 == 0):
 //! 0x40 u16 offsets[count]  pad
 //!      per track: 0x30-byte header, chunks until 'eoc '
+//! chunk-list variant (+0x35 != 0):
+//! 0x40 chunks: 'seq ' (table + tracks as above, relative to the payload), 'mcrl',
+//!      'bnkl', ... until 'eod ' (size 0)
 //! ```
 //!
 //! Chunk padding is not zero in most corpus files, so each chunk keeps its pad bytes.
@@ -48,6 +55,8 @@ pub const SMDL: &[u8; 4] = b"smdl";
 pub const SEDL: &[u8; 4] = b"sedl";
 pub const VERSION: u16 = 0x0415;
 pub const EOC: &[u8; 4] = b"eoc ";
+pub const EOD: &[u8; 4] = b"eod ";
+pub const SEQ: &[u8; 4] = b"seq ";
 const HEADER: usize = 0x40;
 const SONG: usize = 0x40;
 const TRACK_HEADER: usize = 0x30;
@@ -55,11 +64,17 @@ const MAX_CHUNKS: usize = 4096;
 const MAX_SLOTS: usize = 4096;
 
 /// Chunks from `o` until `eoc ` (inclusive) within `d[..lim]`; returns them and the end.
-fn read_chunks(
+fn read_chunks(d: &[u8], o: usize, lim: usize, what: &str) -> Result<(Vec<Chunk>, Chunk, usize)> {
+    read_chunks_until(d, o, lim, what, EOC)
+}
+
+/// Chunks from `o` until the empty `stop` chunk (inclusive) within `d[..lim]`.
+fn read_chunks_until(
     d: &[u8],
     mut o: usize,
     lim: usize,
     what: &str,
+    stop: &[u8; 4],
 ) -> Result<(Vec<Chunk>, Chunk, usize)> {
     let mut chunks = Vec::new();
     loop {
@@ -91,9 +106,9 @@ fn read_chunks(
             payload: d[o + 16..pay_end].to_vec(),
             pad: d[pay_end..next].to_vec(),
         };
-        if &tag == EOC {
+        if &tag == stop {
             if size != 0 {
-                return err(format!("{what}: 'eoc ' chunk is not empty"));
+                return err(format!("{what}: end chunk is not empty"));
             }
             return Ok((chunks, c, next));
         }
@@ -241,7 +256,21 @@ pub struct Track {
     pub end: Chunk,
 }
 
-/// An `sedl` sound-effect sequence file (offset-table variant).
+/// The file-level chunks of the chunk-list `sedl` variant (`u8 @ +0x35` set).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SedlChunks {
+    /// The chunks before `eod `, in file order. The `seq ` chunk (at [`Self::seq`]) keeps
+    /// its header fields and padding here, but its payload is held as the file's
+    /// `slots`/`gap`/`tracks` and is empty in this list.
+    pub chunks: Vec<Chunk>,
+    /// Index of the `seq ` chunk in [`Self::chunks`].
+    pub seq: usize,
+    /// The closing `eod ` chunk.
+    pub end: Chunk,
+}
+
+/// An `sedl` sound-effect sequence file: the offset-table variant, or the chunk-list
+/// variant whose `seq ` chunk carries the same table ([`Sedl::chunks`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sedl {
     pub reserved: u32,
@@ -254,8 +283,63 @@ pub struct Sedl {
     pub gap: Vec<u8>,
     /// The tracks, in table order.
     pub tracks: Vec<Track>,
+    /// The chunk-list variant's file-level chunks; `None` for the table variant.
+    pub chunks: Option<SedlChunks>,
     /// Bytes after `file_size`.
     pub tail: Vec<u8>,
+}
+
+/// The offset table at `d[base..]` (offsets relative to the start of `d`) and its
+/// tracks, which must tile `d[..end]`. Returns `(slots, gap, tracks)`.
+#[allow(clippy::type_complexity)]
+fn read_table(
+    d: &[u8],
+    base: usize,
+    n: usize,
+    end: usize,
+) -> Result<(Vec<bool>, Vec<u8>, Vec<Track>)> {
+    if n == 0 || n > MAX_SLOTS {
+        return err(format!("sedl: slot count {n}"));
+    }
+    let tab_end = base + 2 * n;
+    if tab_end > end {
+        return err("sedl: offset table past the end");
+    }
+    let offs: Vec<usize> = (0..n)
+        .map(|k| u16le(d, base + 2 * k).map(usize::from))
+        .collect::<Result<_>>()?;
+    let live: Vec<usize> = offs.iter().copied().filter(|&o| o != 0).collect();
+    let Some(&first) = live.first() else {
+        return err("sedl: no tracks");
+    };
+    if first < tab_end {
+        return err("sedl: first track inside the offset table");
+    }
+    let mut tracks = Vec::with_capacity(live.len());
+    let mut pos = first;
+    for &o in &live {
+        if o != pos {
+            return err("sedl: tracks are not contiguous in table order");
+        }
+        if o + TRACK_HEADER > end {
+            return err("sedl: track header past the end");
+        }
+        let (chunks, cend, next) = read_chunks(d, o + TRACK_HEADER, end, "sedl")?;
+        tracks.push(Track {
+            header: d[o..o + TRACK_HEADER].to_vec(),
+            chunks,
+            end: cend,
+        });
+        pos = next;
+    }
+    if pos != end {
+        return err("sedl: tracks do not end at the table's end");
+    }
+    Ok((
+        offs.iter().map(|&o| o != 0).collect(),
+        d[tab_end..first].to_vec(),
+        tracks,
+    ))
 }
 
 impl Sedl {
@@ -268,77 +352,61 @@ impl Sedl {
             return err("not an sedl file");
         }
         let size = check_header(d, SEDL, "sedl")?;
-        if d[0x35] != 0 {
-            return err("sedl: chunk-list variant (+0x35 set) not supported");
-        }
         let n = u16le(d, 0x30)? as usize;
-        if n == 0 || n > MAX_SLOTS {
-            return err(format!("sedl: slot count {n}"));
-        }
-        let tab_end = HEADER + 2 * n;
-        if tab_end > size {
-            return err("sedl: offset table past the end");
-        }
-        let offs: Vec<usize> = (0..n)
-            .map(|k| u16le(d, HEADER + 2 * k).map(usize::from))
-            .collect::<Result<_>>()?;
-        let live: Vec<usize> = offs.iter().copied().filter(|&o| o != 0).collect();
-        let Some(&first) = live.first() else {
-            return err("sedl: no tracks");
+        let (slots, gap, tracks, chunks) = if d[0x35] == 0 {
+            let (slots, gap, tracks) = read_table(d, HEADER, n, size)?;
+            (slots, gap, tracks, None)
+        } else {
+            let (mut list, end, next) = read_chunks_until(d, HEADER, size, "sedl", EOD)?;
+            if next != size {
+                return err("sedl: 'eod ' does not end at the file size");
+            }
+            let mut seqs = list
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| &c.tag == SEQ)
+                .map(|(k, _)| k);
+            let (Some(seq), None) = (seqs.next(), seqs.next()) else {
+                return err("sedl: chunk list needs exactly one 'seq ' chunk");
+            };
+            let payload = core::mem::take(&mut list[seq].payload);
+            let (slots, gap, tracks) = read_table(&payload, 0, n, payload.len())?;
+            (
+                slots,
+                gap,
+                tracks,
+                Some(SedlChunks {
+                    chunks: list,
+                    seq,
+                    end,
+                }),
+            )
         };
-        if first < tab_end {
-            return err("sedl: first track inside the offset table");
-        }
-        let mut tracks = Vec::with_capacity(live.len());
-        let mut pos = first;
-        for &o in &live {
-            if o != pos {
-                return err("sedl: tracks are not contiguous in table order");
-            }
-            if o + TRACK_HEADER > size {
-                return err("sedl: track header past the end");
-            }
-            let (chunks, end, next) = read_chunks(d, o + TRACK_HEADER, size, "sedl")?;
-            tracks.push(Track {
-                header: d[o..o + TRACK_HEADER].to_vec(),
-                chunks,
-                end,
-            });
-            pos = next;
-        }
-        if pos != size {
-            return err("sedl: tracks do not end at the file size");
-        }
         Ok(Self {
             reserved: u32le(d, 4)?,
             id: u16le(d, 0xE)?,
             header: d[0x10..HEADER].to_vec(),
-            slots: offs.iter().map(|&o| o != 0).collect(),
-            gap: d[tab_end..first].to_vec(),
+            slots,
+            gap,
             tracks,
+            chunks,
             tail: d[size..].to_vec(),
         })
     }
 
-    pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        if self.header.len() != HEADER - 0x10 || self.header[0x25] != 0 {
-            return err("sedl: header block must be 0x30 bytes of the table variant");
-        }
-        if self.slots.len()
-            != usize::from(u16::from_le_bytes([self.header[0x20], self.header[0x21]]))
-            || self.slots.iter().filter(|&&s| s).count() != self.tracks.len()
-        {
-            return err("sedl: slot table does not match the header count and the tracks");
-        }
+    /// The offset table and tracks as stored at `base` of their buffer (offsets relative
+    /// to the buffer start).
+    fn table_bytes(&self, base: usize) -> Result<Vec<u8>> {
         let mut body = Vec::new();
         let mut offs = Vec::with_capacity(self.tracks.len());
-        let base = HEADER + 2 * self.slots.len() + self.gap.len();
+        let start = base + 2 * self.slots.len() + self.gap.len();
         for t in &self.tracks {
             if t.header.len() != TRACK_HEADER {
                 return err("sedl: track header must be 0x30 bytes");
             }
+            let o = start + body.len();
             offs.push(
-                u16::try_from(base + body.len())
+                u16::try_from(o)
                     .map_err(|_| ArchiveError("sedl: track offset over 0xFFFF".into()))?,
             );
             body.extend_from_slice(&t.header);
@@ -349,7 +417,6 @@ impl Sedl {
             )?;
         }
         let mut out = Vec::new();
-        write_header(&mut out, SEDL, self.reserved, self.id, &self.header);
         let mut it = offs.into_iter();
         for &s in &self.slots {
             let o = if s { it.next().unwrap_or(0) } else { 0 };
@@ -357,6 +424,40 @@ impl Sedl {
         }
         out.extend_from_slice(&self.gap);
         out.extend_from_slice(&body);
+        Ok(out)
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        if self.header.len() != HEADER - 0x10 || (self.header[0x25] != 0) != self.chunks.is_some() {
+            return err("sedl: header block must be 0x30 bytes with the mode byte of its variant");
+        }
+        if self.slots.len()
+            != usize::from(u16::from_le_bytes([self.header[0x20], self.header[0x21]]))
+            || self.slots.iter().filter(|&&s| s).count() != self.tracks.len()
+        {
+            return err("sedl: slot table does not match the header count and the tracks");
+        }
+        let mut out = Vec::new();
+        write_header(&mut out, SEDL, self.reserved, self.id, &self.header);
+        match &self.chunks {
+            None => out.extend_from_slice(&self.table_bytes(HEADER)?),
+            Some(c) => {
+                if c.chunks
+                    .get(c.seq)
+                    .is_none_or(|x| &x.tag != SEQ || !x.payload.is_empty())
+                {
+                    return err("sedl: chunk list 'seq ' index is not an empty 'seq ' chunk");
+                }
+                let mut seq = c.chunks[c.seq].clone();
+                seq.payload = self.table_bytes(0)?;
+                let list = c
+                    .chunks
+                    .iter()
+                    .enumerate()
+                    .map(|(k, x)| if k == c.seq { &seq } else { x });
+                write_chunks(&mut out, list.chain(core::iter::once(&c.end)), "sedl")?;
+            }
+        }
         let n = out.len() as u32;
         out[8..12].copy_from_slice(&n.to_le_bytes());
         out.extend_from_slice(&self.tail);
@@ -422,8 +523,22 @@ mod tests {
             slots: vec![true, false, true],
             gap: vec![0; 10],
             tracks: vec![track(1), track(2)],
+            chunks: None,
             tail: b"swdl".to_vec(),
         }
+    }
+
+    fn sedl_chunks() -> Sedl {
+        let mut s = sedl();
+        s.header[0x25] = 1;
+        s.gap = vec![0; 2];
+        s.tail.clear();
+        s.chunks = Some(SedlChunks {
+            chunks: vec![chunk(SEQ, Vec::new(), 0), chunk(b"mcrl", vec![7; 5], 0x11)],
+            seq: 0,
+            end: chunk(EOD, Vec::new(), 0),
+        });
+        s
     }
 
     #[test]
@@ -438,6 +553,11 @@ mod tests {
         assert_eq!(s, sedl());
         assert_eq!(s.to_bytes().unwrap(), d);
         assert_eq!(s.name(), "A.SED");
+        let d = sedl_chunks().to_bytes().unwrap();
+        assert_eq!(&d[0x40..0x44], SEQ);
+        let s = Sedl::parse(&d).unwrap();
+        assert_eq!(s, sedl_chunks());
+        assert_eq!(s.to_bytes().unwrap(), d);
     }
 
     #[test]
