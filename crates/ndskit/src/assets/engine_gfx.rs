@@ -33,7 +33,8 @@ pub fn claims(sig: &str, data: &[u8]) -> bool {
         "PIFF" => true,
         "NGR1" => Ngr1::parse(data).is_ok(),
         "FNT1" => Fnt1::parse(data).is_ok(),
-        "DST1" => Dst1::probe(data),
+        // Every DST1-magic object: a version word no loader accepts is a decode error.
+        "DST1" => data.starts_with(b"DST1"),
         "NFID" => Nfid::probe(data),
         "RCSP" => Rcsp::parse(data).is_ok(),
         "FLAP" => Flap::parse(data).is_ok(),
@@ -121,7 +122,8 @@ fn dst1(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     };
     verify(&mut out, ctx, data, f.to_bytes().map_err(|e| e.to_string()));
     out.info = json!({"format": ndskit::engine_gfx::texel::gx_name(f.format as u8), "width": f.width,
-                      "height": f.height, "colors": f.colors()});
+                      "height": f.height, "colors": f.colors(),
+                      "layout": format!("{:?}", f.layout).to_lowercase()});
     match f.to_image() {
         Ok(img) => png(ctx, &mut out, ex(&ctx.objs[i], ".png"), &img),
         Err(e) => out.errors.push(format!("DST1: {e}")),

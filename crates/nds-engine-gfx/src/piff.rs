@@ -308,7 +308,7 @@ impl Piff {
     }
 
     /// Load: every section's bytes (decompressed and filtered), each the size the
-    /// section table gives.
+    /// section table gives (zero-extended when its chunk is shorter).
     pub fn load(&self) -> Result<Loaded> {
         let secs = self.sections();
         let mut data = Vec::with_capacity(secs.len());
@@ -339,10 +339,14 @@ impl Piff {
                 Chunk::Sections(_) => {}
             }
         }
-        for (k, (d, s)) in data.iter().zip(secs).enumerate() {
-            if d.len() != s.size as usize {
+        // The reader allocates (or takes from a slot) `size` bytes per section and reads
+        // each data chunk's own length into it, so a chunk may be shorter than its
+        // section; the rest is not written by the file and reads as zero here.
+        for (k, (d, s)) in data.iter_mut().zip(secs).enumerate() {
+            if d.len() > s.size as usize {
                 return Err(field("section size", k as u32));
             }
+            d.resize(s.size as usize, 0);
         }
         let (seed, symbols) = glob.unwrap_or_default();
         Ok(Loaded {
@@ -550,7 +554,8 @@ impl Loaded {
     }
 
     /// The `TexturePool`: `u32 count`, entries `{u16, u16 name index, texture*, palette*}`;
-    /// texture `{u8 format, u8 log2 w, u8 log2 h, u8 flags, data*, u16 size/32, u16}`,
+    /// texture `{u8 format, u8 log2 w, u8 log2 h, u8 flags, data*, u16 size (32- or 16-byte
+    /// units, by engine version), u16}`,
     /// palette `{u8, u8, u16, colors*, u16 size/32, u16 bytes}`.
     pub fn textures(&self) -> Result<Vec<Texture>> {
         let Some((sec, off)) = self.symbol(b"TexturePool") else {
@@ -572,10 +577,15 @@ impl Loaded {
             };
             let td = self.bytes(t, 12).ok_or_else(bad)?;
             let (format, ls, lt, flags) = (td[0], td[1], td[2], td[3]);
-            let size = u16::from_le_bytes([td[8], td[9]]) as usize * 32;
-            if gx_bits(format).is_none() || ls > 10 || lt > 10 {
+            let Some(bits) = gx_bits(format).filter(|_| ls <= 10 && lt <= 10) else {
                 return Err(field("texture format", format));
-            }
+            };
+            // The texture binder writes bytes 0..3 straight into the GX texture image
+            // parameter (format, log2 width - 3, log2 height - 3), so the hardware reads
+            // `w * h * bits / 8` texel bytes. The u16 at +8 is the size in 32-byte units
+            // in some versions of the engine and in 16-byte units in others, so it is
+            // not used here.
+            let size = (1usize << ls) * (1usize << lt) * bits / 8;
             let texels = self
                 .ptr(t.0, t.1 + 4)
                 .and_then(|p| self.bytes(p, size))

@@ -521,6 +521,17 @@ impl Digest for PiffSubject {
                 }
             ));
         }
+        let bodies = f.chunks.iter().filter_map(|c| match c {
+            Chunk::Body(b) => Some(Some(b.len())),
+            Chunk::Packed { .. } => Some(None),
+            _ => None,
+        });
+        if bodies
+            .zip(f.sections())
+            .any(|(n, s)| n.is_some_and(|n| n < s.size as usize))
+        {
+            coverage.insert("section:body-shorter".into());
+        }
         let l = f.load().map_err(|e| malformed("load", e))?;
         let textures = l.textures().map_err(|e| malformed("textures", e))?;
         let mut tex = Vec::new();
@@ -732,6 +743,9 @@ impl Digest for Dst1Subject {
         let roundtrip_ok = roundtrip(bytes, &written, &mut coverage);
         coverage.insert(format!("format:{}", gx_name(f.format as u8)));
         coverage.insert(format!("flags:{}", f.flags));
+        if f.layout != nds_engine_gfx::dst1::Layout::Flags {
+            coverage.insert(format!("layout:{:?}", f.layout).to_lowercase());
+        }
         let img = f.to_image().map_err(|e| malformed("render", e))?;
         with_file_hash(
             json!({
