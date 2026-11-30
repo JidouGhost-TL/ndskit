@@ -93,6 +93,11 @@ impl Digest for NcSubject {
         if f.link().is_some_and(|l| l.padding.is_empty()) {
             coverage.insert("link:unterminated".into());
         }
+        if f.link()
+            .is_some_and(|l| l.text.is_empty() && l.padding.is_empty())
+        {
+            coverage.insert("link:empty".into());
+        }
         if !f.frame.header_extension.is_empty() {
             coverage.insert("framing:header-extension".into());
         }
