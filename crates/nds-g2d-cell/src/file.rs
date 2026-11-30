@@ -106,7 +106,8 @@ impl<B: Bank> G2dFile<B> {
                 value: u32::from_le_bytes(f.header.signature.as_stored()),
             });
         }
-        let early = f.header.version == crate::EARLY_VERSION && !options.is_strict();
+        let early = matches!(f.header.version, crate::EARLY_VERSION | crate::ALT_VERSION)
+            && !options.is_strict();
         if f.header.version >> 8 != 1 && !early {
             return Err(Error::Invalid {
                 what: "major version",

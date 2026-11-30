@@ -160,7 +160,8 @@ pub fn parse_nenr(data: &[u8]) -> Result<Nenr> {
 /// converter's bank quirks) or a `fileSize` that leaves the block headers out, the zero
 /// and swapped byte-order marks, declared trailing blocks that are absent, and unset
 /// sizes (a one-block file whose `fileSize` and block `size` were never filled in). Any
-/// relaxed parse also accepts `version` 0x0001 ([`EARLY_VERSION`]). Each variant is kept
+/// relaxed parse also accepts `version` 0x0001 ([`EARLY_VERSION`]) and 0x1100
+/// ([`ALT_VERSION`]). Each variant is kept
 /// in the model and written back exactly.
 pub fn lenient_options() -> ParseOptions {
     ParseOptions::strict()
@@ -175,6 +176,12 @@ pub fn lenient_options() -> ParseOptions {
 /// (corpus-derived; BinaryFormat documents only 1.0, `0x0100`). Accepted only by a
 /// relaxed parse ([`lenient_options`]) and kept verbatim.
 pub const EARLY_VERSION: u16 = 0x0001;
+
+/// `version` 0x1100, stored by one converter family whose blocks follow the 1.0 layout
+/// (corpus-derived). The runtime cell-bank loader in our decompiles finds the bank by
+/// walking `dataBlocks` from `headerSize` and never reads `version`. Accepted only by a
+/// relaxed parse ([`lenient_options`]) and kept verbatim.
+pub const ALT_VERSION: u16 = 0x1100;
 
 /// [`parse_ncer`] with opt-in framing relaxations (see [`G2dFile::parse_with`]).
 pub fn parse_ncer_with(data: &[u8], options: &ParseOptions) -> Result<Ncer> {
