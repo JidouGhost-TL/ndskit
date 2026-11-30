@@ -13,7 +13,7 @@
 //!   member, byte-identical write, and a grown-member rebuild.
 //! - `engine-rev`: `.REV` chunk files; `engine-soundlist`: sound bind lists; `engine-smdl`,
 //!   `engine-sedl`: sequence files; `engine-cellref`: CELL files; `engine-bnxl`: layout
-//!   tables (see the digests below).
+//!   tables; `engine-link`: LINK block archives (see the digests below).
 //!
 //! Skips unless `FORMATKIT_CORPUS_DIR` is set; run through `tools/run-corpus-safe.sh`.
 
@@ -595,4 +595,36 @@ impl Digest for BnxlDigest {
 #[test]
 fn engine_bnxl() {
     formatkit_corpus_test::run_dir("engine-bnxl", &BnxlDigest);
+}
+
+/// `engine-link`: one `LINK` block archive per sample: block size, table, members
+/// (index, size, hash, signature) and byte-identical write.
+struct LinkDigest;
+
+impl Digest for LinkDigest {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        use nds_engine_archive::link::Link;
+        let a = Link::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        coverage.insert(format!("block-size:{:#x}", a.block_size));
+        if a.entries.iter().any(|e| e.size == 0) {
+            coverage.insert("member:empty-slot".into());
+        }
+        let members = members_json_plain(&a.members(), &mut coverage);
+        let roundtrip_ok = a.to_bytes() == bytes;
+        if !roundtrip_ok {
+            coverage.insert("roundtrip:differs".into());
+        }
+        with_file_hash(
+            json!({"coverage": coverage, "block_size": a.block_size, "reserved": a.reserved,
+                   "entries": a.entries.iter().map(|e| [e.block, e.size]).collect::<Vec<_>>(),
+                   "members": members, "roundtrip_ok": roundtrip_ok}),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn engine_link() {
+    formatkit_corpus_test::run_dir("engine-link", &LinkDigest);
 }

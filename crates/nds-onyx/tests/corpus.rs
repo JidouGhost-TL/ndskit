@@ -127,7 +127,7 @@ impl Digest for ObjectSubject {
             Object::Mesh(m) => {
                 cov.insert(format!("parts:{}", m.parts.len().min(4)));
                 if m.parts.iter().any(|p| match &p.texture {
-                    PartTexture::Object(n) => n.is_null(),
+                    PartTexture::Object(n) | PartTexture::Texel(n) => n.is_null(),
                     PartTexture::Inline { texel, .. } => texel.is_null(),
                 }) {
                     cov.insert("texture:null".into());

@@ -25,6 +25,16 @@ pub const FORMATS: &[FormatEntry] = &[
         notes: "Engine KAPH pack of NITRO-System 3D files, in its sized and indexed slot layouts: members replaced and repacked, and packs built fresh from a slot/member list.",
     },
     FormatEntry {
+        id: "archive.link",
+        category: Category::Archive,
+        crate_name: "nds-engine-archive",
+        capabilities: caps::PR,
+        tier: 2,
+        signatures: &["LINK"],
+        corpus_keys: &["engine-link"],
+        notes: "Engine LINK block archive: a block size and a block/size row per member, members read from their block; parsed and rewritten exactly, members exposed for decoding.",
+    },
+    FormatEntry {
         id: "archive.xapa",
         category: Category::Archive,
         crate_name: "nds-engine-archive",

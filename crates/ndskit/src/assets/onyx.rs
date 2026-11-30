@@ -21,6 +21,21 @@ pub fn is_object(data: &[u8]) -> bool {
     Object::parse(data).is_ok()
 }
 
+/// A blob-first object (`TTLP`, `ITLP`, `LXET`, `MOEG`) whose leading `u32` length runs
+/// past the end of the file: the engine's object, truncated (its reader would read past
+/// the end), so it is decoded as a failure instead of left unsupported.
+pub fn is_truncated_object(data: &[u8]) -> bool {
+    let blob_first = [
+        onyx::PALETTE,
+        onyx::PALETTE_INDEX,
+        onyx::TEXELS,
+        onyx::GEOMETRY,
+    ];
+    data.len() >= 8
+        && blob_first.iter().any(|s| data.starts_with(s))
+        && u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize > data.len() - 8
+}
+
 type PathIndex = Arc<HashMap<String, usize>>;
 
 /// Lower-cased path → object index, built once per title (keyed by the object table's
@@ -111,12 +126,27 @@ fn mesh_part(
     ctx: &Ctx,
     n: usize,
     p: &onyx::MeshPart,
+    embedded: Option<&Vec<u8>>,
     notes: &mut Vec<Value>,
 ) -> Option<gltf::Part> {
-    let Some((gj, Object::Geometry(g))) = resolve(ctx, &p.geometry) else {
-        notes
-            .push(json!({"part": n, "error": format!("geometry {} not found", p.geometry.text())}));
-        return None;
+    // Geometry stored in the mesh file (the later layouts) or named by ROM path.
+    let inline = p.display_list.as_ref().or(embedded);
+    let (gj, g) = match inline {
+        Some(d) => (
+            None,
+            onyx::Geometry {
+                display_list: d.clone(),
+            },
+        ),
+        None => match resolve(ctx, &p.geometry) {
+            Some((gj, Object::Geometry(g))) => (Some(gj), g),
+            _ => {
+                notes.push(
+                    json!({"part": n, "error": format!("geometry {} not found", p.geometry.text())}),
+                );
+                return None;
+            }
+        },
     };
     let commands = match g.commands() {
         Ok(c) => c,
@@ -143,8 +173,20 @@ fn mesh_part(
                 (None, Value::Null, p.param)
             }
         },
+        // The texels object names its palette (the later layout).
+        PartTexture::Texel(t) => {
+            let palette = match resolve(ctx, t) {
+                Some((_, Object::Texels(x))) => x.palette.unwrap_or_default(),
+                _ => onyx::Name::default(),
+            };
+            (
+                Some(texture_image(ctx, t, &palette, p.param)),
+                Value::Null,
+                p.param,
+            )
+        }
     };
-    let mut note = json!({"part": n, "geometry": path_of(ctx, Some(gj)), "texture": texture_path});
+    let mut note = json!({"part": n, "geometry": path_of(ctx, gj), "texture": texture_path});
     let mut bound = None;
     if let Some(t) = tex {
         note["texels"] = t.pairing;
@@ -193,12 +235,17 @@ pub fn object(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
         }
         Object::Texels(t) => {
             // Direct-color texels render as they are; the others get a grey ramp here
-            // (their textures render with the real palette).
+            // (their textures render with the real palette), unless the texels name
+            // their palette themselves (the later layout).
             let idx = t.index.as_ref().and_then(|n| match resolve(ctx, n) {
                 Some((_, Object::PaletteIndex(p))) => Some(p.data),
                 _ => None,
             });
-            match render::decode(t, None, idx.as_deref(), 0) {
+            let pal = t.palette.as_ref().and_then(|n| match resolve(ctx, n) {
+                Some((_, Object::Palette(p))) => Some(p.data),
+                _ => None,
+            });
+            match render::decode(t, pal.as_deref(), idx.as_deref(), 0) {
                 Ok(d) => png(ctx, &mut out, ex(o, ".png"), &d.image),
                 Err(e) => out.errors.push(format!("decode: {e}")),
             }
@@ -235,7 +282,7 @@ pub fn object(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
                 .parts
                 .iter()
                 .enumerate()
-                .filter_map(|(n, p)| mesh_part(ctx, n, p, &mut notes))
+                .filter_map(|(n, p)| mesh_part(ctx, n, p, m.embedded.get(n), &mut notes))
                 .collect();
             out.pairing = json!({"how": "name", "parts": notes});
             if parts.is_empty() {

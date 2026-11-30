@@ -3,7 +3,8 @@
 //! (encoding detected, exported as UTF-8 with the lossless escaped form).
 
 use ndskit::text::{
-    self, bmg, detect, export, fixrec, gnal, mesgtab, offtab::OffsetTable, strl, Codec, TagStyle, TextEncoding,
+    self, bmg, detect, export, fixrec, gnal, mesgtab, offtab::OffsetTable, strl, Codec, TagStyle,
+    TextEncoding,
 };
 use serde_json::json;
 

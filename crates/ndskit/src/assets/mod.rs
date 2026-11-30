@@ -306,7 +306,7 @@ pub fn run(rom_path: &str, out_dir: &str, opts: &Opts) -> Result<crate::Report, 
         std::fs::File::create(out.join("assets.jsonl.part")).map_err(|e| e.to_string())?,
     );
     let container_sigs = [
-        "NARC", "SDAT", "CONCAT", "TBND", "ARCH", "KAPH", "XapA", "RLE!",
+        "NARC", "SDAT", "CONCAT", "TBND", "ARCH", "KAPH", "XapA", "LINK", "RLE!",
     ];
     for (i, (o, r)) in objs.iter().zip(results).enumerate() {
         let r = r.unwrap_or_default();

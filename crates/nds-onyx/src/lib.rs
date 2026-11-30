@@ -18,10 +18,10 @@
 //! |------|--------|--------|
 //! | `TTLP` | [`Palette`] | `u32 n`, `n` bytes of BGR555 colors, [`u16`] (later layout) |
 //! | `ITLP` | [`PaletteIndex`] | `u32 n`, `n` bytes of 4×4 palette-index data |
-//! | `LXET` | [`Texels`] | texel bytes (two layouts), `u32 format`, `u16 width`, `u16 height`, palette-index name (4×4, later layout) |
+//! | `LXET` | [`Texels`] | texel bytes (two layouts), `u32 format`, `u16 width`, `u16 height`, palette-index name (4×4, later layout) or palette name (other formats, later layout) |
 //! | `TXET` | [`Texture`] | texel name, palette name, [third name], `u32` TEXIMAGE_PARAM flags |
 //! | `MOEG` | [`Geometry`] | `u32 n`, `n` bytes of geometry-engine display list |
-//! | `HSEM` | [`Mesh`] | part count (`u8` or `u32`), per part: geometry name, texture (one or two names), `u32` flags, four `u16` colors, a further name |
+//! | `HSEM` | [`Mesh`] | part count (`u8` or `u32`), per part: geometry (a name, or in a later layout a `u32` mode then a key or inline geometry), texture (a texture object, a texel and a palette name, or a texel name alone), `u32` flags, four `u16` colors, a further name |
 //!
 //! [`sprite`] reads the 2D objects through the same stream: `JBOA` sprite animations
 //! ([`sprite::Aobj`]), `SLBT` tile banks ([`sprite::Tbls`]) and `" PMB"` bitmaps
@@ -253,6 +253,9 @@ pub struct Palette {
     /// A `u16` that the later layout reads after the colors (its reader registers the
     /// palette in a global table when the value is nonzero).
     pub extra: Option<u16>,
+    /// Bytes after the colors that the reader never consumes (its version reads the
+    /// colors alone and stops); kept as stored. Empty in the other layouts.
+    pub unread: Vec<u8>,
 }
 
 impl Palette {
@@ -300,6 +303,9 @@ pub struct Texels {
     pub height: u16,
     /// For 4×4-compressed texels, the `ITLP` palette-index object (later layout).
     pub index: Option<Name>,
+    /// For the other formats, the `TTLP` palette object (null for direct color) that a
+    /// later layout names after the size; meshes of that version name only the texels.
+    pub palette: Option<Name>,
 }
 
 impl Texels {
@@ -388,13 +394,31 @@ pub enum MeshLayout {
     Inline,
     /// `u32` part count; each part names a `TXET` texture object.
     Referenced,
+    /// `u8` part count; each part names only its texels, whose object names the palette
+    /// ([`Texels::palette`]).
+    TexelNamed,
+    /// `u8` part count, `u32` mode 0: each part keys its geometry by a `u32`
+    /// ([`MeshPart::geometry_key`]), then names texels and palette; the geometry objects
+    /// may follow the parts ([`Mesh::embedded`]).
+    Keyed,
+    /// `u8` part count, `u32` mode 1: each part carries its geometry inline
+    /// ([`MeshPart::display_list`]), then names texels and palette.
+    Embedded,
 }
+
+/// The word the keyed and embedded layouts store after each inline geometry.
+pub const GEOMETRY_END: u32 = 0x8585_8581;
 
 /// A part's texture binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartTexture {
-    Inline { texel: Name, palette: Name },
+    Inline {
+        texel: Name,
+        palette: Name,
+    },
     Object(Name),
+    /// The `LXET` object alone ([`MeshLayout::TexelNamed`]).
+    Texel(Name),
 }
 
 /// One `HSEM` part: a geometry drawn with one material.
@@ -411,6 +435,10 @@ pub struct MeshPart {
     pub colors: [u16; 4],
     /// A further name the reader resolves after the colors.
     pub extra: Name,
+    /// [`MeshLayout::Keyed`]: the geometry's key (the name is then null).
+    pub geometry_key: Option<u32>,
+    /// [`MeshLayout::Embedded`]: the part's `MOEG` display list, stored inline.
+    pub display_list: Option<Vec<u8>>,
 }
 
 /// `HSEM`: a mesh of parts.
@@ -418,6 +446,9 @@ pub struct MeshPart {
 pub struct Mesh {
     pub layout: MeshLayout,
     pub parts: Vec<MeshPart>,
+    /// [`MeshLayout::Keyed`]: one `MOEG` display list per part stored after the parts
+    /// (the reader loads them when it cannot resolve a key); empty when absent.
+    pub embedded: Vec<Vec<u8>>,
 }
 
 // ------------------------------------------------------------------ object
@@ -458,6 +489,7 @@ fn palette(data: &[u8]) -> Result<Palette> {
                 Ok(Palette {
                     data: r.blob("TTLP colors")?,
                     extra: None,
+                    unread: Vec::new(),
                 })
             },
             &|r| {
@@ -465,6 +497,20 @@ fn palette(data: &[u8]) -> Result<Palette> {
                 Ok(Palette {
                     data,
                     extra: Some(r.u16("TTLP u16")?),
+                    unread: Vec::new(),
+                })
+            },
+            // Last resort: more than the later layout's two bytes follow the colors.
+            &|r| {
+                let data = r.blob("TTLP colors")?;
+                if r.rest() <= 2 {
+                    return Err(Error::Layout("TTLP: no unread tail".into()));
+                }
+                let n = r.rest();
+                Ok(Palette {
+                    data,
+                    extra: None,
+                    unread: r.bytes(n, "TTLP tail")?.to_vec(),
                 })
             },
         ],
@@ -483,10 +529,10 @@ fn texels(data: &[u8]) -> Result<Texels> {
         }
         let width = r.u16("LXET width")?;
         let height = r.u16("LXET height")?;
-        let index = if format == 5 && r.rest() > 0 {
-            Some(r.name("LXET palette index name")?)
-        } else {
-            None
+        let (index, palette) = match (format == 5, r.rest() > 0) {
+            (true, true) => (Some(r.name("LXET palette index name")?), None),
+            (false, true) => (None, Some(r.name("LXET palette name")?)),
+            _ => (None, None),
         };
         Ok(Texels {
             data,
@@ -494,6 +540,7 @@ fn texels(data: &[u8]) -> Result<Texels> {
             width,
             height,
             index,
+            palette,
         })
     };
     first_exact(
@@ -579,6 +626,71 @@ fn mesh(data: &[u8]) -> Result<Mesh> {
             param,
             colors,
             extra: r.name("HSEM name")?,
+            geometry_key: None,
+            display_list: None,
+        })
+    }
+    /// `MOEG` tag, display list, [`GEOMETRY_END`].
+    fn inline_geometry(r: &mut Rd) -> Result<Vec<u8>> {
+        let at = r.o;
+        let tag = r.bytes(4, "HSEM geometry tag")?;
+        if tag != GEOMETRY {
+            return Err(Error::Invalid {
+                what: "HSEM geometry tag",
+                offset: at,
+                value: u32::from_le_bytes([tag[0], tag[1], tag[2], tag[3]]) as u64,
+            });
+        }
+        let d = r.blob("HSEM geometry display list")?;
+        let at = r.o;
+        let end = r.u32("HSEM geometry end")?;
+        if end != GEOMETRY_END {
+            return Err(Error::Invalid {
+                what: "HSEM geometry end",
+                offset: at,
+                value: end as u64,
+            });
+        }
+        Ok(d)
+    }
+    fn keyed(r: &mut Rd, mode: u32) -> Result<Mesh> {
+        let n = r.u8("HSEM part count")? as usize;
+        let at = r.o;
+        if r.u32("HSEM geometry mode")? != mode {
+            return Err(Error::Invalid {
+                what: "HSEM geometry mode",
+                offset: at,
+                value: mode as u64,
+            });
+        }
+        let mut parts = Vec::with_capacity(n);
+        for _ in 0..n {
+            let (key, dl) = if mode == 0 {
+                (Some(r.u32("HSEM geometry key")?), None)
+            } else {
+                (None, Some(inline_geometry(r)?))
+            };
+            let texel = r.name("HSEM texel name")?;
+            let palette = r.name("HSEM palette name")?;
+            let mut p = tail(r, Name::default(), PartTexture::Inline { texel, palette })?;
+            p.geometry_key = key;
+            p.display_list = dl;
+            parts.push(p);
+        }
+        let mut embedded = Vec::new();
+        if mode == 0 && r.rest() > 0 {
+            for _ in 0..n {
+                embedded.push(inline_geometry(r)?);
+            }
+        }
+        Ok(Mesh {
+            layout: if mode == 0 {
+                MeshLayout::Keyed
+            } else {
+                MeshLayout::Embedded
+            },
+            parts,
+            embedded,
         })
     }
     first_exact(
@@ -605,6 +717,7 @@ fn mesh(data: &[u8]) -> Result<Mesh> {
                 Ok(Mesh {
                     layout: MeshLayout::Referenced,
                     parts,
+                    embedded: Vec::new(),
                 })
             },
             &|r| {
@@ -619,8 +732,25 @@ fn mesh(data: &[u8]) -> Result<Mesh> {
                 Ok(Mesh {
                     layout: MeshLayout::Inline,
                     parts,
+                    embedded: Vec::new(),
                 })
             },
+            &|r| {
+                let n = r.u8("HSEM part count")? as usize;
+                let mut parts = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let g = r.name("HSEM geometry name")?;
+                    let texel = r.name("HSEM texel name")?;
+                    parts.push(tail(r, g, PartTexture::Texel(texel))?);
+                }
+                Ok(Mesh {
+                    layout: MeshLayout::TexelNamed,
+                    parts,
+                    embedded: Vec::new(),
+                })
+            },
+            &|r| keyed(r, 0),
+            &|r| keyed(r, 1),
         ],
     )
 }
@@ -678,17 +808,24 @@ impl Object {
     pub fn layout(&self) -> &'static str {
         match self {
             Self::Palette(p) if p.extra.is_some() => "colors+u16",
-            Self::Texels(t) => match (&t.data, t.index.is_some()) {
-                (TexelData::Plain(_), false) => "plain",
-                (TexelData::Plain(_), true) => "plain+index",
-                (TexelData::Flagged { .. }, false) => "flagged",
-                (TexelData::Flagged { .. }, true) => "flagged+index",
+            Self::Palette(p) if !p.unread.is_empty() => "colors+unread",
+            Self::Texels(t) => match (&t.data, t.index.is_some(), t.palette.is_some()) {
+                (TexelData::Plain(_), true, _) => "plain+index",
+                (TexelData::Plain(_), _, true) => "plain+palette",
+                (TexelData::Plain(_), ..) => "plain",
+                (TexelData::Flagged { .. }, true, _) => "flagged+index",
+                (TexelData::Flagged { .. }, _, true) => "flagged+palette",
+                (TexelData::Flagged { .. }, ..) => "flagged",
             },
             Self::Texture(t) if t.extra.is_some() => "three-names",
             Self::Texture(_) => "two-names",
             Self::Mesh(m) => match m.layout {
                 MeshLayout::Inline => "inline",
                 MeshLayout::Referenced => "referenced",
+                MeshLayout::TexelNamed => "texel-named",
+                MeshLayout::Keyed if m.embedded.is_empty() => "keyed",
+                MeshLayout::Keyed => "keyed+embedded",
+                MeshLayout::Embedded => "embedded",
             },
             _ => "plain",
         }
@@ -703,6 +840,7 @@ impl Object {
                 if let Some(v) = p.extra {
                     w.u16(v);
                 }
+                w.bytes(&p.unread);
             }
             Self::PaletteIndex(p) => w.blob(&p.data),
             Self::Texels(t) => {
@@ -721,7 +859,7 @@ impl Object {
                 w.u32(t.format);
                 w.u16(t.width);
                 w.u16(t.height);
-                if let Some(n) = &t.index {
+                if let Some(n) = t.index.as_ref().or(t.palette.as_ref()) {
                     w.name(n);
                 }
             }
@@ -736,23 +874,39 @@ impl Object {
             Self::Geometry(g) => w.blob(&g.display_list),
             Self::Mesh(m) => {
                 match m.layout {
-                    MeshLayout::Inline => w.u8(m.parts.len() as u8),
+                    MeshLayout::Inline | MeshLayout::TexelNamed => w.u8(m.parts.len() as u8),
                     MeshLayout::Referenced => w.u32(m.parts.len() as u32),
+                    MeshLayout::Keyed | MeshLayout::Embedded => {
+                        w.u8(m.parts.len() as u8);
+                        w.u32((m.layout == MeshLayout::Embedded) as u32);
+                    }
                 }
+                let geometry = |w: &mut Wr, d: &[u8]| {
+                    w.bytes(&GEOMETRY);
+                    w.blob(d);
+                    w.u32(GEOMETRY_END);
+                };
                 for p in &m.parts {
-                    w.name(&p.geometry);
+                    match (p.geometry_key, &p.display_list) {
+                        (Some(k), _) => w.u32(k),
+                        (None, Some(d)) => geometry(&mut w, d),
+                        (None, None) => w.name(&p.geometry),
+                    }
                     match &p.texture {
                         PartTexture::Inline { texel, palette } => {
                             w.name(texel);
                             w.name(palette);
                         }
-                        PartTexture::Object(n) => w.name(n),
+                        PartTexture::Object(n) | PartTexture::Texel(n) => w.name(n),
                     }
                     w.u32(p.param);
                     for c in p.colors {
                         w.u16(c);
                     }
                     w.name(&p.extra);
+                }
+                for d in &m.embedded {
+                    geometry(&mut w, d);
                 }
             }
         }

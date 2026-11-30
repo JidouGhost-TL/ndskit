@@ -247,9 +247,9 @@ impl IndexedPack {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     #[test]
     fn both_layouts_round_trip() {

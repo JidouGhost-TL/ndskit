@@ -26,14 +26,9 @@ use formatkit_layout::{
 /// The chunk tags, in file order.
 pub const TAGS: [&[u8; 4]; 3] = [b"WAVE", b"BANK", b"SEQ\0"];
 
-const SPEC: ChunkStreamSpec = ChunkStreamSpec::new(
-    0,
-    8,
-    IntFieldSpec::u32_le(4),
-    ChunkSizeMode::PayloadOnly,
-    3,
-)
-.with_tag(0, 4);
+const SPEC: ChunkStreamSpec =
+    ChunkStreamSpec::new(0, 8, IntFieldSpec::u32_le(4), ChunkSizeMode::PayloadOnly, 3)
+        .with_tag(0, 4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundList {
@@ -54,7 +49,10 @@ impl SoundList {
         let chunks = parse_chunk_stream(d, &SPEC)
             .map_err(|e| ArchiveError(format!("sound bind list: {e}")))?;
         if chunks.len() != 3 {
-            return err(format!("sound bind list: {} chunks, expected 3", chunks.len()));
+            return err(format!(
+                "sound bind list: {} chunks, expected 3",
+                chunks.len()
+            ));
         }
         let mut lists: [Vec<u32>; 3] = Default::default();
         for (i, c) in chunks.iter().enumerate() {
@@ -97,9 +95,9 @@ impl SoundList {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     #[test]
     fn round_trips_and_rejects_malformed() {

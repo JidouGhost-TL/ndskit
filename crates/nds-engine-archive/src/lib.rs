@@ -31,6 +31,7 @@ pub mod bnxl;
 pub mod catalog;
 pub mod cellref;
 pub mod kaph;
+pub mod link;
 pub mod rev;
 pub mod smd;
 pub mod soundlist;

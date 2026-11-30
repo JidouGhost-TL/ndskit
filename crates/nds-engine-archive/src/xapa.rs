@@ -111,7 +111,9 @@ impl Xapa {
             let decoded_size = row.key.unwrap_or(0) as u32;
             let stored = row
                 .payload(data)
-                .ok_or_else(|| crate::ArchiveError(format!("XapA: member {} past the end", row.index)))?
+                .ok_or_else(|| {
+                    crate::ArchiveError(format!("XapA: member {} past the end", row.index))
+                })?
                 .to_vec();
             let x = XapEntry {
                 tag,
@@ -192,9 +194,9 @@ impl Xapa {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     #[test]
     fn round_trip() {

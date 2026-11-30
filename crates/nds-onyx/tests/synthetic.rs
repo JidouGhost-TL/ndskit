@@ -237,3 +237,98 @@ fn foreign_files_are_rejected() {
     assert!(Object::parse(b"HSEM\x32\x00\x00\x00\x80\x00\x00\x00\x80\xe7\x00\x00").is_err());
     assert!(Object::parse(b"XXXX").is_err());
 }
+
+#[test]
+fn later_layouts() {
+    // TTLP: colors, then bytes the reader never consumes.
+    let d = obj(b"TTLP", &[&2u32.to_le_bytes(), &[0xff, 0x7f], b"tail"]);
+    let Object::Palette(p) = exact(&d) else {
+        panic!()
+    };
+    assert_eq!(p.unread, b"tail");
+    // LXET: texels, format, size, then the palette name (any format but 4x4).
+    let d = obj(
+        b"LXET",
+        &[
+            &2u32.to_le_bytes(),
+            &[0x10, 0x32],
+            &3u32.to_le_bytes(),
+            &2u16.to_le_bytes(),
+            &2u16.to_le_bytes(),
+            &name("3d/palette/p"),
+        ],
+    );
+    let Object::Texels(t) = exact(&d) else {
+        panic!()
+    };
+    assert_eq!(t.palette.unwrap().rom_path().unwrap(), "/3d/palette/p");
+    assert!(t.index.is_none());
+    let part_tail = [
+        &0u32.to_le_bytes()[..],
+        &[0xff, 0x7f, 0, 0, 0, 0, 0, 0],
+        &name(""),
+    ]
+    .concat();
+    // HSEM: u8 count, geometry name, texel name alone.
+    let d = obj(
+        b"HSEM",
+        &[
+            &[1],
+            &name("3d/geometry/g"),
+            &name("3d/texture/t"),
+            &part_tail,
+        ],
+    );
+    let Object::Mesh(m) = exact(&d) else { panic!() };
+    assert_eq!(m.layout, MeshLayout::TexelNamed);
+    assert!(matches!(m.parts[0].texture, PartTexture::Texel(_)));
+    // HSEM: u8 count, mode 0, geometry key per part, geometry objects after the parts.
+    let geometry = [
+        &b"MOEG"[..],
+        &4u32.to_le_bytes(),
+        &[0x41, 0, 0, 0],
+        &nds_onyx::GEOMETRY_END.to_le_bytes(),
+    ]
+    .concat();
+    let keyed_part = [
+        &0x1234_5678u32.to_le_bytes()[..],
+        &name("t"),
+        &name("p"),
+        &part_tail,
+    ]
+    .concat();
+    let d = obj(b"HSEM", &[&[1], &0u32.to_le_bytes(), &keyed_part]);
+    let Object::Mesh(m) = exact(&d) else { panic!() };
+    assert_eq!(m.layout, MeshLayout::Keyed);
+    assert_eq!(m.parts[0].geometry_key, Some(0x1234_5678));
+    assert!(m.embedded.is_empty());
+    let d = obj(
+        b"HSEM",
+        &[&[1], &0u32.to_le_bytes(), &keyed_part, &geometry],
+    );
+    let Object::Mesh(m) = exact(&d) else { panic!() };
+    assert_eq!(m.embedded, vec![vec![0x41, 0, 0, 0]]);
+    // HSEM: mode 1, geometry inline in each part.
+    let d = obj(
+        b"HSEM",
+        &[
+            &[1],
+            &1u32.to_le_bytes(),
+            &geometry,
+            &name("t"),
+            &name("p"),
+            &part_tail,
+        ],
+    );
+    let Object::Mesh(m) = exact(&d) else { panic!() };
+    assert_eq!(m.layout, MeshLayout::Embedded);
+    assert_eq!(
+        m.parts[0].display_list.as_deref(),
+        Some(&[0x41, 0, 0, 0][..])
+    );
+    // A wrong end word is rejected.
+    let mut bad = d.clone();
+    let at = 4 + 1 + 4 + 4 + 4 + 4;
+    bad[at] ^= 1;
+    assert!(Object::parse(&bad).is_err());
+}

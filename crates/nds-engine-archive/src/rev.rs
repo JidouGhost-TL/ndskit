@@ -88,10 +88,17 @@ impl Rev {
         }
         let name_len = u32le(h, 4)? as usize;
         if name_len == 0 || name_len > MAX_NAME || h.len() != 8 + name_len {
-            return err(format!(".REV: header size {} does not hold a {name_len}-byte name", h.len()));
+            return err(format!(
+                ".REV: header size {} does not hold a {name_len}-byte name",
+                h.len()
+            ));
         }
         let name = h[8..].to_vec();
-        if name.last() != Some(&0) || !name[..name_len - 1].iter().all(|c| (0x20..0x7f).contains(c)) {
+        if name.last() != Some(&0)
+            || !name[..name_len - 1]
+                .iter()
+                .all(|c| (0x20..0x7f).contains(c))
+        {
             return err(".REV: header name is not printable NUL-terminated text");
         }
         let mut end = 0;
@@ -115,7 +122,10 @@ impl Rev {
             if i > 0 {
                 let mut tag = [0u8; 4];
                 tag.copy_from_slice(&e.tag);
-                chunks.push(RevChunk { tag, payload: p.to_vec() });
+                chunks.push(RevChunk {
+                    tag,
+                    payload: p.to_vec(),
+                });
             }
         }
         let tail = d[end..].to_vec();
@@ -169,9 +179,9 @@ impl Rev {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     fn sample(tail: &[u8]) -> Vec<u8> {
         let r = Rev {
@@ -179,8 +189,14 @@ mod tests {
             family: 7,
             name: b"Scene V1\0".to_vec(),
             chunks: vec![
-                RevChunk { tag: *b"HNCS", payload: vec![1; 12] },
-                RevChunk { tag: *b"SPHS", payload: vec![2; 5] },
+                RevChunk {
+                    tag: *b"HNCS",
+                    payload: vec![1; 12],
+                },
+                RevChunk {
+                    tag: *b"SPHS",
+                    payload: vec![2; 5],
+                },
             ],
             tail: tail.to_vec(),
         };

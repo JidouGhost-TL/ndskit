@@ -211,6 +211,23 @@
     {
       "capabilities": [
         "parse",
+        "reproduce"
+      ],
+      "category": "archive",
+      "corpus_keys": [
+        "engine-link"
+      ],
+      "crate": "nds-engine-archive",
+      "id": "archive.link",
+      "notes": "Engine LINK block archive: a block size and a block/size row per member, members read from their block; parsed and rewritten exactly, members exposed for decoding.",
+      "signatures": [
+        "LINK"
+      ],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
         "reproduce",
         "edit",
         "author"
@@ -2433,16 +2450,16 @@
       "author": 57,
       "decode": 99,
       "edit": 24,
-      "parse": 133,
-      "reproduce": 124
+      "parse": 134,
+      "reproduce": 125
     },
     "by_tier": {
       "0": 0,
       "1": 6,
-      "2": 130,
+      "2": 131,
       "3": 0
     },
-    "formats": 136
+    "formats": 137
   },
   "tool": "ndskit",
   "verified_patches": [

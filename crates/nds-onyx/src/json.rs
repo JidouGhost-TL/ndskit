@@ -4,7 +4,7 @@ use crate::prelude::*;
 use serde_json::{json, Value};
 
 use crate::scene::Scene;
-use crate::{Name, Object, PartTexture, TexelData};
+use crate::{Name, Object, PartTexture, TexelData, Texels};
 
 fn name(n: &Name) -> Value {
     if n.is_null() {
@@ -69,17 +69,41 @@ pub fn object(o: &Object) -> Value {
                     "colors": p.colors.iter().map(|c| format!("{c:04x}")).collect::<Vec<_>>(),
                     "extra": name(&p.extra),
                 });
+                if let Some(k) = p.geometry_key {
+                    v["geometry_key"] = json!(format!("{k:08x}"));
+                }
+                if let Some(d) = &p.display_list {
+                    v["display_list_bytes"] = json!(d.len());
+                }
                 match &p.texture {
                     PartTexture::Inline { texel, palette } => {
                         v["texels"] = name(texel);
                         v["palette"] = name(palette);
                     }
                     PartTexture::Object(t) => v["texture"] = name(t),
+                    PartTexture::Texel(t) => v["texels"] = name(t),
                 }
                 v
             }).collect::<Vec<_>>(),
         }),
     };
+    if let Object::Palette(p) = o {
+        if !p.unread.is_empty() {
+            v["unread_bytes"] = json!(p.unread.len());
+        }
+    }
+    if let Object::Mesh(m) = o {
+        if !m.embedded.is_empty() {
+            v["embedded_geometry_bytes"] =
+                json!(m.embedded.iter().map(|d| d.len()).collect::<Vec<_>>());
+        }
+    }
+    if let Object::Texels(Texels {
+        palette: Some(p), ..
+    }) = o
+    {
+        v["palette"] = name(p);
+    }
     v["signature"] = json!(String::from_utf8_lossy(&o.signature()));
     v["layout"] = json!(o.layout());
     v

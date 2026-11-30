@@ -194,7 +194,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
         "CONCAT" | "TBND" => concat(ctx, i),
-        "ARCH" | "KAPH" | "XapA" | "RLE!" if engine_container_parses(data, sig) => {
+        "ARCH" | "KAPH" | "XapA" | "LINK" | "RLE!" if engine_container_parses(data, sig) => {
             engine_container(ctx, i, data, sig)
         }
         "SDAT" => sdat(ctx, i, data),
@@ -216,7 +216,9 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
         "STRM" => strm(ctx, i, data),
         s if super::legacy::NC_SIGS.contains(&s) => super::legacy::nc(ctx, i, data),
         "BDL0" if super::nspace::is_model(data) => super::nspace::bdl0(ctx, i, data),
-        s if super::onyx::OBJECT_SIGS.contains(&s) && super::onyx::is_object(data) => {
+        s if super::onyx::OBJECT_SIGS.contains(&s)
+            && (super::onyx::is_object(data) || super::onyx::is_truncated_object(data)) =>
+        {
             super::onyx::object(ctx, i, data)
         }
         s if super::engine_gfx::claims(s, data) => super::engine_gfx::decode(ctx, i, data, s),
@@ -449,6 +451,7 @@ fn engine_container_parses(data: &[u8], sig: &str) -> bool {
         "ARCH" => ea::arch::Arch::parse(data).is_ok(),
         "KAPH" => ea::kaph::Kaph::parse(data).is_ok(),
         "XapA" => ea::xapa::Xapa::parse(data).is_ok(),
+        "LINK" => ea::link::Link::parse(data).is_ok(),
         "RLE!" => ec::rle::RleFile::parse(data).is_ok(),
         _ => false,
     }
@@ -473,6 +476,14 @@ fn engine_container(ctx: &Ctx, i: usize, data: &[u8], sig: &str) -> Outcome {
             (
                 "nds-engine-archive",
                 json!({"layout": a.layout()}),
+                a.to_bytes(),
+            )
+        }
+        "LINK" => {
+            let a = ea::link::Link::parse(data).expect("checked by engine_container_parses");
+            (
+                "nds-engine-archive",
+                json!({"layout": a.layout(), "members": a.entries.len(), "block_size": a.block_size}),
                 a.to_bytes(),
             )
         }

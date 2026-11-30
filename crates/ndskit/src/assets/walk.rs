@@ -650,7 +650,7 @@ impl<'r> Walker<'r> {
             "SDAT" if framed => self.sdat(idx, depth),
             "NARC" | "SDAT" => Ok(()),
             "TBND" => self.tbnd(idx, depth),
-            "ARCH" | "KAPH" | "XapA" => self.engine_archive(idx, depth),
+            "ARCH" | "KAPH" | "XapA" | "LINK" => self.engine_archive(idx, depth),
             "RLE!" => self.rle_blocks(idx, depth),
             _ => {
                 self.concat(idx, depth);
@@ -908,7 +908,7 @@ impl<'r> Walker<'r> {
     /// step `{"<kind>": index, "name": .., "offset": o}`; members stored through a codec
     /// arrive decoded, the codec recorded as their compression.
     fn engine_archive(&mut self, idx: usize, depth: usize) -> Result<(), String> {
-        use ndskit::engine_archive::{arch, kaph, xapa, Member};
+        use ndskit::engine_archive::{arch, kaph, link, xapa, Member};
         let content = self.objs[idx].content.clone();
         let data = content.bytes(self.rom);
         let sig = self.objs[idx].sig.clone();
@@ -934,6 +934,12 @@ impl<'r> Walker<'r> {
                     return Ok(());
                 };
                 ("kaph", a.members().into_iter().map(|m| (m, None)).collect())
+            }
+            "LINK" => {
+                let Ok(a) = link::Link::parse(data) else {
+                    return Ok(());
+                };
+                ("link", a.members().into_iter().map(|m| (m, None)).collect())
             }
             "XapA" => {
                 let Ok(a) = xapa::Xapa::parse(data) else {

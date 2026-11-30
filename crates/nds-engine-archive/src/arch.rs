@@ -13,6 +13,8 @@
 //!
 //! Members follow in table order, each at the next 4-byte boundary (zero padding); an
 //! empty slot is `(0, 0)` and takes no space; the file ends zero-padded to 4 bytes.
+//! A count of 0 is an empty archive (the 8-byte header alone): the loader's member
+//! loops run `while i < count` behind a `0 < count` test.
 //!
 //! **Indexed** (another engine's `.arc`; its loader reads the count and four section
 //! offsets, then per entry the stored size, unpacked size, data offset, name offset and
@@ -154,7 +156,7 @@ impl FlatArch {
         let table = n
             .checked_mul(8)
             .and_then(|t| t.checked_add(8))
-            .filter(|&t| n > 0 && t <= data.len())
+            .filter(|&t| t <= data.len())
             .ok_or_else(|| crate::ArchiveError(format!("ARCH: count {n} does not fit")))?;
         let mut pos = table;
         let mut slots = Vec::with_capacity(n);
@@ -379,9 +381,18 @@ impl IndexedArch {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
+
+    #[test]
+    fn empty_flat_archive() {
+        let b = b"ARCH\0\0\0\0";
+        let a = Arch::parse(b).unwrap();
+        assert_eq!(a, Arch::Flat(FlatArch { slots: Vec::new() }));
+        assert_eq!(a.to_bytes(), b);
+        assert!(Arch::parse(b"ARCH\0\0\0\0\0\0\0\0").is_err());
+    }
 
     #[test]
     fn flat_round_trip() {
