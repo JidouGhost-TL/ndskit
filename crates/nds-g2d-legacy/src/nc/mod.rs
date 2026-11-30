@@ -236,8 +236,12 @@ impl NcBlock {
             (b"CCTL", _) => Self::Cctl(CctlBlock::parse(p)?),
             (b"LABL", _) => Self::Labl(LabelBlock::parse(p)?),
             (b"LINK", _) => {
-                // "continues until 0x00 (the end character)".
-                if !p.contains(&0) {
+                // "continues until 0x00 (the end character)". Corpus-derived exception:
+                // a name whose length is a multiple of 4 fills the block exactly and the
+                // tool wrote no terminator. Runtime loaders seen in our decompiles read
+                // the screen data at a fixed file offset and never open this block, so
+                // the name is kept as stored ([`TextBlock`] with empty padding).
+                if !p.contains(&0) && !unterminated_link_name(p) {
                     return Err(field("LINK FileName terminator", p.len() as u64));
                 }
                 Self::Link(TextBlock::parse(p))
@@ -570,4 +574,10 @@ fn block_name(k: &[u8; 4]) -> &'static str {
         b"EXTR" => "EXTR",
         _ => "?",
     }
+}
+
+/// A `LINK` name with no terminator that exactly fills its 4-byte-aligned block:
+/// non-empty printable ASCII, length a multiple of 4.
+fn unterminated_link_name(p: &[u8]) -> bool {
+    !p.is_empty() && p.len() % 4 == 0 && p.iter().all(|c| (0x20..0x7F).contains(c))
 }

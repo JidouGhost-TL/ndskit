@@ -90,6 +90,9 @@ impl Digest for NcSubject {
         for k in &layout {
             coverage.insert(format!("block:{k}"));
         }
+        if f.link().is_some_and(|l| l.padding.is_empty()) {
+            coverage.insert("link:unterminated".into());
+        }
         if !f.frame.header_extension.is_empty() {
             coverage.insert("framing:header-extension".into());
         }
