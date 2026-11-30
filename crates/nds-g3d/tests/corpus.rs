@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use formatkit_corpus_test::{hash_bytes, with_file_hash, Args, Digest};
 use nds_g3d::model::NodeRot;
 use nds_g3d::sbc::SbcCmd;
-use nds_g3d::{G3dFile, ResDict, TexSet, SIG_BMD0, SIG_BTX0};
+use nds_g3d::{G3dBlock, G3dFile, ResDict, TexSet, SIG_BMD0, SIG_BTX0};
 use serde_json::{json, Value};
 
 fn malformed(what: &str, e: impl std::fmt::Display) -> formatkit_core::Error {
@@ -309,19 +309,31 @@ impl Digest for Bmd0Subject {
             }
             None => Value::Null,
         };
-        with_file_hash(
-            json!({
-                "coverage": coverage,
-                "roundtrip_ok": roundtrip_ok,
-                "version": f.header.version,
-                "model_dict": dict_json(&ms.dict, &mut BTreeSet::new()),
-                "models": models,
-                "glb_hash": hash_bytes(&glb.glb),
-                "glb_warnings": glb.warnings.len(),
-                "textures": textures,
-            }),
-            bytes,
-        )
+        let app: Vec<Value> = f
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                G3dBlock::App(raw) => Some(json!({"len": raw.len(), "hash": hash_bytes(raw)})),
+                _ => None,
+            })
+            .collect();
+        if !app.is_empty() {
+            coverage.insert("block:app-trailing".into());
+        }
+        let mut doc = json!({
+            "coverage": coverage,
+            "roundtrip_ok": roundtrip_ok,
+            "version": f.header.version,
+            "model_dict": dict_json(&ms.dict, &mut BTreeSet::new()),
+            "models": models,
+            "glb_hash": hash_bytes(&glb.glb),
+            "glb_warnings": glb.warnings.len(),
+            "textures": textures,
+        });
+        if !app.is_empty() {
+            doc["app_blocks"] = json!(app);
+        }
+        with_file_hash(doc, bytes)
     }
 }
 

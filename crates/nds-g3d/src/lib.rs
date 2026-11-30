@@ -186,6 +186,11 @@ pub const SIG_BTX0: [u8; 4] = *b"BTX0";
 pub const BLK_MDL0: [u8; 4] = *b"MDL0";
 /// Texture/palette block kind.
 pub const BLK_TEX0: [u8; 4] = *b"TEX0";
+/// An application block appended after the G3D blocks of a model file (corpus-derived).
+/// The runtime's model and texture lookups ignore it; the application that ships it
+/// reads the file header, takes the last entry of the block offset table and checks that
+/// block's kind against this tag before reading it. Kept as bytes.
+pub const BLK_VCL0: [u8; 4] = *b"VCL0";
 
 /// One data block of a G3D file.
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +198,8 @@ pub const BLK_TEX0: [u8; 4] = *b"TEX0";
 pub enum G3dBlock {
     Models(ModelSet),
     Textures(TexSet),
+    /// A trailing application block ([`BLK_VCL0`]), header included, kept verbatim.
+    App(Vec<u8>),
 }
 
 /// A parsed `.nsbmd` or `.nsbtx` file.
@@ -227,7 +234,8 @@ impl G3dFile {
             return Err(NitroError::HeaderSize(header.header_size).into());
         }
         let n = header.data_blocks as usize;
-        let max_blocks = if sig.0 == SIG_BMD0 { 2 } else { 1 };
+        // A model file may carry one trailing application block after its G3D blocks.
+        let max_blocks = if sig.0 == SIG_BMD0 { 3 } else { 1 };
         if n == 0 || n > max_blocks {
             return Err(Error::invalid("dataBlocks", 14, n as u64));
         }
@@ -242,7 +250,9 @@ impl G3dFile {
             gaps.push(file.gap_before(i).to_vec());
             let kind = b.kind.as_stored();
             let blk = b.bytes(&file);
-            let block = if kind == BLK_MDL0 && sig.0 == SIG_BMD0 && i == 0 {
+            let block = if kind == BLK_VCL0 && sig.0 == SIG_BMD0 && i > 0 && i + 1 == n {
+                G3dBlock::App(blk.to_vec())
+            } else if kind == BLK_MDL0 && sig.0 == SIG_BMD0 && i == 0 {
                 G3dBlock::Models(match ModelSet::parse(blk) {
                     // Version 1 files may use the earlier model header layout.
                     Err(e) if header.version == 1 => {
@@ -250,7 +260,7 @@ impl G3dFile {
                     }
                     r => r?,
                 })
-            } else if kind == BLK_TEX0 && (sig.0 == SIG_BTX0 || i == 1) {
+            } else if kind == BLK_TEX0 && (sig.0 == SIG_BTX0 || i == 1) && i < 2 {
                 match TexSet::parse(blk) {
                     // A last block whose size counts only its pools runs to the file end.
                     Err(e) if i + 1 == file.blocks.len() && !file.slack().is_empty() => {
@@ -293,6 +303,7 @@ impl G3dFile {
                 match b {
                     G3dBlock::Models(m) => m.write(&mut body),
                     G3dBlock::Textures(t) => t.write(&mut body),
+                    G3dBlock::App(b) => body.extend_from_slice(b),
                 }
                 body
             })
