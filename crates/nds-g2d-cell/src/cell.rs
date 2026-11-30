@@ -134,6 +134,11 @@ pub struct VramTransfer {
     pub array_offset: u32,
     /// One entry per cell.
     pub cells: Vec<VramTransferCell>,
+    /// The bank block ends two bytes into the last entry's `szByte` (corpus-derived: one
+    /// converter sizes the block two bytes short). Only the low half is stored; the
+    /// runtime reads the full word, whose upper half then lies past the file, and the
+    /// value is taken with that half zero. Accepted by the lenient parse only.
+    pub last_size_cut: bool,
 }
 
 /// `NNSG2dCellDataBank`.
@@ -207,6 +212,7 @@ impl CellBank {
         if let Some(v) = &mut self.vram_transfer {
             v.offset = end as u32;
             v.array_offset = 8;
+            v.last_size_cut = false;
             end += 8 + 8 * v.cells.len();
         }
         if let Some((o, b)) = &mut self.extended {
@@ -289,18 +295,24 @@ impl CellBank {
             let array_offset = r.u32("pCellTransferDataArray", v + 4)?;
             let a = at("cell transfer array", v, array_offset)?;
             let mut vc = Vec::with_capacity(n);
+            let mut last_size_cut = false;
             for i in 0..n {
                 let e = elem("cell transfer data", a, i, 8)?;
-                vc.push(VramTransferCell {
-                    src_offset: r.u32("srcDataOffset", e)?,
-                    size: r.u32("szByte", e + 4)?,
-                });
+                let src_offset = r.u32("srcDataOffset", e)?;
+                let size = if lenient && n > 0 && i == n - 1 && e + 6 == p.len() {
+                    last_size_cut = true;
+                    r.u16("szByte", e + 4)? as u32
+                } else {
+                    r.u32("szByte", e + 4)?
+                };
+                vc.push(VramTransferCell { src_offset, size });
             }
             Some(VramTransfer {
                 offset: p_vram,
                 max_bytes,
                 array_offset,
                 cells: vc,
+                last_size_cut,
             })
         } else {
             None
@@ -394,7 +406,15 @@ impl Bank for CellBank {
             for (i, t) in v.cells.iter().enumerate() {
                 let e = elem("cell transfer data", a, i, 8)?;
                 c.u32("srcDataOffset", e, t.src_offset)?;
-                c.u32("szByte", e + 4, t.size)?;
+                if v.last_size_cut && i + 1 == v.cells.len() {
+                    let low = u16::try_from(t.size).map_err(|_| Error::Invalid {
+                        what: "cut szByte",
+                        value: t.size,
+                    })?;
+                    c.u16("szByte", e + 4, low)?;
+                } else {
+                    c.u32("szByte", e + 4, t.size)?;
+                }
             }
         }
         if let Some((o, b)) = &self.extended {

@@ -140,6 +140,9 @@ fn cell_bank_digest(b: &CellBank, coverage: &mut BTreeSet<String>) -> Value {
     if b.vram_transfer.is_some() {
         coverage.insert("vram-transfer".into());
     }
+    if b.vram_transfer.as_ref().is_some_and(|v| v.last_size_cut) {
+        coverage.insert("vram-transfer:last-size-cut".into());
+    }
     if b.string_bank != 0 {
         coverage.insert("string-bank:nonzero".into());
     }

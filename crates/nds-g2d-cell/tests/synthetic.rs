@@ -55,6 +55,7 @@ fn sample_ncer() -> Ncer {
                     size: 0x40,
                 },
             ],
+            last_size_cut: false,
         }),
         string_bank: 0,
         extended: Some((
