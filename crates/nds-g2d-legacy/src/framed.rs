@@ -104,13 +104,26 @@ impl FramedFile {
             return Err(G2dError::Signature(signature));
         }
         let (hs, fs) = (header.header_size as usize, header.file_size as usize);
-        if hs < FILE_HEADER_SIZE || hs > fs || fs > data.len() {
+        let cut = if fs > data.len() && (FILE_HEADER_SIZE..=data.len()).contains(&hs) {
+            walk_cut(data, hs, header.data_blocks)
+        } else {
+            None
+        };
+        if hs < FILE_HEADER_SIZE || hs > fs || (fs > data.len() && cut.is_none()) {
             return Err(field(
                 "headerSize/fileSize",
                 ((hs as u64) << 32) | fs as u64,
             ));
         }
         let header_extension = data[FILE_HEADER_SIZE..hs].to_vec();
+        if let Some(body) = cut {
+            return Ok(Self {
+                header,
+                header_extension,
+                body,
+                trailing: Vec::new(),
+            });
+        }
         let trailing = data[fs..].to_vec();
         // Walk the blocks with nds-nitro when the byte order allows it.
         let mut body = FramedBody::Opaque(data[hs..fs].to_vec());
@@ -167,6 +180,12 @@ impl FramedFile {
         o
     }
 
+    /// True when the stored `fileSize` counts more bytes than the file holds (read with
+    /// the cut-file rule; see the module notes).
+    pub fn is_cut(&self) -> bool {
+        self.header.file_size as usize > self.to_bytes().len()
+    }
+
     /// The blocks, when they chain.
     pub fn blocks(&self) -> &[RawBlock] {
         match &self.body {
@@ -208,6 +227,32 @@ impl FramedFile {
 }
 
 /// Walk `(kind, size)` blocks without the byte-order check (for 0xFFFE files).
+/// The blocks of a file whose `fileSize` exceeds the buffer (corpus-derived): whole
+/// blocks from `hs` that end exactly at the buffer end, at most `n` of them (a copy cut
+/// after a block, or a `fileSize` that counts bytes the file never had). The runtime
+/// readers in our decompiles take the file length from the file system and find their
+/// data from the start of the file; none reads `fileSize` or `dataBlocks`. The header
+/// fields are kept as stored. `None` for anything else.
+fn walk_cut(data: &[u8], hs: usize, n: u16) -> Option<FramedBody> {
+    let (mut o, mut blocks) = (hs, Vec::new());
+    while o < data.len() && blocks.len() < n as usize {
+        let h = data.get(o..o + 8)?;
+        let size = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as usize;
+        if size < 8 || o + size > data.len() {
+            return None;
+        }
+        blocks.push(RawBlock {
+            kind: Signature([h[0], h[1], h[2], h[3]]),
+            payload: data[o + 8..o + size].to_vec(),
+        });
+        o += size;
+    }
+    (o == data.len() && !blocks.is_empty()).then_some(FramedBody::Blocks {
+        blocks,
+        slack: Vec::new(),
+    })
+}
+
 fn walk_any(data: &[u8], hs: usize, n: u16) -> Option<FramedBody> {
     let mut o = hs;
     let mut blocks = Vec::new();

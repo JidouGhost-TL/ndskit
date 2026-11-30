@@ -185,6 +185,9 @@ impl Digest for FramedSubject {
         if !f.trailing.is_empty() {
             coverage.insert("framing:trailing".into());
         }
+        if f.is_cut() {
+            coverage.insert("framing:cut".into());
+        }
         let mut blocks = Vec::new();
         let mut colors: Option<Vec<u16>> = None;
         let mut bg: Option<BgData> = None;
