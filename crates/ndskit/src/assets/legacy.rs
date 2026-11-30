@@ -304,6 +304,20 @@ pub fn ntf(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
     out
 }
 
+/// A NITRO-framed file whose `fileSize` exceeds the data but whose whole blocks end
+/// exactly at the end ([`legacy::FramedFile::is_cut`]), with an alphanumeric signature
+/// like [`ndskit::nitro::looks_like_nitro`] requires.
+pub fn is_cut_framed(data: &[u8]) -> bool {
+    legacy::FramedFile::parse(data).is_ok_and(|f| {
+        f.is_cut()
+            && f.header
+                .signature
+                .0
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b' ')
+    })
+}
+
 /// A NITRO-framed file with no typed layout: exact block model, JSON and verify.
 pub fn framed(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
     let f = legacy::FramedFile::parse(data).ok()?;

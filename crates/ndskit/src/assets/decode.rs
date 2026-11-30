@@ -230,7 +230,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
                 .or_else(|| super::legacy::media(ctx, i, data))
                 .or_else(|| super::text::text(ctx, i, data))
                 .or_else(|| {
-                    ndskit::nitro::looks_like_nitro(data)
+                    (ndskit::nitro::looks_like_nitro(data) || super::legacy::is_cut_framed(data))
                         .then(|| super::legacy::framed(ctx, i, data))
                         .flatten()
                 })
