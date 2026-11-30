@@ -579,5 +579,5 @@ fn block_name(k: &[u8; 4]) -> &'static str {
 /// A `LINK` name with no terminator that exactly fills its 4-byte-aligned block:
 /// non-empty printable ASCII, length a multiple of 4.
 fn unterminated_link_name(p: &[u8]) -> bool {
-    !p.is_empty() && p.len() % 4 == 0 && p.iter().all(|c| (0x20..0x7F).contains(c))
+    !p.is_empty() && p.len().is_multiple_of(4) && p.iter().all(|c| (0x20..0x7F).contains(c))
 }
