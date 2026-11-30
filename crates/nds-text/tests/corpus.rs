@@ -164,6 +164,9 @@ impl Digest for BmgSubject {
         if b.missing_tail > 0 {
             coverage.insert("framing:fli1-padding-not-stored".into());
         }
+        if b.undeclared_blocks > 0 {
+            coverage.insert("framing:block-count-exceeds-stored".into());
+        }
         if !roundtrip_ok {
             coverage.insert("roundtrip:differs".into());
         }

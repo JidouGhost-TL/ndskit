@@ -34,10 +34,15 @@
 //! - A last FLI1 block may declare a size padded to the 32-byte block alignment while
 //!   the file ends after its label table ([`Bmg::missing_tail`]).
 //! - Two-byte (UTF-16) offsets are byte offsets.
-#[allow(unused_imports)]
-use crate::prelude::*;
+//! - Some files declare one more block in `numBlocks` than they store: the data ends
+//!   after the last stored block and `dataSize` equals the stored length
+//!   ([`Bmg::undeclared_blocks`]). The block walker in our decompiles steps `numBlocks`
+//!   times by each block's size and keeps pointers only to the kinds it knows, so it
+//!   never needs the absent block.
 use crate::encoding::TextEncoding;
 use crate::message::{Codec, Message, TagStyle};
+#[allow(unused_imports)]
+use crate::prelude::*;
 use formatkit_core::{Error, Result};
 
 /// `ResourceBlockAlign`.
@@ -233,6 +238,9 @@ pub struct Bmg {
     /// have: an `FLI1` block whose size is padded to the 32-byte block alignment while
     /// the file ends after its label table (corpus-derived). Normally 0.
     pub missing_tail: u32,
+    /// Blocks `numBlocks` counts that the data does not store (the data ends at a block
+    /// boundary and `dataSize` is the stored length; corpus-derived). Normally 0.
+    pub undeclared_blocks: u32,
 }
 
 struct Rd<'a> {
@@ -346,7 +354,12 @@ impl Bmg {
         let mut blocks = Vec::with_capacity(nblocks);
         let mut o = HEADER_SIZE;
         let mut missing_tail = 0;
+        let mut undeclared_blocks = 0;
         for k in 0..nblocks {
+            if k > 0 && o == data.len() && declared_size as usize == data.len() {
+                undeclared_blocks = (nblocks - k) as u32;
+                break;
+            }
             let kind: [u8; 4] = r.need(o, 4)?.try_into().unwrap_or([0; 4]);
             let size = r.u32(o + 4)? as usize;
             if size < 8 {
@@ -391,6 +404,7 @@ impl Bmg {
             declared_size,
             blocks,
             missing_tail,
+            undeclared_blocks,
         };
         bmg.validate()?;
         Ok(bmg)
@@ -460,7 +474,7 @@ impl Bmg {
         };
         w.v.extend_from_slice(b"MESGbmg1");
         w.u32(self.declared_size);
-        w.u32(self.blocks.len() as u32);
+        w.u32(self.blocks.len() as u32 + self.undeclared_blocks);
         w.v.push(self.charset.to_raw());
         w.v.extend_from_slice(&self.header_rest);
         let mut last = 0;
@@ -940,9 +954,9 @@ fn write_block(b: &Block, w: &mut Wr) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
 
     fn sample(be: bool) -> Vec<u8> {
         let mut b = Bmg {
@@ -951,6 +965,7 @@ mod tests {
             header_rest: [0; 15],
             declared_size: 0,
             missing_tail: 0,
+            undeclared_blocks: 0,
             blocks: vec![
                 Block::Info(Info {
                     entry_size: 8,
@@ -1026,5 +1041,21 @@ mod tests {
         // A cut inside the label table is still an error.
         let short = &d[..d.len() - 1];
         assert!(Bmg::parse(short).is_err());
+    }
+
+    #[test]
+    fn undeclared_last_block() {
+        let mut d = sample(false);
+        let n = u32::from_le_bytes(d[12..16].try_into().unwrap());
+        d[12..16].copy_from_slice(&(n + 1).to_le_bytes());
+        let b = Bmg::parse(&d).unwrap();
+        assert_eq!(b.undeclared_blocks, 1);
+        assert_eq!(b.blocks.len() as u32, n);
+        assert_eq!(b.to_bytes().unwrap(), d);
+        // dataSize past the stored data (a truncated file) is still an error.
+        let mut e = d.clone();
+        let len = e.len() as u32 + 32;
+        e[8..12].copy_from_slice(&len.to_le_bytes());
+        assert!(Bmg::parse(&e).is_err());
     }
 }
