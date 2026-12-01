@@ -32,6 +32,28 @@
 //! - Some fonts carry an empty CGLP (cell 0x0, `cellSize` 0, no glyph images; metrics and
 //!   code maps only), and one version 1.0 font stores 1 in the `reserved` byte that 1.1
 //!   turned into flags. Both are accepted and written back verbatim.
+//!
+//! Runtime-derived (a game font loader in our own decompiles; not in the docs above):
+//! - One converter family stores each glyph's three width bytes (`left`, `glyphWidth`,
+//!   `charWidth`) at the start of its CGLP cell, so `cellSize` is 3 plus the image size.
+//!   The loader reads `cellSize` bytes per glyph from `pGlyph + 8`, takes the widths from
+//!   the first three bytes and decodes the image from the fourth
+//!   ([`GlyphBlock::width_prefix`]).
+//! - In those files the block under the `CWDH` signature is not an `NNSG2dFontWidth`:
+//!   the loader copies `[pWidth, pMap)` as an opaque table of its own and never follows
+//!   a `pNext`. It is kept raw as [`FontBlock::Other`].
+//! - Their last code map spans every code (`0x0000`-`0xFFFF`) and its `pNext` addresses
+//!   no block (it points just past the file). The loader's list walk stops at the first
+//!   map whose range holds the code, so it never follows that link
+//!   ([`CodeMap::dangling_next`]).
+//! - The same files store a `fileSize` that does not cover all their blocks, and can
+//!   store a block `size` without the block's alignment padding (the next block still
+//!   starts on a 4-byte boundary). The loader never reads `fileSize`, `dataBlocks` or
+//!   any block size: it reads the FINF body at a fixed offset and reaches the glyphs,
+//!   the width table and the code maps through the FINF offsets, bounded by the
+//!   archive's own size for the file. Such a file is read through [`LooseFraming`]: its
+//!   blocks must run, padding included, exactly to the end of the buffer, and its cells
+//!   must carry the width prefix.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
@@ -213,7 +235,8 @@ pub const FLAG_ROT_MASK: u8 = 3 << 1;
 pub struct GlyphBlock {
     pub cell_width: u8,
     pub cell_height: u8,
-    /// Bytes per glyph image; always `(w * h * bpp + 7) / 8`.
+    /// Bytes per glyph cell: the image, `(w * h * bpp + 7) / 8`, plus 3 when
+    /// [`width_prefix`](Self::width_prefix) is set.
     pub cell_size: u16,
     /// Pixels from the cell top to the baseline.
     pub baseline_pos: i8,
@@ -226,22 +249,54 @@ pub struct GlyphBlock {
     /// True for version 1.0 and older, where `flags` is the `reserved` byte: it is
     /// written back unchanged but carries no vertical-writing or rotation meaning.
     pub flags_reserved: bool,
-    /// All glyph images, `cell_size` bytes each, glyph index order.
+    /// Each cell starts with the glyph's [`CharWidths`] (3 bytes) before its image (see
+    /// the crate documentation). `false` for documented files.
+    pub width_prefix: bool,
+    /// All glyph cells, `cell_size` bytes each, glyph index order.
     pub data: Vec<u8>,
     /// Bytes after the last whole glyph (alignment padding).
     pub padding: Vec<u8>,
 }
+
+/// Bytes of the per-cell width prefix ([`GlyphBlock::width_prefix`]).
+pub const CELL_WIDTH_PREFIX: usize = 3;
 
 impl GlyphBlock {
     pub fn glyph_count(&self) -> usize {
         self.data.len() / self.cell_size.max(1) as usize
     }
 
-    /// The stored image bytes of one glyph.
-    pub fn glyph_bytes(&self, index: usize) -> Option<&[u8]> {
+    fn prefix_len(&self) -> usize {
+        if self.width_prefix {
+            CELL_WIDTH_PREFIX
+        } else {
+            0
+        }
+    }
+
+    fn cell(&self, index: usize) -> Option<&[u8]> {
         let cs = self.cell_size as usize;
         let start = index.checked_mul(cs)?;
         self.data.get(start..start.checked_add(cs)?)
+    }
+
+    /// The stored image bytes of one glyph (after the width prefix, if any).
+    pub fn glyph_bytes(&self, index: usize) -> Option<&[u8]> {
+        self.cell(index)?.get(self.prefix_len()..)
+    }
+
+    /// The widths a [`width_prefix`](Self::width_prefix) cell stores; `None` for
+    /// documented cells or an index past the glyph count.
+    pub fn cell_widths(&self, index: usize) -> Option<CharWidths> {
+        if !self.width_prefix {
+            return None;
+        }
+        let c = self.cell(index)?;
+        Some(CharWidths {
+            left: c[0] as i8,
+            glyph_width: c[1],
+            char_width: c[2] as i8,
+        })
     }
 
     /// One glyph as `cell_width * cell_height` pixel values (`0..2^bpp`), row-major.
@@ -263,14 +318,19 @@ impl GlyphBlock {
                 value: values.len() as u64,
             });
         }
-        let packed = pixels::pack(values, self.bpp, self.cell_size as usize)?;
+        let pre = self.prefix_len();
         let cs = self.cell_size as usize;
+        let img = cs.saturating_sub(pre);
+        let packed = pixels::pack(values, self.bpp, img)?;
         let bad = || Error::InvalidField {
             what: "glyph index",
             value: index as u64,
         };
-        let start = index.checked_mul(cs).ok_or_else(bad)?;
-        let end = start.checked_add(cs).ok_or_else(bad)?;
+        let start = index
+            .checked_mul(cs)
+            .and_then(|s| s.checked_add(pre))
+            .ok_or_else(bad)?;
+        let end = start.checked_add(img).ok_or_else(bad)?;
         let dst = self.data.get_mut(start..end).ok_or_else(bad)?;
         dst.copy_from_slice(&packed);
         Ok(())
@@ -310,6 +370,10 @@ pub struct CodeMap {
     pub reserved: u16,
     /// Block index of the next code map (`pNext`).
     pub next: Option<usize>,
+    /// Runtime-variant files only: a stored `pNext` that addresses no block, kept
+    /// verbatim. Accepted only on a map spanning every code (`0x0000`-`0xFFFF`), which
+    /// ends the runtime's list walk before the link is followed. `next` is then `None`.
+    pub dangling_next: Option<u32>,
     pub method: MapMethod,
     pub padding: Vec<u8>,
 }
@@ -388,6 +452,72 @@ pub struct Font {
     pub slack: Vec<u8>,
     /// Bytes after `fileSize` in the parsed buffer.
     pub trailing: Vec<u8>,
+    /// The stored framing when it departs from the documented one ([`LooseFraming`]);
+    /// `None` for documented files.
+    pub loose: Option<LooseFraming>,
+}
+
+/// Header fields of a file whose framing the documented rules reject but the runtime
+/// reads (see the crate documentation). The parsed [`Font`] describes the file as if
+/// `fileSize` covered every block and every block `size` included its padding; these
+/// are the values actually stored, so the file writes back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LooseFraming {
+    /// `fileSize` as stored.
+    pub declared_file_size: u32,
+    /// Per block, in file order: alignment padding bytes the stored `size` leaves out
+    /// (0-3).
+    pub size_shortfall: Vec<u8>,
+}
+
+/// The documented framing of a loose file: `fileSize` set to the buffer length and each
+/// block `size` widened to its 4-byte-aligned extent. `None` unless every one of the
+/// `dataBlocks` blocks is in bounds, any widening covers zero bytes only, the blocks end
+/// exactly at the buffer end, and something actually differs from the stored header.
+fn normalize_loose(data: &[u8]) -> Option<(Vec<u8>, LooseFraming)> {
+    if data.len() < FILE_HEADER_SIZE || data.len() > u32::MAX as usize || data[..4] != FILE_SIG.0 {
+        return None;
+    }
+    let declared = rd_u32(data, 8);
+    let header_size = rd_u16(data, 12) as usize;
+    let count = rd_u16(data, 14) as usize;
+    if header_size < FILE_HEADER_SIZE || count == 0 || count > MAX_BLOCKS {
+        return None;
+    }
+    let mut out = data.to_vec();
+    let mut shortfall = Vec::with_capacity(count);
+    let mut off = header_size;
+    for _ in 0..count {
+        if off.checked_add(BLOCK_HEADER_SIZE)? > data.len() {
+            return None;
+        }
+        let size = rd_u32(data, off + 4) as usize;
+        if size < BLOCK_HEADER_SIZE {
+            return None;
+        }
+        let end = off.checked_add(size)?;
+        let aligned = end.checked_add(3)? & !3;
+        if aligned > data.len() || data[end..aligned].iter().any(|&b| b != 0) {
+            return None;
+        }
+        let pad = aligned - end;
+        if pad != 0 {
+            out[off + 4..off + 8].copy_from_slice(&((size + pad) as u32).to_le_bytes());
+        }
+        shortfall.push(pad as u8);
+        off = aligned;
+    }
+    if off != data.len() || (declared as usize == off && shortfall.iter().all(|&p| p == 0)) {
+        return None;
+    }
+    out[8..12].copy_from_slice(&(off as u32).to_le_bytes());
+    Some((
+        out,
+        LooseFraming {
+            declared_file_size: declared,
+            size_shortfall: shortfall,
+        },
+    ))
 }
 
 fn rd_u16(b: &[u8], o: usize) -> u16 {
@@ -495,7 +625,7 @@ fn parse_info(p: &[u8], at: usize, version: u16) -> Result<(FontInfo, [u32; 3])>
     Ok((info, [rd_u32(p, 8), rd_u32(p, 12), rd_u32(p, 16)]))
 }
 
-fn parse_glyphs(p: &[u8], at: usize, version: u16) -> Result<GlyphBlock> {
+fn parse_glyphs(p: &[u8], at: usize, version: u16, width_prefix: bool) -> Result<GlyphBlock> {
     need(p, 8, at)?;
     let (cw, ch, cs, bpp) = (p[0], p[1], rd_u16(p, 2), p[6]);
     if !(1..=8).contains(&bpp) {
@@ -504,7 +634,12 @@ fn parse_glyphs(p: &[u8], at: usize, version: u16) -> Result<GlyphBlock> {
             value: bpp as u64,
         });
     }
-    let expect = (cw as usize * ch as usize * bpp as usize).div_ceil(8);
+    let image = (cw as usize * ch as usize * bpp as usize).div_ceil(8);
+    let expect = if width_prefix {
+        image + CELL_WIDTH_PREFIX
+    } else {
+        image
+    };
     if cs as usize != expect {
         return Err(Error::InvalidField {
             what: "CGLP cellSize",
@@ -529,6 +664,7 @@ fn parse_glyphs(p: &[u8], at: usize, version: u16) -> Result<GlyphBlock> {
         bpp,
         flags: p[7],
         flags_reserved: version <= VERSION_1_0,
+        width_prefix,
         data: body[..whole].to_vec(),
         padding,
     })
@@ -617,6 +753,7 @@ fn parse_map(p: &[u8], at: usize) -> Result<(CodeMap, u32)> {
         ccode_end: ce,
         reserved: r,
         next: None,
+        dangling_next: None,
         method,
         padding,
     };
@@ -624,8 +761,24 @@ fn parse_map(p: &[u8], at: usize) -> Result<(CodeMap, u32)> {
 }
 
 impl Font {
-    /// Parse and strictly validate an NFTR file.
+    /// Parse and strictly validate an NFTR file. A file the documented rules reject is
+    /// read as the runtime variant described in the crate documentation when it
+    /// qualifies: loose framing ([`LooseFraming`]) together with width-prefixed cells.
     pub fn parse(data: &[u8]) -> Result<Self> {
+        match Self::parse_layout(data, false) {
+            Err(e) => match normalize_loose(data) {
+                Some((normal, loose)) => {
+                    let mut font = Self::parse_layout(&normal, true).map_err(|_| e)?;
+                    font.loose = Some(loose);
+                    Ok(font)
+                }
+                None => Err(e),
+            },
+            ok => ok,
+        }
+    }
+
+    fn parse_layout(data: &[u8], width_prefix: bool) -> Result<Self> {
         let file = NitroFile::parse(data).map_err(nitro_err)?;
         if file.header.signature != FILE_SIG {
             return Err(Error::BadMagic {
@@ -678,16 +831,22 @@ impl Font {
                 }
                 k if k == SIG_CGLP => {
                     n_glyph += 1;
-                    FontBlock::Glyphs(parse_glyphs(p, at, version)?)
+                    FontBlock::Glyphs(parse_glyphs(p, at, version, width_prefix)?)
                 }
-                k if k == SIG_CWDH => {
+                k if k == SIG_CWDH && !width_prefix => {
                     let (mut w, next) = parse_widths(p, at, version)?;
                     w.next = resolve(next, SIG_CWDH, "CWDH pNext")?;
                     FontBlock::Widths(w)
                 }
                 k if k == SIG_CMAP => {
                     let (mut m, next) = parse_map(p, at)?;
-                    m.next = resolve(next, SIG_CMAP, "CMAP pNext")?;
+                    m.next = match resolve(next, SIG_CMAP, "CMAP pNext") {
+                        Err(_) if width_prefix && m.ccode_begin == 0 && m.ccode_end == 0xFFFF => {
+                            m.dangling_next = Some(next);
+                            None
+                        }
+                        r => r?,
+                    };
                     FontBlock::Map(m)
                 }
                 other => FontBlock::Other {
@@ -714,6 +873,7 @@ impl Font {
             blocks,
             slack: file.slack().to_vec(),
             trailing: file.trailing.to_vec(),
+            loose: None,
         };
         if font.info().glyph_link.is_none() {
             return Err(Error::InvalidField {
@@ -790,6 +950,28 @@ impl Font {
         }
         out.extend_from_slice(&self.slack);
         out.extend_from_slice(&self.trailing);
+        if let Some(l) = &self.loose {
+            if l.size_shortfall.len() != self.blocks.len() {
+                return Err(Error::InvalidField {
+                    what: "loose framing block count",
+                    value: l.size_shortfall.len() as u64,
+                });
+            }
+            out[8..12].copy_from_slice(&l.declared_file_size.to_le_bytes());
+            let mut off = header_size;
+            for &pad in &l.size_shortfall {
+                let size = rd_u32(&out, off + 4) as usize;
+                if pad > 3 || size < BLOCK_HEADER_SIZE + pad as usize {
+                    return Err(Error::InvalidField {
+                        what: "loose framing size shortfall",
+                        value: pad as u64,
+                    });
+                }
+                out[off + 4..off + 8]
+                    .copy_from_slice(&((size - pad as usize) as u32).to_le_bytes());
+                off += size;
+            }
+        }
         Ok(out)
     }
 
@@ -844,7 +1026,10 @@ impl Font {
                 p.extend_from_slice(&m.ccode_end.to_le_bytes());
                 p.extend_from_slice(&m.method.raw().to_le_bytes());
                 p.extend_from_slice(&m.reserved.to_le_bytes());
-                p.extend_from_slice(&link(m.next)?);
+                match (m.next, m.dangling_next) {
+                    (None, Some(raw)) => p.extend_from_slice(&raw.to_le_bytes()),
+                    _ => p.extend_from_slice(&link(m.next)?),
+                }
                 match &m.method {
                     MapMethod::Direct { offset } => p.extend_from_slice(&offset.to_le_bytes()),
                     MapMethod::Table { indices } => {
@@ -944,8 +1129,13 @@ impl Font {
         self.own_widths(index).unwrap_or(self.info().default_width)
     }
 
-    /// The glyph's own width entry, if a width block covers it.
+    /// The glyph's own width entry: its cell's widths for width-prefixed cells, else the
+    /// first width block covering it.
     pub fn own_widths(&self, index: u16) -> Option<CharWidths> {
+        let g = self.glyphs();
+        if g.width_prefix {
+            return g.cell_widths(index as usize);
+        }
         self.width_blocks().iter().find_map(|w| {
             (index >= w.index_begin && index <= w.index_end)
                 .then(|| w.widths.get((index - w.index_begin) as usize).copied())

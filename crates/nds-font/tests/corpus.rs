@@ -44,6 +44,15 @@ impl Digest for NftrSubject {
         if !font.slack.is_empty() {
             coverage.insert("framing:slack".into());
         }
+        if g.width_prefix {
+            coverage.insert("cells:width-prefix".into());
+        }
+        if let Some(l) = &font.loose {
+            coverage.insert("framing:loose".into());
+            if l.size_shortfall.iter().any(|&p| p != 0) {
+                coverage.insert("framing:size-without-padding".into());
+            }
+        }
         if !roundtrip_ok {
             coverage.insert("roundtrip:differs".into());
         }
@@ -55,6 +64,9 @@ impl Digest for NftrSubject {
             match b {
                 FontBlock::Map(m) => {
                     coverage.insert(format!("map:{}", m.method.name()));
+                    if m.dangling_next.is_some() {
+                        coverage.insert("map:dangling-next".into());
+                    }
                     maps.push(json!({
                         "method": m.method.name(),
                         "begin": m.ccode_begin,

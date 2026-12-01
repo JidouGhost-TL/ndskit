@@ -152,7 +152,7 @@ pub fn metrics_json(font: &Font) -> Value {
             json!({"code": code, "char": ch, "glyph": glyph})
         })
         .collect();
-    json!({
+    let mut out = json!({
         "format": "NFTR",
         "version": format!("{}.{}", font.version >> 8, font.version & 0xFF),
         "font_type": info.font_type,
@@ -171,7 +171,17 @@ pub fn metrics_json(font: &Font) -> Value {
         "blocks": blocks,
         "glyphs": glyphs,
         "mapping": mapping,
-    })
+    });
+    // Runtime-variant fields appear only when present, so documented fonts keep their
+    // export unchanged.
+    if g.width_prefix {
+        out["cell"]["width_prefix"] = json!(true);
+    }
+    if let Some(l) = &font.loose {
+        out["loose_framing"] = json!({"declared_file_size": l.declared_file_size,
+            "size_shortfall": l.size_shortfall});
+    }
+    out
 }
 
 /// BDF 2.1 export (1 bit per pixel: values at or above half the maximum are set).

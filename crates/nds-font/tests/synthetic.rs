@@ -2,8 +2,8 @@
 //! and rejection of malformed input.
 use nds_font::{
     bdf, glyph_sheet, metrics_json, render_codes, render_text, split_codes, CharWidths, CodeMap,
-    Encoding, Font, FontBlock, FontInfo, GlyphBlock, MapMethod, RenderOptions, SheetOptions,
-    WidthBlock, VERSION_0_1, VERSION_1_1, VERSION_1_2,
+    Encoding, Font, FontBlock, FontInfo, GlyphBlock, LooseFraming, MapMethod, RenderOptions,
+    SheetOptions, WidthBlock, VERSION_0_1, VERSION_1_1, VERSION_1_2,
 };
 
 fn cw(left: i8, glyph_width: u8, char_width: i8) -> CharWidths {
@@ -25,6 +25,7 @@ fn glyphs(bpp: u8) -> GlyphBlock {
         bpp,
         flags: 0,
         flags_reserved: false,
+        width_prefix: false,
         data: vec![0; 4 * (4 * 3 * bpp as usize).div_ceil(8)],
         padding: vec![],
     };
@@ -79,6 +80,7 @@ fn font(version: u16) -> Font {
         FontBlock::Info(info),
         FontBlock::Glyphs(GlyphBlock {
             flags_reserved: version <= 0x0100,
+            width_prefix: false,
             ..glyphs(1)
         }),
         FontBlock::Widths(WidthBlock {
@@ -99,6 +101,7 @@ fn font(version: u16) -> Font {
             ccode_begin: 0x41,
             ccode_end: 0x42,
             reserved: 0,
+            dangling_next: None,
             next: Some(6),
             method: MapMethod::Direct { offset: 1 },
             padding: vec![0, 0],
@@ -107,6 +110,7 @@ fn font(version: u16) -> Font {
             ccode_begin: 0x3000,
             ccode_end: 0x3002,
             reserved: 0,
+            dangling_next: None,
             next: None,
             method: MapMethod::Scan {
                 entries: vec![(0x3000, 3), (0x3002, 2)],
@@ -117,6 +121,7 @@ fn font(version: u16) -> Font {
             ccode_begin: 0x20,
             ccode_end: 0x42,
             reserved: 0,
+            dangling_next: None,
             next: Some(5),
             method: MapMethod::Table {
                 indices: {
@@ -135,6 +140,7 @@ fn font(version: u16) -> Font {
         blocks,
         slack: vec![],
         trailing: vec![],
+        loose: None,
     }
 }
 
@@ -294,4 +300,105 @@ fn rejects_malformed_input() {
         }
     }
     assert!(Font::parse(&none.to_bytes().unwrap()).is_err());
+}
+
+/// The runtime variant: width-prefixed cells, a raw table under `CWDH`, a `fileSize`
+/// short of the blocks and a block size without its alignment padding.
+fn prefixed_font(loose: Option<LooseFraming>) -> Font {
+    let info = FontInfo {
+        font_type: 0,
+        linefeed: 4,
+        alter_char_index: 0,
+        default_width: cw(0, 4, 5),
+        encoding: 1,
+        reserved_old: 0,
+        glyph_link: Some(1),
+        width_link: Some(2),
+        map_link: Some(3),
+        extension: vec![],
+    };
+    // Three 4x3 1bpp cells of 3 width bytes + 2 image bytes: 8 + 15 = 23, padded to 24.
+    let mut g = GlyphBlock {
+        cell_size: 5,
+        width_prefix: true,
+        data: vec![0; 15],
+        padding: vec![0],
+        ..glyphs(1)
+    };
+    for (i, w) in [[0u8, 0, 2], [0xFF, 4, 3], [1, 1, 3]].iter().enumerate() {
+        g.data[i * 5..i * 5 + 3].copy_from_slice(w);
+    }
+    g.set_glyph_pixels(1, &[1; 12]).unwrap();
+    Font {
+        version: VERSION_1_1,
+        header_extension: vec![],
+        blocks: vec![
+            FontBlock::Info(info),
+            FontBlock::Glyphs(g),
+            FontBlock::Other {
+                kind: *b"HDWC",
+                payload: vec![8, 7, 12, 0, 16, 0, 0, 0, 0xAA, 0x55, 0, 0],
+            },
+            // The last map spans every code and links past the file end.
+            FontBlock::Map(CodeMap {
+                ccode_begin: 0,
+                ccode_end: 0xFFFF,
+                reserved: 0,
+                next: None,
+                dangling_next: Some(0xFFFF_FFF0),
+                method: MapMethod::Scan {
+                    entries: vec![(0x41, 0), (0x42, 1), (0x43, 2)],
+                },
+                padding: vec![0, 0],
+            }),
+        ],
+        slack: vec![],
+        trailing: vec![],
+        loose,
+    }
+}
+
+#[test]
+fn width_prefixed_cells_with_loose_framing() {
+    let f = prefixed_font(Some(LooseFraming {
+        declared_file_size: 0x40,
+        size_shortfall: vec![0, 1, 0, 0],
+    }));
+    let bytes = f.to_bytes().unwrap();
+    assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 0x40);
+    // CGLP at 0x2C stores 31 (no padding byte); CWDH still starts at 0x2C + 32.
+    assert_eq!(
+        u32::from_le_bytes(bytes[0x30..0x34].try_into().unwrap()),
+        31
+    );
+    assert_eq!(&bytes[0x4C..0x50], b"HDWC");
+    let back = Font::parse(&bytes).unwrap();
+    assert_eq!(back, f);
+    assert_eq!(back.to_bytes().unwrap(), bytes);
+    let g = back.glyphs();
+    assert_eq!(g.glyph_count(), 3);
+    assert_eq!(g.glyph_pixels(1).unwrap(), vec![1; 12]);
+    assert_eq!(g.glyph_pixels(0).unwrap(), vec![0; 12]);
+    assert_eq!(back.widths_of(1), cw(-1, 4, 3));
+    assert_eq!(back.own_widths(2), Some(cw(1, 1, 3)));
+    assert!(back.width_blocks().is_empty());
+    assert_eq!(back.find_glyph_index(0x42), Some(1));
+    assert!(metrics_json(&back)["cell"]["width_prefix"] == true);
+    assert!(glyph_sheet(&back, &SheetOptions::default()).is_ok());
+    assert!(render_text(&back, "ABC", &RenderOptions::default()).is_ok());
+
+    // The variant is only read together with the loose framing it was found with: the
+    // same cells under documented framing are rejected (cellSize mismatch).
+    let documented = prefixed_font(None).to_bytes().unwrap();
+    assert!(Font::parse(&documented).is_err());
+    // A link that addresses no block is kept only on a map spanning every code.
+    let mut narrow = f.clone();
+    if let FontBlock::Map(m) = &mut narrow.blocks[3] {
+        m.ccode_begin = 0x41;
+    }
+    assert!(Font::parse(&narrow.to_bytes().unwrap()).is_err());
+    // Blocks that do not end at the buffer end are not loose framing.
+    let mut short = bytes.clone();
+    short.push(0);
+    assert!(Font::parse(&short).is_err());
 }
