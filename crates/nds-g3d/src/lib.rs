@@ -261,16 +261,31 @@ impl G3dFile {
                     r => r?,
                 })
             } else if kind == BLK_TEX0 && (sig.0 == SIG_BTX0 || i == 1) && i < 2 {
-                match TexSet::parse(blk) {
-                    // A last block whose size counts only its pools runs to the file end.
-                    Err(e) if i + 1 == file.blocks.len() && !file.slack().is_empty() => {
-                        let whole = &file.bytes[b.offset..];
+                let last = i + 1 == file.blocks.len() && !file.slack().is_empty();
+                let whole = &file.bytes[b.offset..];
+                let documented = TexSet::parse(blk);
+                // A last block whose size is the file offset of its texel pool runs to the
+                // file end; read that way first when the documented reading fails or has
+                // to cut the last pool short.
+                let texel_sized =
+                    if last && documented.as_ref().map_or(true, |t| t.short_pool.is_some()) {
+                        TexSet::parse_texel_sized(whole, b.offset as u32).ok()
+                    } else {
+                        None
+                    };
+                G3dBlock::Textures(match (documented, texel_sized) {
+                    (_, Some(t)) => {
+                        pool_sized = true;
+                        t
+                    }
+                    // So does a last block whose size counts only its pools.
+                    (Err(e), None) if last => {
                         let t = TexSet::parse_pool_sized(whole).map_err(|_| e)?;
                         pool_sized = true;
-                        G3dBlock::Textures(t)
+                        t
                     }
-                    r => G3dBlock::Textures(r?),
-                }
+                    (r, None) => r?,
+                })
             } else {
                 return Err(Error::invalid(
                     "block kind",

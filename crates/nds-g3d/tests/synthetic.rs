@@ -42,6 +42,8 @@ fn btx0() -> G3dFile {
         gaps: Default::default(),
         empty_offsets: [None; 4],
         size_counts_pools: false,
+        size_to_texels: None,
+        tex4x4_size_with_idx: false,
         pltt_dict: Default::default(),
         aliases: Vec::new(),
         short_pool: None,
@@ -150,6 +152,41 @@ fn tex_header_variants_round_trip() {
     assert!(bt.tex4x4_info.ofs_dict_zero && !bt.tex_info.ofs_dict_zero);
     assert!(bt.size_counts_pools);
     assert_eq!(back.write(), bytes);
+    // A block size holding the file offset of the texel pool.
+    let mut f = btx0();
+    let G3dBlock::Textures(t) = &mut f.blocks[0] else {
+        unreachable!()
+    };
+    t.size_to_texels = Some(0x14);
+    let sized = f.write();
+    let back = G3dFile::parse(&sized).unwrap();
+    let bt = back.textures().unwrap();
+    assert_eq!(bt.size_to_texels, Some(0x14));
+    assert!(!bt.size_counts_pools);
+    assert_eq!(back.write(), sized);
+    // Any other short size is still rejected.
+    let mut b = sized.clone();
+    b[0x14 + 4] += 4;
+    assert!(G3dFile::parse(&b).is_err());
+    // A 4x4 size that counts the texel words and the index data together.
+    let mut f = btx0();
+    let G3dBlock::Textures(t) = &mut f.blocks[0] else {
+        unreachable!()
+    };
+    t.dict_tex.entries[0].data[..4].copy_from_slice(&(5u32 << 26).to_le_bytes());
+    t.tex4x4_data = core::mem::take(&mut t.tex_data)[..16].to_vec();
+    t.tex4x4_idx = vec![0x11; 8];
+    t.tex4x4_size_with_idx = true;
+    let combined = f.write();
+    assert_eq!(
+        u16::from_le_bytes([combined[0x14 + 28], combined[0x14 + 29]]),
+        3
+    );
+    let back = G3dFile::parse(&combined).unwrap();
+    let bt = back.textures().unwrap();
+    assert!(bt.tex4x4_size_with_idx);
+    assert_eq!((bt.tex4x4_data.len(), bt.tex4x4_idx.len()), (16, 8));
+    assert_eq!(back.write(), combined);
     // Both offsets 0 is not accepted.
     let mut b = bytes.clone();
     b[0x14 + 14] = 0;

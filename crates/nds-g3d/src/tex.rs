@@ -190,6 +190,22 @@ pub struct TexSet {
     /// bytes) instead of the whole block. Corpus-derived: one converter writes this; the
     /// block then runs to the end of the file. See [`TexSet::parse_pool_sized`].
     pub size_counts_pools: bool,
+    /// The block `size` holds the file offset of the texel pool (the block's own file
+    /// offset plus `texInfo.ofsTex`, i.e. the file header, offset table, block header and
+    /// dictionaries) instead of the block's size; the block then runs to the end of the
+    /// file. Holds the block's file offset, so a write stores the same value. A runtime
+    /// loader in our decompiles reaches the block through the offset table and every
+    /// pool through its own `ofs*` and `size*` fields, and never reads the block `size`.
+    /// Corpus-derived: one converter writes this. See [`TexSet::parse_texel_sized`].
+    pub size_to_texels: Option<u32>,
+    /// `tex4x4Info.sizeTex` counts the 4×4 texel words and their palette-index data
+    /// together (1.5 × the texel words) instead of the texel words alone; the index data
+    /// still starts at `ofsTexPlttIdx`, right after the texel words. A runtime loader in
+    /// our decompiles allocates and copies `sizeTex << 3` texel bytes and `sizeTex << 2`
+    /// index bytes from the two offsets, so the copies run on into the following data
+    /// while every texture addresses only its own words. Corpus-derived: one converter
+    /// writes this.
+    pub tex4x4_size_with_idx: bool,
     /// Where `plttInfo.ofsDict` points when the block holds no palette dictionary of its
     /// own (`dict_pltt` is then empty). Corpus-derived converter quirks.
     pub pltt_dict: PlttDictPlacement,
@@ -216,6 +232,17 @@ pub struct TexSet {
     pub offset_base: Option<u16>,
 }
 
+/// How a block's stored `size` is read ([`TexSet`] fields).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SizeRule {
+    /// The documented whole-block size.
+    Block,
+    /// [`TexSet::size_counts_pools`].
+    Pools,
+    /// [`TexSet::size_to_texels`], with the block's file offset.
+    ToTexels(u32),
+}
+
 /// Placement of the palette dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlttDictPlacement {
@@ -231,14 +258,21 @@ pub enum PlttDictPlacement {
 impl TexSet {
     /// Parse the block (`data` starts at the `TEX0` header and is `size` bytes long).
     pub fn parse(data: &[u8]) -> Result<Self> {
-        Self::parse_inner(data, false)
+        Self::parse_inner(data, SizeRule::Block)
+    }
+
+    /// Parse a block, stored at file offset `block_offset`, whose stored `size` is the
+    /// file offset of its texel pool ([`TexSet::size_to_texels`]); `data` is the whole
+    /// block, up to the end of the file.
+    pub fn parse_texel_sized(data: &[u8], block_offset: u32) -> Result<Self> {
+        Self::parse_inner(data, SizeRule::ToTexels(block_offset))
     }
 
     /// Parse a block whose stored `size` is the sum of its pool sizes
     /// ([`TexSet::size_counts_pools`]); `data` is the whole block, which must end exactly
     /// where its last pool (or gap) ends.
     pub fn parse_pool_sized(data: &[u8]) -> Result<Self> {
-        Self::parse_inner(data, true)
+        Self::parse_inner(data, SizeRule::Pools)
     }
 
     fn pool_bytes(r: &Reader) -> Result<usize> {
@@ -248,16 +282,22 @@ impl TexSet {
         Ok(tex + t4 + t4 / 2 + pl)
     }
 
-    fn parse_inner(data: &[u8], pool_sized: bool) -> Result<Self> {
+    fn parse_inner(data: &[u8], rule: SizeRule) -> Result<Self> {
         let r = Reader::new(data);
         if r.bytes(0, 4)? != b"TEX0" {
             return Err(Error::invalid("TEX0 kind", 0, r.u32(0)? as u64));
         }
         let stored = r.u32(4)? as usize;
-        let ok = if pool_sized {
-            stored == Self::pool_bytes(&r)? && stored != data.len()
-        } else {
-            stored == data.len()
+        let ok = match rule {
+            SizeRule::Block => stored == data.len(),
+            SizeRule::Pools => stored == Self::pool_bytes(&r)? && stored != data.len(),
+            SizeRule::ToTexels(at) => {
+                let ofs_tex = r.u32(20)? as usize;
+                ofs_tex >= TEX_HEADER_SIZE
+                    && ofs_tex <= data.len()
+                    && stored == at as usize + ofs_tex
+                    && stored != data.len()
+            }
         };
         let size = data.len();
         if !ok || size < TEX_HEADER_SIZE {
@@ -279,9 +319,21 @@ impl TexSet {
             ofs_dict_zero: r.u16(30)? == 0,
         };
         let size_4x4 = (r.u16(28)? as usize) << 3;
-        let ofs_dict4 = r.u16(30)? as usize;
         let ofs_4x4 = r.u32(36)? as usize;
         let ofs_idx = r.u32(40)? as usize;
+        // [`TexSet::tex4x4_size_with_idx`]: the index data starts two thirds of the way
+        // into the declared size (never the case for the documented layout, where it
+        // starts after the whole declared size).
+        let tex4x4_size_with_idx = size_4x4 > 0
+            && size_4x4.is_multiple_of(3)
+            && ofs_idx > ofs_4x4
+            && ofs_idx - ofs_4x4 == size_4x4 / 3 * 2;
+        let (len_4x4, len_idx) = if tex4x4_size_with_idx {
+            (size_4x4 / 3 * 2, size_4x4 / 3)
+        } else {
+            (size_4x4, size_4x4 / 2)
+        };
+        let ofs_dict4 = r.u16(30)? as usize;
         let pltt_info = PoolInfo {
             vram_key: r.u32(44)?,
             flag: r.u16(50)?,
@@ -315,8 +367,8 @@ impl TexSet {
         let regions = [
             (ofs_dict_pltt, 0usize),
             (ofs_tex, size_tex),
-            (ofs_4x4, size_4x4),
-            (ofs_idx, size_4x4 / 2),
+            (ofs_4x4, len_4x4),
+            (ofs_idx, len_idx),
             (ofs_pltt, size_pltt),
         ];
         let mut pos = ofs_dict + dict_tex.size();
@@ -402,7 +454,12 @@ impl TexSet {
             pltt_data,
             gaps,
             empty_offsets,
-            size_counts_pools: pool_sized,
+            size_counts_pools: rule == SizeRule::Pools,
+            tex4x4_size_with_idx,
+            size_to_texels: match rule {
+                SizeRule::ToTexels(at) => Some(at),
+                _ => None,
+            },
             pltt_dict,
             aliases,
             short_pool,
@@ -491,7 +548,9 @@ impl TexSet {
             + self.pltt_data.len();
         put32(
             out,
-            if self.size_counts_pools {
+            if let Some(at) = self.size_to_texels {
+                at as usize + offs[0] as usize
+            } else if self.size_counts_pools {
                 pools
             } else {
                 base + body.len()
@@ -515,7 +574,14 @@ impl TexSet {
         put16(out, self.tex_info.dummy);
         put32(out, offs[0]);
         put32(out, self.tex4x4_info.vram_key);
-        put16(out, units(1, self.tex4x4_data.len()));
+        put16(
+            out,
+            if self.tex4x4_size_with_idx {
+                units(1, self.tex4x4_data.len() + self.tex4x4_idx.len())
+            } else {
+                units(1, self.tex4x4_data.len())
+            },
+        );
         put16(
             out,
             if self.tex4x4_info.ofs_dict_zero {

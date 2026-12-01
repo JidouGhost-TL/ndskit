@@ -91,6 +91,12 @@ fn textures_json(
     if t.size_counts_pools {
         coverage.insert("tex:size-counts-pools".into());
     }
+    if t.tex4x4_size_with_idx {
+        coverage.insert("tex:4x4-size-with-idx".into());
+    }
+    if t.size_to_texels.is_some() {
+        coverage.insert("tex:size-to-texels".into());
+    }
     match t.pltt_dict {
         nds_g3d::tex::PlttDictPlacement::Own => {}
         nds_g3d::tex::PlttDictPlacement::Unset => {
