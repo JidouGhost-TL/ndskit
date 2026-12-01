@@ -10,10 +10,12 @@ use serde_json::json;
 
 use super::decode::{ex, file, json_file, verify, Ctx, Outcome};
 
-/// Extensions of files that are plain text when they decode as text.
-const TEXT_EXTS: [&str; 19] = [
+/// Extensions of files that are plain text when they decode as text. `cell`: one
+/// engine's object settings, read by its loader as `KEY: value` lines (a token up to
+/// `:`, then values up to the line feed); their `CELL_` start is not a binary magic.
+const TEXT_EXTS: [&str; 20] = [
     "txt", "csv", "xml", "ini", "h", "c", "lua", "html", "htm", "stt", "kbdmap", "cfg", "json",
-    "def", "lst", "sadl", "tsv", "inf", "bat",
+    "def", "lst", "sadl", "tsv", "inf", "bat", "cell",
 ];
 
 /// Extensions the offset-table detector is tried on (the survey's containers).
