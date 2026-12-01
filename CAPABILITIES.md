@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 137 | 131 | 6 | 0 |
+| all | 138 | 132 | 6 | 0 |
 
 ## rom
 
@@ -69,6 +69,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `gfx.grph` | nds-engine-gfx | parse, decode, reproduce | 2 | `GRPH` | `engine-grph` | Engine GRPH NITRO-framed graphics file: palette, animation-table and image blocks, including run-length-coded and composite pixel images, decoded and rendered to RGBA, kept byte-identical. |
 | `gfx.itlp` | nds-onyx | parse, reproduce | 2 | `ITLP` | `onyx-palette-index` | Engine `ITLP` palette-index objects for 4x4-compressed texels; the layout is corpus-inferred. |
 | `gfx.lxet` | nds-onyx | parse, decode, reproduce | 2 | `LXET` | `onyx-texels` `onyx-texture-render` | Engine `LXET` texel objects, plain or LZ77-compressed, decoded to RGBA (greyscale or with a bound palette); the layout is corpus-inferred. |
+| `gfx.nametex` | nds-engine-gfx | parse, decode, reproduce | 2 |  | `engine-nametex` | Engine name-headed texture (.tx): a 0x40-byte texture name in place of a signature, GX texel formats and palette decoded to RGBA, kept byte-identical. |
 | `gfx.nbf` | nds-g2d-legacy | parse, decode, reproduce | 2 |  | `legacy-nbf-set` | Headerless ntexconv NBF output sets (.nbfc/.nbfp/.nbfs character, palette and screen data), shape inferred from the matched set and decoded to RGBA. |
 | `gfx.ncao` | nds-g2d-legacy | parse, reproduce | 2 | `NCAO` | `legacy-framed` | NCAO NITRO-framed 2D files with no official layout; blocks are kept opaque. |
 | `gfx.ncbr` | nds-g2d | parse, decode, reproduce, author | 2 | `NCBR` | `nitro-ncbr` | NCGR-compatible character data stored in bitmap pixel layout. |

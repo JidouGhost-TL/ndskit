@@ -4,7 +4,8 @@
 //! One key per format: `gif`, `engine-nimg`, `engine-rgca`, `engine-ntex`, `engine-ftex`,
 //! `engine-vchr`, `engine-vpal`, `engine-vscr`, `engine-grph`, `engine-bldt` (the body
 //! kind comes from `args.ext`, the extension the file shipped with), `engine-piff`,
-//! `engine-ngr1`, `engine-fnt1`, `engine-collision-mesh`, `engine-dst1`, `engine-nfid`, `engine-pscr` and `engine-flap`.
+//! `engine-ngr1`, `engine-fnt1`, `engine-collision-mesh`, `engine-dst1`, `engine-nfid`, `engine-pscr`, `engine-flap`
+//! and `engine-nametex`.
 //! Each digest records the parsed fields, whether the file writes back byte-identically
 //! and hashes of the decoded output. Images that need a partner file are drawn with a
 //! grey ramp here.
@@ -19,6 +20,7 @@ use nds_engine_gfx::colmesh::CollisionMesh;
 use nds_engine_gfx::ftex::Ftex;
 use nds_engine_gfx::gif::{Gif, GifBlock};
 use nds_engine_gfx::grph::{Grph, Pixels as GrphPixels};
+use nds_engine_gfx::nametex::NameTexture;
 use nds_engine_gfx::nimg::{Nimg, Pixels};
 use nds_engine_gfx::ntex::Ntex;
 use nds_engine_gfx::piff::{Chunk, Piff};
@@ -196,6 +198,41 @@ fn engine_rgca_matches_spec() {
 
 fn img_hash(img: &formatkit_core::Image) -> Value {
     json!({"width": img.width, "height": img.height, "rgba_hash": hash_bytes(&img.rgba)})
+}
+
+struct NameTexSubject;
+
+impl Digest for NameTexSubject {
+    fn digest(&self, bytes: &[u8], _args: &Args) -> formatkit_core::Result<Value> {
+        let t = NameTexture::parse(bytes).map_err(|e| malformed("parse", e))?;
+        let mut coverage = BTreeSet::new();
+        let out = t.to_bytes().map_err(|e| malformed("write", e))?;
+        let roundtrip_ok = roundtrip(bytes, &out, &mut coverage);
+        coverage.insert(format!("gx-format:{}", t.format_name()));
+        if t.name_field[t.name().len() + 1..]
+            .iter()
+            .any(|&b| b != 0xCC)
+        {
+            coverage.insert("name-fill:other".into());
+        }
+        if t.runtime != [0xCC; 8] {
+            coverage.insert("runtime:set".into());
+        }
+        if t.gx_format == nds_engine_gfx::nametex::DIRECT {
+            coverage.insert("palette:none".into());
+        }
+        let img = t.to_image().map_err(|e| malformed("image", e))?;
+        with_file_hash(
+            json!({"coverage": coverage, "roundtrip": roundtrip_ok,
+                   "name": String::from_utf8_lossy(t.name()),
+                   "fields": {"gx_format": t.gx_format, "size": [t.width, t.height],
+                              "source_size": [t.source_width, t.source_height],
+                              "size_codes": [t.s_size, t.t_size], "param": t.param,
+                              "field50": t.field50, "palette_bytes": t.palette_bytes},
+                   "rgba": hash_bytes(&img.rgba)}),
+            bytes,
+        )
+    }
 }
 
 struct NtexSubject;
@@ -558,6 +595,11 @@ impl Digest for PiffSubject {
             bytes,
         )
     }
+}
+
+#[test]
+fn engine_nametex_matches_spec() {
+    formatkit_corpus_test::run_dir("engine-nametex", &NameTexSubject);
 }
 
 #[test]

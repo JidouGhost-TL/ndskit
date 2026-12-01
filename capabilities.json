@@ -1223,6 +1223,22 @@
       ],
       "category": "gfx",
       "corpus_keys": [
+        "engine-nametex"
+      ],
+      "crate": "nds-engine-gfx",
+      "id": "gfx.nametex",
+      "notes": "Engine name-headed texture (.tx): a 0x40-byte texture name in place of a signature, GX texel formats and palette decoded to RGBA, kept byte-identical.",
+      "signatures": [],
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce"
+      ],
+      "category": "gfx",
+      "corpus_keys": [
         "legacy-nbf-set"
       ],
       "crate": "nds-g2d-legacy",
@@ -2448,18 +2464,18 @@
   "summary": {
     "by_capability": {
       "author": 57,
-      "decode": 99,
+      "decode": 100,
       "edit": 24,
-      "parse": 134,
-      "reproduce": 125
+      "parse": 135,
+      "reproduce": 126
     },
     "by_tier": {
       "0": 0,
       "1": 6,
-      "2": 131,
+      "2": 132,
       "3": 0
     },
-    "formats": 137
+    "formats": 138
   },
   "tool": "ndskit",
   "verified_patches": [

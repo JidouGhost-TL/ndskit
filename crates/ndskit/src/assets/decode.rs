@@ -191,6 +191,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
     let sig = if collision { "" } else { sig };
     let mut out = match sig {
         _ if o.meta.get("cartridge").is_some() => cartridge(ctx, i),
+        _ if header_only_cartridge(data) => cartridge_header(ctx, i, data),
         "BANNER" => banner(ctx, i, data),
         "NARC" => narc(ctx, data),
         "CONCAT" | "TBND" => concat(ctx, i),
@@ -228,6 +229,7 @@ pub fn decode(ctx: &Ctx, i: usize) -> Outcome {
             _ => (sig == super::onyx::SCENE_SIG)
                 .then(|| super::onyx::scene(ctx, i, data))
                 .flatten()
+                .or_else(|| super::engine_gfx::nametex(ctx, i, data))
                 .or_else(|| super::engine::engine(ctx, i, data))
                 .or_else(|| super::legacy::media(ctx, i, data))
                 .or_else(|| super::text::text(ctx, i, data))
@@ -431,6 +433,75 @@ fn cartridge(ctx: &Ctx, i: usize) -> Outcome {
     let mut info = ctx.objs[i].meta["cartridge"].clone();
     info["members"] = json!(members);
     out.info = info;
+    out
+}
+
+/// Bytes past which a cartridge header's fields are read (`CARDRomHeader` through the
+/// header checksum).
+const CARTRIDGE_HEADER_LEN: usize = 0x160;
+
+/// A cartridge header with no cartridge image behind it: a header template, or a
+/// download-play child image cut short inside its header (a program registers such a
+/// file as a child image by path; the image is the documented cartridge layout). The
+/// header must name itself (printable title, upper-case alphanumeric game and maker
+/// codes, a unit code of at most 3) and place the ARM9 program in main memory. Whole
+/// child images are walked as cartridges before this is asked.
+fn header_only_cartridge(data: &[u8]) -> bool {
+    let code = |b: &[u8]| {
+        b.iter()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    };
+    let u32_at = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
+    let main = |a: u32| (0x0200_0000..0x0240_0000).contains(&a);
+    data.len() >= 0x30
+        && (0x20..0x7F).contains(&data[0])
+        && data[..0x0C]
+            .iter()
+            .all(|&c| c == 0 || (0x20..0x7F).contains(&c))
+        && code(&data[0x0C..0x10])
+        && code(&data[0x10..0x12])
+        && data[0x12] <= 3
+        && main(u32_at(0x24))
+        && main(u32_at(0x28))
+}
+
+/// The header facts of a [`header_only_cartridge`]: the fields that lie inside the
+/// bytes, and the checksums when the header is complete. There is no image to walk.
+fn cartridge_header(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
+    let mut out = Outcome::new("nds-rom");
+    let mut b = data[..data.len().min(CARTRIDGE_HEADER_LEN)].to_vec();
+    b.resize(CARTRIDGE_HEADER_LEN, 0);
+    let h = match ndskit::rom::Header::parse(&b) {
+        Ok(h) => h,
+        Err(e) => {
+            err(&mut out, "cartridge header", e);
+            return out;
+        }
+    };
+    let has = |end: usize| data.len() >= end;
+    let bin = |x: &ndskit::rom::Binary| {
+        json!({"rom_offset": x.rom_offset, "entry": x.entry, "ram_address": x.ram_address,
+               "size": x.size})
+    };
+    let mut v = json!({"kind": "cartridge-header", "length": data.len(),
+                       "complete": has(CARTRIDGE_HEADER_LEN), "title": h.title,
+                       "game_code": h.game_code, "maker_code": h.maker_code,
+                       "unit_code": h.unit_code});
+    if has(0x1F) {
+        v["revision"] = json!(h.revision);
+    }
+    v["arm9"] = bin(&h.arm9);
+    if has(0x40) {
+        v["arm7"] = bin(&h.arm7);
+    }
+    if has(CARTRIDGE_HEADER_LEN) {
+        v["header_crc16_ok"] = json!(h.header_crc16_ok);
+        v["logo_crc16_ok"] = json!(h.logo_crc16_ok);
+        v["banner_offset"] = json!(h.banner_offset);
+        v["image_after_header"] = json!(data[CARTRIDGE_HEADER_LEN..].iter().any(|&c| c != 0));
+    }
+    out.info = v.clone();
+    json_file(ctx, &mut out, ex(&ctx.objs[i], ".header.json"), &v);
     out
 }
 

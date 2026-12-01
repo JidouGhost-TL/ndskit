@@ -45,6 +45,16 @@ pub const FORMATS: &[FormatEntry] = &[
         notes: "Engine NTEX texture, in its three unrelated header layouts sharing the signature: GX texel formats and palettes decoded to RGBA, kept byte-identical.",
     },
     FormatEntry {
+        id: "gfx.nametex",
+        category: Category::Gfx,
+        crate_name: "nds-engine-gfx",
+        capabilities: caps::PDR,
+        tier: 2,
+        signatures: &[],
+        corpus_keys: &["engine-nametex"],
+        notes: "Engine name-headed texture (.tx): a 0x40-byte texture name in place of a signature, GX texel formats and palette decoded to RGBA, kept byte-identical.",
+    },
+    FormatEntry {
         id: "gfx.ftex",
         category: Category::Gfx,
         crate_name: "nds-engine-gfx",

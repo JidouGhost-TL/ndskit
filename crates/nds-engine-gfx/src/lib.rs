@@ -39,6 +39,7 @@ pub mod ftex;
 pub mod gif;
 pub mod grph;
 pub mod nfid;
+pub mod nametex;
 pub mod ngr1;
 pub mod nimg;
 pub mod ntex;

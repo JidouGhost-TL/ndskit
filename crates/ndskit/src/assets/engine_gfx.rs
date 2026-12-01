@@ -11,6 +11,7 @@ use ndskit::engine_gfx::fnt1::Fnt1;
 use ndskit::engine_gfx::ftex::Ftex;
 use ndskit::engine_gfx::gif::Gif;
 use ndskit::engine_gfx::grph::Grph;
+use ndskit::engine_gfx::nametex::NameTexture;
 use ndskit::engine_gfx::nfid::Nfid;
 use ndskit::engine_gfx::ngr1::Ngr1;
 use ndskit::engine_gfx::nimg::{Nimg, Pixels};
@@ -254,6 +255,23 @@ fn rgca(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
 
 fn fail(out: &mut Outcome, what: &str, e: impl std::fmt::Display) {
     out.errors.push(format!("{what}: {e}"));
+}
+
+/// A name-headed texture (`.tx`), whatever its signature: its first bytes are the
+/// texture's name, so the row is filed under its own format, `nametex`. `None` unless
+/// the bytes parse as one.
+pub fn nametex(ctx: &Ctx, i: usize, data: &[u8]) -> Option<Outcome> {
+    let t = NameTexture::parse(data).ok()?;
+    let mut out = Outcome::new("nds-engine-gfx");
+    out.format = Some("nametex".into());
+    verify(&mut out, ctx, data, t.to_bytes().map_err(|e| e.to_string()));
+    out.info = json!({"name": String::from_utf8_lossy(t.name()), "gx_format": t.format_name(),
+                      "size": [t.width, t.height]});
+    match t.to_image() {
+        Ok(img) => png(ctx, &mut out, ex(&ctx.objs[i], ".png"), &img),
+        Err(e) => fail(&mut out, "name-headed texture", e),
+    }
+    Some(out)
 }
 
 fn ntex(ctx: &Ctx, i: usize, data: &[u8]) -> Outcome {
