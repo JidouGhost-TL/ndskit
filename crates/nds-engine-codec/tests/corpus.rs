@@ -8,7 +8,8 @@
 //! - `engine-pack`: one `PACK` part per sample: header, a hash of the part's decoded
 //!   bytes, and whether the shipped-rules LZ encoder reproduces the stored stream.
 //! - `engine-rle`: one `RLE!` file per sample: per-block mode, sizes and decoded hash,
-//!   the pad layout, and whether the shipped encoder rebuilds the file byte for byte.
+//!   the pad layout (`align:4` for the 4-byte block alignment), and whether the shipped
+//!   encoder rebuilds the file byte for byte.
 //! - `engine-lmpk`, `engine-lmp2`: one `LMPK` / `LMP2` wrapper per sample: header, a
 //!   hash of the decoded payload and its signature; `LMPK` also records whether
 //!   formatkit's zlib encoder decodes back (it is not the shipped encoder).
@@ -157,6 +158,9 @@ impl Digest for Rle {
             .into(),
         );
         coverage.insert(format!("final-pad:{}", f.final_pad));
+        if f.align != 2 {
+            coverage.insert(format!("align:{}", f.align));
+        }
         let mut blocks = Vec::new();
         let mut rebuilt = f.clone();
         for (b, r) in f.blocks.iter().zip(rebuilt.blocks.iter_mut()) {

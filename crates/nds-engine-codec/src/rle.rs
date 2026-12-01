@@ -20,6 +20,12 @@
 //! is reached. A block that ends on an odd offset is followed by one `0x00` byte when
 //! another block follows; after the last block that byte is optional.
 //!
+//! Another title's files align every block to 4 bytes instead (zero pad bytes, after
+//! the last block as well): the program code addresses each block through an offset
+//! table whose entries are the 4-aligned block starts, and the file loader rounds file
+//! sizes up to 4. [`RleFile::parse`] reads the 2-byte layout first and the 4-byte one
+//! when that fails; [`RleFile::align`] records which.
+//!
 //! The shipped encoder ([`encode_block`]) is greedy over runs of up to 128 equal
 //! units: a run of three or more is a run token; a run of exactly two joins a pending
 //! literal when it fits (literal length + 2 <= 128) and is a run token otherwise; a
@@ -49,8 +55,10 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RleFile {
     pub blocks: Vec<Block>,
-    /// The optional `0x00` after an odd-ending last block is present.
+    /// The optional pad after the last block is present.
     pub final_pad: bool,
+    /// Block alignment: 2 (the pad is one `0x00` after an odd end) or 4.
+    pub align: u8,
 }
 
 pub fn is_rle(data: &[u8]) -> bool {
@@ -160,6 +168,11 @@ impl RleFile {
     /// mode, a 24-bit size, and a stream that decodes to exactly that size using
     /// exactly its declared length; zero pad bytes only where the layout allows them.
     pub fn parse(data: &[u8]) -> Result<Self> {
+        Self::parse_aligned(data, 2).or_else(|e| Self::parse_aligned(data, 4).map_err(|_| e))
+    }
+
+    fn parse_aligned(data: &[u8], align: u8) -> Result<Self> {
+        let a = align as usize;
         let mut p = 0;
         let mut blocks = Vec::new();
         let mut final_pad = false;
@@ -193,11 +206,15 @@ impl RleFile {
                 stream: s.to_vec(),
             });
             let mut e = p + HEADER_LEN + len;
-            if e % 2 == 1 && e < data.len() {
-                if data[e] != 0 {
-                    return err("RLE!: pad byte not zero");
+            if !e.is_multiple_of(a) && e < data.len() {
+                let padded = e.next_multiple_of(a);
+                if data
+                    .get(e..padded)
+                    .is_none_or(|z| z.iter().any(|&b| b != 0))
+                {
+                    return err("RLE!: pad bytes not zero");
                 }
-                e += 1;
+                e = padded;
                 final_pad = e == data.len();
             }
             p = e;
@@ -205,7 +222,11 @@ impl RleFile {
         if blocks.is_empty() {
             return err("RLE!: empty");
         }
-        Ok(Self { blocks, final_pad })
+        Ok(Self {
+            blocks,
+            final_pad,
+            align,
+        })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -217,8 +238,8 @@ impl RleFile {
             v.extend_from_slice(&b.mode.to_le_bytes());
             v.extend_from_slice(&b.stream);
             let last = k + 1 == self.blocks.len();
-            if v.len() % 2 == 1 && (!last || self.final_pad) {
-                v.push(0);
+            if !last || self.final_pad {
+                v.resize(v.len().next_multiple_of(self.align.max(1) as usize), 0);
             }
         }
         v
@@ -242,6 +263,7 @@ impl RleFile {
         Ok(Self {
             blocks,
             final_pad: self.final_pad,
+            align: self.align,
         })
     }
 
@@ -262,7 +284,7 @@ impl RleFile {
             .map(|b| {
                 let r = (p, HEADER_LEN + b.stream.len());
                 p += r.1;
-                p += p % 2;
+                p = p.next_multiple_of(self.align.max(1) as usize);
                 r
             })
             .collect()
@@ -297,6 +319,7 @@ mod tests {
                 Block::encode(&[1, 2, 1, 2, 1, 2], 1).unwrap(),
             ],
             final_pad: true,
+            align: 2,
         };
         let b = f.to_bytes();
         let p = RleFile::parse(&b).unwrap();
@@ -304,5 +327,21 @@ mod tests {
         assert_eq!(p.blocks[1].decode().unwrap(), [1, 2, 1, 2, 1, 2]);
         assert_eq!(p.block_ranges()[1].0, 20);
         assert_eq!(b.len(), 40);
+    }
+
+    #[test]
+    fn four_byte_alignment() {
+        let f = RleFile {
+            blocks: vec![
+                Block::encode(b"x", 0).unwrap(),
+                Block::encode(b"yz", 0).unwrap(),
+            ],
+            final_pad: true,
+            align: 4,
+        };
+        let b = f.to_bytes();
+        assert_eq!(b.len(), 20 + 20);
+        assert_eq!(RleFile::parse(&b).unwrap(), f);
+        assert_eq!(f.block_ranges()[1].0, 20);
     }
 }

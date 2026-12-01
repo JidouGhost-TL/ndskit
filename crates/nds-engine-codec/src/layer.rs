@@ -243,6 +243,7 @@ mod tests {
         let r = rle::RleFile {
             blocks: vec![rle::Block::encode(&d, 0).unwrap()],
             final_pad: false,
+            align: 2,
         }
         .to_bytes();
         exact(reproduce("rle!", &r, &d), &r);
