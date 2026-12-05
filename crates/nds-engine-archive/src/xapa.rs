@@ -22,8 +22,7 @@ use crate::prelude::*;
 
 use crate::{align, err, u16le, u32le, Member, Result};
 use formatkit_layout::{
-    parse_fixed_record_table_counted, FixedRecordTableSpec, IntFieldSpec, SizeMode,
-    TableTermination,
+    FixedRecordTableSpec, IntFieldSpec, SizeMode, TableParseOptions, TableTermination,
 };
 use nds_engine_codec::xap_lz;
 
@@ -101,7 +100,8 @@ impl Xapa {
                 p += end + 1;
             }
         }
-        let rows = parse_fixed_record_table_counted(data, &XAPA_SPEC, n)
+        let rows = XAPA_SPEC
+            .parse_with(data, TableParseOptions::new().with_count(n))
             .map_err(|e| crate::ArchiveError(format!("XapA: {e}")))?;
         let mut entries = Vec::with_capacity(n);
         for (row, name) in rows.into_iter().zip(names) {

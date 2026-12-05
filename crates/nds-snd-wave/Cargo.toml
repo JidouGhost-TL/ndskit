@@ -9,13 +9,13 @@ description = "NITRO-Composer wave data: SWAV, SWAR and STRM over PCM8, PCM16 an
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-nitro/std", "nds-snd/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "formatkit-layout/std"]
+std = ["nds-catalog/std", "nds-nitro/std", "nds-snd/std", "formatkit-core/std", "formatkit-audio/std", "formatkit-layout/std"]
 
 [dependencies]
 libm = "0.2"
 nds-catalog.workspace = true
 formatkit-core.workspace = true
-formatkit-codec.workspace = true
+formatkit-audio.workspace = true
 formatkit-layout.workspace = true
 nds-nitro.workspace = true
 nds-snd.workspace = true

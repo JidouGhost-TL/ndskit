@@ -48,13 +48,13 @@ pub fn decode_member(stored: &[u8], size: usize) -> Result<Vec<u8>> {
 /// unused flag byte when the token count is a multiple of eight).
 pub fn decode_stream(s: &[u8], size: usize) -> Result<(Vec<u8>, usize)> {
     use formatkit_codec::flag_lzss::{
-        decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
+        decode_flag_lzss, BitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
     };
     use formatkit_core::{u16_at, u8_at};
 
     let config = FlagLzssConfig::new(
         FlagWidth::U8,
-        FlagBitOrder::LsbFirst,
+        BitOrder::LsbFirst,
         FlagPolarity::LiteralIsZero,
     );
     let outcome = decode_flag_lzss(s, &[], size, size, config, |buf, pos| {

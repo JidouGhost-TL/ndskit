@@ -8,7 +8,8 @@ use crate::error::{Error, Result};
 
 /// BGR555 to RGBA with 5-to-8-bit expansion.
 pub fn bgr555(c: u16, alpha: u8) -> [u8; 4] {
-    let mut px = formatkit_pixel::bgr555_to_rgba(c, formatkit_pixel::Alpha555Policy::Opaque);
+    let mut px =
+        formatkit_pixel::Pixel16Format::Bgr555(formatkit_pixel::Alpha555Policy::Opaque).decode(c);
     px[3] = alpha;
     px
 }
@@ -109,7 +110,9 @@ pub fn untile(chars: &[u8], w: usize, h: usize, bits: usize) -> Vec<u8> {
         let bpp = bits / 8;
         let needed = w * h * bpp;
         if let Some(src) = chars.get(..needed) {
-            if let Ok(out) = formatkit_pixel::chunky::untile_chunky_8x8(src, w, h, bpp) {
+            if let Ok(out) =
+                formatkit_pixel::chunky::untile_chunky_8x8(src, w as u32, h as u32, bpp)
+            {
                 return out;
             }
         }

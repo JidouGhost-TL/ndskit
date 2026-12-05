@@ -19,14 +19,15 @@ use crate::tex::{TexFormat, TexSet};
 use crate::{Error, G3dFile, Result};
 use alloc::collections::BTreeMap;
 use formatkit_gltf::{
-    mat4_from_trs, mat4_to_trs, AlphaMode, DegenerateColumnScale, GltfBuilder, MaterialOptions,
-    Prim, PrimExtras,
+    mat4_from_trs, mat4_to_trs, AlphaMode, DegenerateColumnScale, GltfBuilder, MagFilter, Material,
+    MaterialId, Mesh, MeshPrimitive, MinFilter, Node, NodeId, NodeTransform, PrimitiveMode,
+    Sampler, TextureId, VertexColors, WrapMode,
 };
 use serde_json::Value;
 
-/// A decoded texture in the glTF document: (texture index, width, height, has alpha,
+/// A decoded texture in the glTF document: (texture handle, width, height, has alpha,
 /// translucent).
-type BoundTex = (usize, u32, u32, bool, bool);
+type BoundTex = (TextureId, u32, u32, bool, bool);
 
 /// Result of an export.
 #[derive(Debug, Clone)]
@@ -37,11 +38,11 @@ pub struct Export {
     pub warnings: Vec<String>,
 }
 
-fn wrap(repeat: bool, flip: bool) -> u32 {
+fn wrap(repeat: bool, flip: bool) -> WrapMode {
     match (repeat, flip) {
-        (true, true) => 33648,
-        (true, false) => 10497,
-        _ => 33071,
+        (true, true) => WrapMode::MirroredRepeat,
+        (true, false) => WrapMode::Repeat,
+        _ => WrapMode::ClampToEdge,
     }
 }
 
@@ -63,7 +64,7 @@ fn mat4_to_col_major(m: &Mat4) -> [f32; 16] {
     out
 }
 
-fn add_transform_node(builder: &mut GltfBuilder, name: String, m: &Mat4) -> usize {
+fn add_transform_node(builder: &mut GltfBuilder, name: String, m: &Mat4) -> NodeId {
     let col = mat4_to_col_major(m);
     let (t, r, s) = mat4_to_trs(&col, DegenerateColumnScale::PreserveExactZero);
     let pure_trs = s.iter().all(|&x| x >= 1e-9)
@@ -72,13 +73,32 @@ fn add_transform_node(builder: &mut GltfBuilder, name: String, m: &Mat4) -> usiz
             .zip(col.iter())
             .all(|(a, b)| (a - b).abs() <= 2e-3);
     if pure_trs {
-        if let Ok(idx) = builder.try_add_node_trs(Some(name.clone()), t, r, s, None) {
+        if let Ok(idx) = builder.add_node(Node {
+            name: Some(name.clone()),
+            transform: NodeTransform::Trs {
+                translation: t,
+                rotation: r,
+                scale: s,
+            },
+            ..Node::default()
+        }) {
             return idx;
         }
     }
     builder
-        .try_add_node_matrix(Some(name.clone()), col, None)
-        .unwrap_or_else(|_| builder.add_node(Some(name), None, None))
+        .add_node(Node {
+            name: Some(name.clone()),
+            transform: NodeTransform::Matrix(col),
+            ..Node::default()
+        })
+        .unwrap_or_else(|_| {
+            builder
+                .add_node(Node {
+                    name: Some(name),
+                    ..Node::default()
+                })
+                .expect("identity node is always valid")
+        })
 }
 
 /// How textures are embedded.
@@ -87,13 +107,13 @@ pub struct ExportOptions {
     /// PNG encoding of embedded textures. The default stores the image data uncompressed
     /// (stored DEFLATE blocks: fast, large); [`ExportOptions::compressed`] uses real
     /// DEFLATE with adaptive scanline filters.
-    pub png: formatkit_codec::PngEncodeOptions,
+    pub png: formatkit_image::PngEncodeOptions,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
-            png: formatkit_codec::PngEncodeOptions::STORED,
+            png: formatkit_image::PngEncodeOptions::STORED,
         }
     }
 }
@@ -103,11 +123,11 @@ impl ExportOptions {
     /// compressed output).
     pub fn compressed(level: u8) -> Self {
         Self {
-            png: formatkit_codec::PngEncodeOptions::default()
-                .with_compression(formatkit_codec::PngCompression::Deflate {
+            png: formatkit_image::PngEncodeOptions::default()
+                .with_compression(formatkit_image::PngCompression::Deflate {
                     level: level.clamp(1, 10),
                 })
-                .with_filter(formatkit_codec::PngFilter::Adaptive),
+                .with_filter(formatkit_image::PngFilter::Adaptive),
         }
     }
 }
@@ -166,15 +186,17 @@ pub fn export_model_with(
                         match ts.decode(ti, pi) {
                             Ok(d) => {
                                 let img_idx = builder
-                                    .add_png_image_with(&d.image, &options.png)
+                                    .add_png_image(&d.image, options.png, 256 << 20)
                                     .map_err(|_| Error::invalid("png encode", 0, ti as u64))?;
-                                let sampler_idx = builder.add_sampler(
-                                    Some(9728),
-                                    Some(9728),
-                                    wrap(wrapbits & 1 != 0, wrapbits & 4 != 0),
-                                    wrap(wrapbits & 2 != 0, wrapbits & 8 != 0),
-                                );
-                                let tex_idx = builder.add_texture(img_idx, Some(sampler_idx));
+                                let sampler_idx = builder.add_sampler(Sampler {
+                                    mag_filter: Some(MagFilter::Nearest),
+                                    min_filter: Some(MinFilter::Nearest),
+                                    wrap_s: wrap(wrapbits & 1 != 0, wrapbits & 4 != 0),
+                                    wrap_t: wrap(wrapbits & 2 != 0, wrapbits & 8 != 0),
+                                });
+                                let tex_idx = builder
+                                    .add_texture(img_idx, Some(sampler_idx))
+                                    .map_err(|_| Error::invalid("gltf texture", 0, ti as u64))?;
                                 let c = (tex_idx, p.width(), p.height(), d.has_alpha, d.translucent);
                                 tex_cache.insert((si, ti, pi, wrapbits), c);
                                 bound = Some(c);
@@ -194,9 +216,9 @@ pub fn export_model_with(
     }
 
     // glTF materials, one per (material, uses vertex colors)
-    let mut mat_map: BTreeMap<(Option<u8>, bool), usize> = BTreeMap::new();
+    let mut mat_map: BTreeMap<(Option<u8>, bool), MaterialId> = BTreeMap::new();
     let mut material_for =
-        |mat: Option<u8>, vcolor: bool, builder: &mut GltfBuilder| -> Result<usize> {
+        |mat: Option<u8>, vcolor: bool, builder: &mut GltfBuilder| -> Result<MaterialId> {
             if let Some(&i) = mat_map.get(&(mat, vcolor)) {
                 return Ok(i);
             }
@@ -220,42 +242,34 @@ pub fn export_model_with(
                     let alpha_mode = match tex {
                         _ if m.alpha() < 31 => AlphaMode::Blend,
                         Some((_, _, _, _, true)) => AlphaMode::Blend,
-                        Some((_, _, _, true, false)) => AlphaMode::Mask,
+                        Some((_, _, _, true, false)) => AlphaMode::Mask { cutoff: 0.5 },
                         _ => AlphaMode::Opaque,
                     };
-                    let opts = MaterialOptions {
-                        double_sided: front && back,
-                        alpha_mode,
-                        alpha_cutoff: 0.5,
-                        unlit: m.poly_attr & 0xf == 0,
-                    };
                     builder
-                        .add_pbr_material(
-                            Some(&mat_name),
-                            [rgb[0], rgb[1], rgb[2], a],
-                            0.0,
-                            1.0,
-                            tex.map(|(t, ..)| t),
-                            opts,
-                        )
+                        .add_material(Material {
+                            name: Some(mat_name),
+                            base_color_factor: [rgb[0], rgb[1], rgb[2], a],
+                            base_color_texture: tex.map(|(t, ..)| t),
+                            metallic_factor: 0.0,
+                            roughness_factor: 1.0,
+                            alpha_mode,
+                            double_sided: front && back,
+                            unlit: m.poly_attr & 0xf == 0,
+                        })
                         .map_err(|_| Error::invalid("gltf material", 0, u64::from(mi)))?
                 }
                 None => builder
-                    .add_pbr_material(
-                        Some("default"),
-                        [1.0, 1.0, 1.0, 1.0],
-                        0.0,
-                        1.0,
-                        None,
-                        MaterialOptions::default(),
-                    )
+                    .add_material(Material {
+                        name: Some("default".into()),
+                        ..Material::default()
+                    })
                     .map_err(|_| Error::invalid("gltf default material", 0, 0))?,
             };
             mat_map.insert((mat, vcolor), idx);
             Ok(idx)
         };
 
-    let mut prims: Vec<(Prim, Option<Vec<[f32; 3]>>, PrimExtras)> = Vec::new();
+    let mut prims: Vec<MeshPrimitive> = Vec::new();
     for d in sc
         .draws
         .iter()
@@ -303,24 +317,21 @@ pub fn export_model_with(
         });
         let mi = material_for(*material, vcolor, &mut builder)?;
         let indices: Vec<u32> = (0..positions.len() as u32).collect();
-        prims.push((
-            Prim {
-                material: mi,
-                positions,
-                normals,
-                uvs,
-                colors: None,
-                joints: None,
-                weights: None,
-                indices,
-            },
-            colors_rgb,
-            PrimExtras::default(),
-        ));
+        prims.push(MeshPrimitive {
+            material: Some(mi),
+            mode: PrimitiveMode::Triangles,
+            positions,
+            normals: (!normals.is_empty()).then_some(normals),
+            texcoords_0: uvs,
+            colors_0: colors_rgb.map(VertexColors::Rgb),
+            indices: Some(indices),
+            ..MeshPrimitive::default()
+        });
     }
 
     // node hierarchy
     let nn = model.nodes.nodes.len();
+    let mut node_ids = Vec::with_capacity(nn);
     for i in 0..nn {
         let node_name = model
             .nodes
@@ -329,24 +340,41 @@ pub fn export_model_with(
             .get(i)
             .map(|e| e.name.as_str_lossy())
             .unwrap_or_default();
-        add_transform_node(&mut builder, node_name, &scene::node_local(model, i));
+        node_ids.push(add_transform_node(
+            &mut builder,
+            node_name,
+            &scene::node_local(model, i),
+        ));
     }
     let mut scene_nodes = Vec::new();
     for i in 0..nn {
         match sc.node_parent[i] {
-            Some(p) if (p as usize) < nn && p as usize != i => builder.add_child(p as usize, i),
-            _ => scene_nodes.push(i),
+            Some(p) if (p as usize) < nn && p as usize != i => {
+                if builder.add_child(node_ids[p as usize], node_ids[i]).is_err() {
+                    scene_nodes.push(node_ids[i]);
+                }
+            }
+            _ => scene_nodes.push(node_ids[i]),
         }
     }
     if !prims.is_empty() {
         let mesh_idx = builder
-            .add_mesh_with_vec3_colors(Some(name), prims)
+            .add_mesh(Mesh {
+                name: Some(name.into()),
+                primitives: prims,
+            })
             .map_err(|_| Error::invalid("gltf mesh", 0, 0))?;
-        let mesh_node = builder.add_node(Some(format!("{name}_mesh")), None, Some(mesh_idx));
+        let mesh_node = builder
+            .add_node(Node {
+                name: Some(format!("{name}_mesh")),
+                mesh: Some(mesh_idx),
+                ..Node::default()
+            })
+            .map_err(|_| Error::invalid("gltf mesh node", 0, 0))?;
         scene_nodes.push(mesh_node);
     }
     let glb = builder
-        .try_finish_glb(scene_nodes)
+        .try_finish_glb(&scene_nodes)
         .map_err(|_| Error::invalid("glb finish", 0, 0))?;
     Ok(Export { glb, warnings })
 }

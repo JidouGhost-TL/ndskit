@@ -16,9 +16,7 @@
 use crate::prelude::*;
 
 use formatkit_core::Endian;
-use formatkit_layout::{
-    parse_counted_offset_array_with_count, CountedOffsetArraySpec, IntWidth, OffsetBase,
-};
+use formatkit_layout::{CountedOffsetArraySpec, IntWidth, OffsetBase, TableParseOptions};
 use nds_nitro::{NitroFile, Signature};
 
 use crate::wave::WaveData;
@@ -83,7 +81,8 @@ impl Swar {
         )
         .with_offset_base(OffsetBase::Absolute)
         .with_order_policy(formatkit_layout::OffsetOrderPolicy::RequireMonotonic);
-        let spans = parse_counted_offset_array_with_count(bytes, &SWAR_TOC_SPEC, count)
+        let spans = SWAR_TOC_SPEC
+            .parse_with(bytes, TableParseOptions::new().with_count(count))
             .map_err(|e| WaveError::Inconsistent(format!("SWAR offset table: {e}")))?;
         let mut waves = Vec::with_capacity(count);
         let mut overlapping = Vec::new();

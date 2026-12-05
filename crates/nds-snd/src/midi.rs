@@ -33,7 +33,7 @@
 //! MIDI channel 10 (track 9) is the General MIDI drum channel in most players, and bank
 //! programs are not General MIDI instruments; both are inherent to the export.
 //!
-//! The file itself is written by `formatkit_codec::smf` (format 1, a conductor track plus
+//! The file itself is written by `formatkit_audio::smf` (format 1, a conductor track plus
 //! one track per sequence track, no running status).
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -41,7 +41,7 @@ use crate::prelude::*;
 use crate::error::{Result, SndError};
 use crate::seq::{Command, ParamOp, SeqData, SeqItem, Value, VarOp};
 use crate::{Ssar, Sseq};
-use formatkit_codec::smf::{
+use formatkit_audio::smf::{
     write_smf, SmfDivision, SmfEvent, SmfFormat, SmfTrack, SmfWriteOptions,
 };
 
@@ -93,7 +93,7 @@ pub fn ssar_to_smf(s: &Ssar, index: usize) -> Result<Vec<u8>> {
 }
 
 /// Events of one MIDI track. Same-tick order: note-offs (rank 0) before everything else
-/// (rank 1), then insertion order (`formatkit_codec::smf` sorts stably).
+/// (rank 1), then insertion order (`formatkit_audio::smf` sorts stably).
 #[derive(Default)]
 struct TrackOut {
     track: SmfTrack,

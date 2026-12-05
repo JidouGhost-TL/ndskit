@@ -131,7 +131,10 @@ impl Rcsp {
                 .chunks_exact(2)
                 .flat_map(|c| {
                     let v = u16::from_le_bytes([c[0], c[1]]);
-                    formatkit_pixel::bgr555_to_rgba(v, formatkit_pixel::Alpha555Policy::TopBitAlpha)
+                    formatkit_pixel::Pixel16Format::Bgr555(
+                        formatkit_pixel::Alpha555Policy::TopBitAlpha,
+                    )
+                    .decode(v)
                 })
                 .collect()
         } else {

@@ -8,13 +8,13 @@
 //! The codes, step table and index table are those of the IMA ADPCM recommendation that
 //! the documents name ("IMA-ADPCM"): 89 step sizes and a ±index adjustment per code
 //! magnitude, with the predictor clamped to the signed 16-bit range and the index to
-//! `0..=88`. The arithmetic is `formatkit_codec::ima_adpcm` (low nibble first, header
+//! `0..=88`. The arithmetic is `formatkit_audio::ima_adpcm` (low nibble first, header
 //! predictor as state only); this module keeps the DS framing and its error types.
 #[allow(unused_imports)]
 use crate::prelude::*;
 
 use crate::WaveError;
-use formatkit_codec::ima_adpcm::{
+use formatkit_audio::ima_adpcm::{
     decode_ima_adpcm_block, decode_ima_adpcm_codes, encode_ima_adpcm_codes_nearest, ImaAdpcmState,
     ImaHeaderSample, ImaNibbleOrder, IMA_INDEX_TABLE, IMA_MAX_STEP_INDEX, IMA_STEP_TABLE,
 };
@@ -22,7 +22,7 @@ use formatkit_codec::ima_adpcm::{
 /// DS codes: the low nibble of each byte comes first.
 const ORDER: ImaNibbleOrder = ImaNibbleOrder::LowFirst;
 
-/// IMA ADPCM step sizes (`formatkit_codec::ima_adpcm::IMA_STEP_TABLE`, widened).
+/// IMA ADPCM step sizes (`formatkit_audio::ima_adpcm::IMA_STEP_TABLE`, widened).
 pub const STEP_TABLE: [i32; 89] = {
     let mut t = [0i32; 89];
     let mut i = 0;

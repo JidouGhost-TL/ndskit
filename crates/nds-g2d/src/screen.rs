@@ -242,10 +242,12 @@ impl ScreenData {
     pub fn entry_index(&self, x: usize, y: usize, layout: ScreenLayout) -> usize {
         let (wc, hc) = (self.width_chars(), self.height_chars());
         match layout {
-            ScreenLayout::Blocks if wc > 32 => ScreenBlockLayout::new(wc, hc)
-                .ok()
-                .and_then(|l| l.index(x, y))
-                .unwrap_or_else(|| y * wc + x),
+            ScreenLayout::Blocks if wc > 32 => {
+                ScreenBlockLayout::new(wc as u32, hc as u32)
+                    .ok()
+                    .and_then(|l| l.index(x as u32, y as u32))
+                    .unwrap_or_else(|| y * wc + x)
+            }
             _ => y * wc + x,
         }
     }

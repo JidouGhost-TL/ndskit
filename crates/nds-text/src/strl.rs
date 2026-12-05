@@ -17,8 +17,8 @@ use crate::encoding::TextEncoding;
 use crate::message::{Codec, Message, TagStyle};
 use formatkit_core::{Error, Result};
 use formatkit_layout::{
-    pack_fixed_record_table, parse_fixed_record_table_counted, FixedRecordInput,
-    FixedRecordTableSpec, IntFieldSpec, OffsetBase, PackPolicy, SizeMode, TableTermination,
+    pack_fixed_record_table, FixedRecordInput, FixedRecordTableSpec, IntFieldSpec, OffsetBase,
+    PackPolicy, SizeMode, TableParseOptions, TableTermination,
 };
 
 pub const HEADER_SIZE: usize = 0x90;
@@ -91,7 +91,8 @@ impl Strl {
                 value: pool as u64,
             });
         }
-        let rows = parse_fixed_record_table_counted(d, &STRL_SPEC, n)
+        let rows = STRL_SPEC
+            .parse_with(d, TableParseOptions::new().with_count(n))
             .map_err(|e| Error::Malformed(format!("STRL: {e}")))?;
         let codec = Codec::new(TextEncoding::Utf16Le, TagStyle::None);
         let mut expect = 0usize;

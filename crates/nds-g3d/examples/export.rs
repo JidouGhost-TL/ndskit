@@ -49,7 +49,12 @@ fn main() {
                 .unwrap_or_else(|| "direct".into());
             match t.decode(ti, pi) {
                 Ok(d) => {
-                    let png = formatkit_codec::encode_rgba_png(&d.image, 256 << 20).unwrap();
+                    let png = formatkit_image::encode_png_rgba(
+                        &d.image,
+                        formatkit_image::PngEncodeOptions::STORED,
+                        256 << 20,
+                    )
+                    .unwrap();
                     let name = format!(
                         "{stem}{}__{}__{}.png",
                         if si > 0 {

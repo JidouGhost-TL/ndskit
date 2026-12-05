@@ -1,11 +1,11 @@
 //! RIFF/WAVE export with an optional `smpl` loop, through
-//! `formatkit_core::audio::wav_bytes_pcm_with_loops` (44-byte PCM header, `data`, then one
+//! `formatkit_audio::wav::wav_bytes_pcm_with_loops` (44-byte PCM header, `data`, then one
 //! forward `smpl` loop with an inclusive end sample).
 #[allow(unused_imports)]
 use crate::prelude::*;
 
 use crate::WaveError;
-use formatkit_core::audio::{wav_bytes_pcm_with_loops, WavLoop};
+use formatkit_audio::wav::{wav_bytes_pcm_with_loops, WavLoop};
 
 /// A forward loop over decoded samples: `start` inclusive, `end` exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -25,4 +25,4 @@ nds-compress = { workspace = true, features = ["std"] }
 nds-narc = { workspace = true, features = ["std"] }
 nds-rom = { workspace = true, features = ["std"] }
 sha2.workspace = true
-formatkit-codec = { workspace = true, features = ["std", "lzma"] }
+formatkit-image = { workspace = true, features = ["std"] }

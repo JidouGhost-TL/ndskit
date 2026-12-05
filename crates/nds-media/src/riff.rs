@@ -18,7 +18,7 @@ use crate::prelude::*;
 
 use crate::bytes::*;
 use crate::MediaError;
-use formatkit_core::audio::{parse_wav, parse_wav_smpl_loops, ParsedWav, WavFmt, WavFormatTag};
+use formatkit_audio::wav::{parse_wav, parse_wav_smpl_loops, ParsedWav, WavFmt, WavFormatTag};
 use nds_snd_wave::adpcm::State;
 use serde_json::{json, Value};
 

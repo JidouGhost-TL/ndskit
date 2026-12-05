@@ -30,8 +30,8 @@ use crate::prelude::*;
 
 use crate::{align, err, u32le, Member, Result};
 use formatkit_layout::{
-    pack_fixed_record_table, parse_fixed_record_table, FixedRecordInput, FixedRecordTableSpec,
-    IntFieldSpec, PackPolicy, SizeMode, TableTermination,
+    pack_fixed_record_table, FixedRecordInput, FixedRecordTableSpec, IntFieldSpec, PackPolicy,
+    SizeMode, TableTermination,
 };
 
 pub const MAGIC: &[u8; 4] = b"KAPH";
@@ -80,7 +80,7 @@ impl Kaph {
             return err("KAPH: bad magic");
         }
         if data.len() >= 0x58 && data[0x38..0x58].iter().all(|&b| b == 0) {
-            if let Ok(rows) = parse_fixed_record_table(data, &SIZED_SPEC) {
+            if let Ok(rows) = SIZED_SPEC.parse(data) {
                 if rows.last().and_then(|r| r.end()) == Some(data.len() as u64) {
                     let mut slots: [Vec<u8>; SLOTS] = Default::default();
                     for row in rows {

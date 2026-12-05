@@ -244,7 +244,7 @@ impl Gif {
     /// transparent; disposal 2 restores the frame's area to transparent and 3 to the
     /// canvas before the frame.
     pub fn frames(&self) -> Result<Vec<Frame>> {
-        let decoded = formatkit_codec::gif::decode_gif(&self.to_bytes(), usize::MAX)
+        let decoded = formatkit_image::gif::decode_gif(&self.to_bytes(), usize::MAX)
             .map_err(|e| Error::Decode(e.to_string()))?;
         Ok(decoded
             .frames

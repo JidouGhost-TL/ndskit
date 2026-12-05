@@ -5,7 +5,7 @@ use crate::prelude::*;
 
 use formatkit_core::Image;
 use formatkit_pixel::tilemap::{blit_indexed_tile_8x8, IndexedTileBlit};
-use formatkit_pixel::{bgr555_to_rgba, Alpha555Policy};
+use formatkit_pixel::{Alpha555Policy, BlitOptions, Pixel16Format, RgbaView, RgbaViewMut};
 
 use crate::character::{Bpp, CharacterData};
 use crate::error::{G2dError, Result};
@@ -17,7 +17,7 @@ pub const MAX_RENDER_BYTES: usize = 64 << 20;
 
 /// BGR555 to opaque RGBA (bit 15 ignored, as for BG/OBJ palettes).
 pub fn color_rgba(c: u16) -> [u8; 4] {
-    bgr555_to_rgba(c, Alpha555Policy::Opaque)
+    Pixel16Format::Bgr555(Alpha555Policy::Opaque).decode(c)
 }
 
 /// How palette lookups are rendered.
@@ -65,20 +65,22 @@ pub fn render_char(
 /// Copy a rendered character into `dst` at pixel (`x`, `y`) with optional flips,
 /// skipping fully transparent pixels.
 pub fn blit_char(dst: &mut Image, x: u32, y: u32, src: &CharRgba, h_flip: bool, v_flip: bool) {
-    let _ = formatkit_pixel::blit_rgba(
-        &mut dst.rgba,
-        dst.width,
-        dst.height,
-        x,
-        y,
-        src,
-        8,
-        8,
-        h_flip,
-        v_flip,
-        1,
-        true,
-    );
+    if let (Ok(mut dst_view), Ok(src_view)) =
+        (RgbaViewMut::from_image(dst), RgbaView::new(src, 8, 8))
+    {
+        let _ = formatkit_pixel::blit_rgba(
+            &mut dst_view,
+            x,
+            y,
+            src_view,
+            BlitOptions {
+                h_flip,
+                v_flip,
+                scale: 1,
+                transparent_zero_alpha: true,
+            },
+        );
+    }
 }
 
 fn new_image(width: usize, height: usize) -> Result<Image> {
@@ -329,7 +331,7 @@ pub fn render_screen_with_layout(
         ScreenFormat::DirectBitmap => {
             for (i, c) in screen.data.chunks_exact(2).enumerate().take(w * h) {
                 let c = u16::from_le_bytes([c[0], c[1]]);
-                let px = bgr555_to_rgba(c, Alpha555Policy::TopBitAlpha);
+                let px = Pixel16Format::Bgr555(Alpha555Policy::TopBitAlpha).decode(c);
                 img.rgba[i * 4..i * 4 + 4].copy_from_slice(&px);
             }
         }
@@ -386,6 +388,10 @@ pub fn render_screen_with_layout(
 
 /// Encode an image as PNG.
 pub fn to_png(image: &Image) -> Result<Vec<u8>> {
-    formatkit_codec::encode_rgba_png(image, MAX_RENDER_BYTES * 2)
-        .map_err(|e| G2dError::Render(e.to_string()))
+    formatkit_image::encode_png_rgba(
+        image,
+        formatkit_image::PngEncodeOptions::STORED,
+        MAX_RENDER_BYTES * 2,
+    )
+    .map_err(|e| G2dError::Render(e.to_string()))
 }

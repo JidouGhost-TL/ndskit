@@ -109,7 +109,7 @@ impl LmpFile {
         let out = match self.kind {
             Kind::Zlib => {
                 let decoded = formatkit_codec::inflate::zlib_inflate_one_with_limit(&self.stream, n)
-                    .ok_or_else(|| crate::CodecError("LMPK: zlib stream does not inflate".into()))?;
+                    .map_err(|_| crate::CodecError("LMPK: zlib stream does not inflate".into()))?;
                 if decoded.consumed != self.stream.len() {
                     return err("LMPK: bytes after the zlib stream");
                 }
@@ -120,7 +120,8 @@ impl LmpFile {
                 let mut alone = self.header()[4..].to_vec();
                 alone.extend_from_slice(&self.stream);
                 formatkit_codec::lzma_alone_decompress_with_limit(&alone, n)
-                    .ok_or_else(|| crate::CodecError("LMP2: LZMA stream does not decode".into()))?
+                    .map_err(|_| crate::CodecError("LMP2: LZMA stream does not decode".into()))?
+                    .bytes
             }
             // formatkit's LZMA decoder (lzma-rs) needs `std`.
             #[cfg(not(feature = "std"))]

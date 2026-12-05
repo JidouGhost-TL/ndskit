@@ -239,7 +239,7 @@ pub(crate) fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8
         && data[0] >> 4 <= 7
         && (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 == 0
     {
-        if let Some(out) = formatkit_codec::zlib_inflate_with_limit(data, DEFAULT_MAX_OUTPUT) {
+        if let Ok(out) = formatkit_codec::zlib_inflate_with_limit(data, DEFAULT_MAX_OUTPUT) {
             return Some(("zlib", out));
         }
     }

@@ -9,13 +9,13 @@ description = "NITRO-Composer sound data: SDAT sound archives, SSEQ sequences, S
 
 [features]
 default = ["std"]
-std = ["nds-nitro/std", "nds-catalog/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "serde_json/std"]
+std = ["nds-nitro/std", "nds-catalog/std", "formatkit-core/std", "formatkit-audio/std", "serde_json/std"]
 
 [dependencies]
 nds-nitro.workspace = true
 nds-catalog.workspace = true
 formatkit-core.workspace = true
-formatkit-codec.workspace = true
+formatkit-audio.workspace = true
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]

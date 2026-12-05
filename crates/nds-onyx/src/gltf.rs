@@ -8,7 +8,10 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use formatkit_core::Image;
-use formatkit_gltf::{AlphaMode, GltfBuilder, MaterialOptions, Prim, PrimExtras};
+use formatkit_gltf::{
+    AlphaMode, GltfBuilder, MagFilter, Material, Mesh, MeshPrimitive, MinFilter, Node,
+    PrimitiveMode, Sampler, VertexColors, WrapMode,
+};
 use nds_g3d::gx::{GeCmd, Primitive};
 use nds_g3d::scene::{from_rowvec43, mul, transform_dir, transform_point, Mat4, IDENTITY};
 
@@ -80,7 +83,7 @@ impl Gx {
                 }
             }
             Some(Primitive::TriangleStrip) => {
-                for tri in formatkit_core::topology::triangle_strip(v) {
+                for tri in formatkit_gltf::triangle_strip(v) {
                     out.extend_from_slice(&tri);
                 }
             }
@@ -239,11 +242,11 @@ pub struct Export {
     pub warnings: Vec<String>,
 }
 
-fn wrap(repeat: bool, flip: bool) -> u32 {
+fn wrap(repeat: bool, flip: bool) -> WrapMode {
     match (repeat, flip) {
-        (false, _) => 33071,
-        (true, false) => 10497,
-        (true, true) => 33648,
+        (false, _) => WrapMode::ClampToEdge,
+        (true, false) => WrapMode::Repeat,
+        (true, true) => WrapMode::MirroredRepeat,
     }
 }
 
@@ -293,61 +296,73 @@ pub fn export(parts: &[Part]) -> Export {
             (false, Some(c)) => bgr(c),
             _ => [1.0, 1.0, 1.0],
         };
-        let mut mat_opts = MaterialOptions {
-            double_sided: true,
-            ..MaterialOptions::default()
-        };
+        let mut alpha_mode = AlphaMode::Opaque;
         let mut tex_idx = None;
         if let (Some(t), true) = (&p.texture, has_t) {
-            match builder.add_png_image_with(&t.image, &formatkit_codec::PngEncodeOptions::STORED) {
+            match builder.add_png_image(&t.image, formatkit_image::PngEncodeOptions::STORED, 64 << 20)
+            {
                 Ok(img_idx) => {
                     let r = t.param;
-                    let sampler = builder.add_sampler(
-                        Some(9728),
-                        Some(9728),
-                        wrap(r & 1 << 16 != 0, r & 1 << 18 != 0),
-                        wrap(r & 1 << 17 != 0, r & 1 << 19 != 0),
+                    let sampler = builder.add_sampler(Sampler {
+                        mag_filter: Some(MagFilter::Nearest),
+                        min_filter: Some(MinFilter::Nearest),
+                        wrap_s: wrap(r & 1 << 16 != 0, r & 1 << 18 != 0),
+                        wrap_t: wrap(r & 1 << 17 != 0, r & 1 << 19 != 0),
+                    });
+                    tex_idx = Some(
+                        builder
+                            .add_texture(img_idx, Some(sampler))
+                            .expect("valid image and sampler handles"),
                     );
-                    tex_idx = Some(builder.add_texture(img_idx, Some(sampler)));
                     if t.has_alpha {
-                        mat_opts.alpha_mode = AlphaMode::Mask;
+                        alpha_mode = AlphaMode::Mask { cutoff: 0.5 };
                     }
                 }
                 Err(e) => warnings.push(format!("{}: png: {e}", p.name)),
             }
         }
         let mat_idx = builder
-            .add_pbr_material(
-                Some(&p.name),
-                [base[0] as f32, base[1] as f32, base[2] as f32, 1.0],
-                0.0,
-                1.0,
-                tex_idx,
-                mat_opts,
-            )
+            .add_material(Material {
+                name: Some(p.name.clone()),
+                base_color_factor: [base[0] as f32, base[1] as f32, base[2] as f32, 1.0],
+                base_color_texture: tex_idx,
+                metallic_factor: 0.0,
+                roughness_factor: 1.0,
+                alpha_mode,
+                double_sided: true,
+                unlit: false,
+            })
             .expect("finite PBR material parameters");
         let indices: Vec<u32> = (0..positions.len() as u32).collect();
-        let prim = Prim {
-            material: mat_idx,
+        let prim = MeshPrimitive {
+            material: Some(mat_idx),
+            mode: PrimitiveMode::Triangles,
             positions,
-            normals,
-            uvs: has_t.then_some(uvs),
-            colors: None,
-            joints: None,
-            weights: None,
-            indices,
+            normals: has_n.then_some(normals),
+            texcoords_0: has_t.then_some(uvs),
+            colors_0: has_c.then_some(VertexColors::Rgb(colors_rgb)),
+            indices: Some(indices),
+            ..MeshPrimitive::default()
         };
         let mesh_idx = builder
-            .add_mesh_with_vec3_colors(
-                Some(&p.name),
-                vec![(prim, has_c.then_some(colors_rgb), PrimExtras::default())],
-            )
+            .add_mesh(Mesh {
+                name: Some(p.name.clone()),
+                primitives: vec![prim],
+            })
             .expect("valid mesh primitive");
-        let node_idx = builder.add_node(Some(p.name.clone()), None, Some(mesh_idx));
+        let node_idx = builder
+            .add_node(Node {
+                name: Some(p.name.clone()),
+                mesh: Some(mesh_idx),
+                ..Node::default()
+            })
+            .expect("valid mesh node");
         scene_nodes.push(node_idx);
     }
     Export {
-        glb: builder.finish_glb(scene_nodes),
+        glb: builder
+            .try_finish_glb(&scene_nodes)
+            .expect("GLB size fits in u32"),
         triangles,
         warnings,
     }

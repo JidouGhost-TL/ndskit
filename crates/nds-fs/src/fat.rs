@@ -13,8 +13,7 @@ use crate::prelude::*;
 use crate::FsError;
 use formatkit_core::u32_at;
 use formatkit_layout::{
-    parse_fixed_record_table_metadata, FixedRecordTableSpec, IntFieldSpec, LayoutError, SizeMode,
-    TableTermination,
+    FixedRecordTableSpec, IntFieldSpec, LayoutError, SizeMode, TableParseOptions, TableTermination,
 };
 
 /// Bytes per FAT record.
@@ -80,7 +79,9 @@ impl Fat {
                 format!("{count} entries exceed the 0xF000 file-id space"),
             ));
         }
-        let rows = parse_fixed_record_table_metadata(table, &FAT_SPEC, image_len as u64).map_err(
+        let rows = FAT_SPEC
+            .parse_with(table, TableParseOptions::new().with_carrier_len(image_len as u64))
+            .map_err(
             |err| match err {
                 LayoutError::OutOfBounds { index, .. } => {
                     let off = index * FAT_ENTRY_LEN;

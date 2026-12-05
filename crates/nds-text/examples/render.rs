@@ -57,6 +57,11 @@ fn main() {
             nds_font::render_codes(&font, &codes, &opts).expect("render")
         }
     };
-    let png = formatkit_codec::encode_rgba_png(&img, 64 << 20).expect("png");
+    let png = formatkit_image::encode_png_rgba(
+        &img,
+        formatkit_image::PngEncodeOptions::STORED,
+        64 << 20,
+    )
+    .expect("png");
     std::fs::write(&a[2], png).expect("write png");
 }

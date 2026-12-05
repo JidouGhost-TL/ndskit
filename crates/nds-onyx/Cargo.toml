@@ -9,12 +9,12 @@ description = "Onyx engine resource objects (palettes, texels, textures, geometr
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-g3d/std", "nds-compress/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "formatkit-gltf/std", "serde_json/std"]
+std = ["nds-catalog/std", "nds-g3d/std", "nds-compress/std", "formatkit-core/std", "formatkit-image/std", "formatkit-gltf/std", "serde_json/std"]
 
 [dependencies]
 libm = "0.2"
 formatkit-core.workspace = true
-formatkit-codec.workspace = true
+formatkit-image.workspace = true
 formatkit-gltf.workspace = true
 nds-catalog.workspace = true
 nds-g3d.workspace = true

@@ -29,8 +29,7 @@ use crate::prelude::*;
 
 use formatkit_core::Endian;
 use formatkit_layout::{
-    pack_counted_offset_array, parse_counted_offset_array_with_count, CountedOffsetArraySpec,
-    IntWidth, PackPolicy,
+    pack_counted_offset_array, CountedOffsetArraySpec, IntWidth, PackPolicy, TableParseOptions,
 };
 
 use crate::{bad, Result};
@@ -77,7 +76,8 @@ impl Section {
         if count == 0 {
             return Err(bad("LOCH: empty section"));
         }
-        let spans = parse_counted_offset_array_with_count(d, &STRINGS, count)
+        let spans = STRINGS
+            .parse_with(d, TableParseOptions::new().with_count(count))
             .map_err(|e| bad(format!("LOCH: string table: {e}")))?;
         if spans[0].offset as usize != 0x10 + 4 * count {
             return Err(bad("LOCH: strings do not start after the offset table"));

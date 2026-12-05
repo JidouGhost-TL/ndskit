@@ -1,13 +1,15 @@
 //! PNG output for the asset exports.
 //!
 //! Every PNG goes through formatkit's compressing encoder
-//! (`encode_rgba_png_with` + `PngEncodeOptions::COMPRESSED`: real DEFLATE with adaptive
+//! (`encode_png_rgba` + `PngEncodeOptions::COMPRESSED`: real DEFLATE with adaptive
 //! scanline filters). Models are exported with `nds_g3d::gltf::ExportOptions::compressed`;
 //! any other glTF binary is passed through [`recompress_glb`], which re-encodes embedded
 //! stored-deflate PNGs in place.
 
-use formatkit_codec::png::{encode_rgba_png_with, PngCompression, PngEncodeOptions, PngFilter};
 use formatkit_core::Image;
+use formatkit_image::png::{
+    decode_png_rgba, encode_png_rgba, PngCompression, PngEncodeOptions, PngFilter,
+};
 
 /// Largest PNG accepted from one image.
 const MAX_PNG_BYTES: usize = 256 << 20;
@@ -20,7 +22,7 @@ pub fn encode(image: &Image, level: u8) -> Result<Vec<u8>, String> {
             level: level.clamp(1, 10),
         })
         .with_filter(PngFilter::Adaptive);
-    encode_rgba_png_with(image, MAX_PNG_BYTES, &opts).map_err(|e| e.to_string())
+    encode_png_rgba(image, opts, MAX_PNG_BYTES).map_err(|e| e.to_string())
 }
 
 /// Re-encode the PNG images embedded in a glTF binary (`.glb`) with [`encode`],
@@ -62,7 +64,7 @@ pub fn recompress_glb(glb: &[u8], level: u8) -> Option<Vec<u8>> {
         let off = view["byteOffset"].as_u64().unwrap_or(0) as usize;
         let len = view["byteLength"].as_u64()? as usize;
         let src = bin.get(off..off + len)?;
-        let Ok(image) = formatkit_codec::decode_png_rgba(src, 1 << 26) else {
+        let Ok(image) = decode_png_rgba(src, 1 << 26) else {
             continue;
         };
         let Ok(re) = encode(&image, level) else {
@@ -149,7 +151,7 @@ mod tests {
             height: 64,
             rgba: [10u8, 20, 30, 255].repeat(64 * 64),
         };
-        let stored = formatkit_codec::encode_rgba_png(&img, 1 << 20).unwrap();
+        let stored = encode_png_rgba(&img, PngEncodeOptions::STORED, 1 << 20).unwrap();
         let geometry = [1u8, 2, 3, 4, 5, 6, 7, 8];
         let mut bin = geometry.to_vec();
         bin.extend_from_slice(&stored);
@@ -174,7 +176,7 @@ mod tests {
         );
         assert!(n < stored.len() / 4);
         assert_eq!(
-            formatkit_codec::decode_png_rgba(&b[o..o + n], 1 << 20).unwrap(),
+            decode_png_rgba(&b[o..o + n], 1 << 20).unwrap(),
             img
         );
         assert_eq!(

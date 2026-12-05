@@ -9,11 +9,11 @@ description = "NITRO-System G2D images: NCLR/NCPR palettes, NCGR/NCBR character 
 
 [features]
 default = ["std"]
-std = ["nds-catalog/std", "nds-nitro/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "formatkit-pixel/std"]
+std = ["nds-catalog/std", "nds-nitro/std", "formatkit-core/std", "formatkit-image/std", "formatkit-pixel/std"]
 
 [dependencies]
 formatkit-core.workspace = true
-formatkit-codec.workspace = true
+formatkit-image.workspace = true
 formatkit-pixel.workspace = true
 nds-catalog.workspace = true
 nds-nitro.workspace = true

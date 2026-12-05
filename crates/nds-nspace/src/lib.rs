@@ -47,8 +47,8 @@ use core::fmt;
 
 use formatkit_core::Endian;
 use formatkit_layout::{
-    pack_counted_offset_array, parse_counted_offset_array_with_count, CountedOffsetArraySpec,
-    IntWidth, OffsetBase, PackPolicy,
+    pack_counted_offset_array, CountedOffsetArraySpec, IntWidth, OffsetBase, PackPolicy,
+    TableParseOptions,
 };
 use nds_g3d::TexSet;
 
@@ -309,7 +309,8 @@ impl ModelFile {
             CountedOffsetArraySpec::new(4, 0, IntWidth::U32, Endian::Little, u16::MAX as usize)
                 .with_offset_base(OffsetBase::Absolute)
                 .with_order_policy(formatkit_layout::OffsetOrderPolicy::RequireMonotonic);
-        let spans = parse_counted_offset_array_with_count(s, &MODEL_SET_SPEC, n)
+        let spans = MODEL_SET_SPEC
+            .parse_with(s, TableParseOptions::new().with_count(n))
             .map_err(|e| Error(format!("model set: {e}")))?;
         if spans[0].offset as usize != 4 + 4 * n {
             return bad("first model offset");

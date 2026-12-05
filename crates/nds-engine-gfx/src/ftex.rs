@@ -95,7 +95,7 @@ impl Texture {
             Codec::Plain => (self.stored.clone(), false, false),
             Codec::Zlib => {
                 let d = formatkit_codec::zlib_inflate_one_with_limit(&self.stored, size)
-                    .ok_or_else(|| Error::Decode("FTEX: zlib stream does not inflate".into()))?;
+                    .map_err(|_| Error::Decode("FTEX: zlib stream does not inflate".into()))?;
                 if d.consumed != self.stored.len() {
                     return Err(Error::Trailing {
                         what: "FTEX zlib stream",

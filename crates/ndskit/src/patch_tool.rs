@@ -2,7 +2,7 @@
 //! verified micro-patches of the generated `ndskit-patches` registry (debug-menu enablements proven in
 //! an emulator against the retail image; each is bound to its base and target SHA-256).
 
-use formatkit_patch::{bps, ips, ups};
+use formatkit_patch::{bps, ips, ups, PatchFormat};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -19,14 +19,10 @@ pub const FORMATS: [&str; 3] = ["bps", "ips", "ups"];
 
 /// The patch format of `patch`, by its magic.
 pub fn sniff(patch: &[u8]) -> Option<&'static str> {
-    if patch.starts_with(b"BPS1") {
-        Some("bps")
-    } else if patch.starts_with(b"UPS1") {
-        Some("ups")
-    } else if patch.starts_with(b"PATCH") {
-        Some("ips")
-    } else {
-        None
+    match PatchFormat::detect(patch)? {
+        PatchFormat::Bps => Some("bps"),
+        PatchFormat::Ips => Some("ips"),
+        PatchFormat::Ups => Some("ups"),
     }
 }
 
@@ -53,10 +49,10 @@ pub fn apply(source_path: &str, patch_path: &str, format: Option<&str>) -> R<(Ve
     let e = |x: formatkit_core::Error| format!("{patch_path}: {fmt}: {x}");
     let out = match fmt {
         "bps" => bps::BpsPatch::parse(&patch)
-            .and_then(|p| p.apply_with_limit(&source, MAX_OUTPUT))
+            .and_then(|p| p.apply(&source, MAX_OUTPUT))
             .map_err(e)?,
         "ups" => ups::UpsPatch::parse(&patch)
-            .and_then(|p| p.apply_with_limit(&source, MAX_OUTPUT))
+            .and_then(|p| p.apply(&source, MAX_OUTPUT))
             .map_err(e)?,
         "ips" => {
             let p = ips::Patch::parse(&patch).map_err(e)?;
@@ -65,8 +61,8 @@ pub fn apply(source_path: &str, patch_path: &str, format: Option<&str>) -> R<(Ve
                 ips::ApplyOptions {
                     overlaps: ips::OverlapPolicy::LastWriteWins,
                     growth: ips::GrowthPolicy::ZeroFill,
-                    max_output_size: MAX_OUTPUT,
                 },
+                MAX_OUTPUT,
             )
             .map_err(e)?
         }
@@ -144,8 +140,8 @@ pub fn apply_verified(source_path: &str, id: Option<&str>) -> R<(Vec<u8>, Report
             ips::ApplyOptions {
                 overlaps: ips::OverlapPolicy::LastWriteWins,
                 growth: ips::GrowthPolicy::ZeroFill,
-                max_output_size: MAX_OUTPUT,
             },
+            MAX_OUTPUT,
         )
         .map_err(|e| format!("{}: ips: {e}", entry.id))?;
     let out_sha = hex(&Sha256::digest(&out));

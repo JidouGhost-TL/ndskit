@@ -266,7 +266,8 @@ pub fn render_bgdt(bg: &BgData, colors: &[u16], opts: PaletteOptions) -> Result<
             }
             match colors.get(ix as usize) {
                 Some(&c) => img.rgba[i * 4..i * 4 + 4].copy_from_slice(
-                    &formatkit_pixel::bgr555_to_rgba(c, formatkit_pixel::Alpha555Policy::Opaque),
+                    &formatkit_pixel::Pixel16Format::Bgr555(formatkit_pixel::Alpha555Policy::Opaque)
+                        .decode(c),
                 ),
                 None => missing_colors += 1,
             }
@@ -330,10 +331,10 @@ pub fn render_objd(ob: &ObjData, colors: &[u16], opts: PaletteOptions) -> Result
             };
             for (i, c) in px.chunks_exact(2).enumerate() {
                 let v = u16::from_le_bytes([c[0], c[1]]);
-                let a = if v & 0x8000 != 0 { 255 } else { 0 };
-                let mut rgba =
-                    formatkit_pixel::bgr555_to_rgba(v, formatkit_pixel::Alpha555Policy::Opaque);
-                rgba[3] = a;
+                let rgba = formatkit_pixel::Pixel16Format::Bgr555(
+                    formatkit_pixel::Alpha555Policy::TopBitAlpha,
+                )
+                .decode(v);
                 let o = ((oy + i / cw) * img.width as usize + ox + i % cw) * 4;
                 img.rgba[o..o + 4].copy_from_slice(&rgba);
             }

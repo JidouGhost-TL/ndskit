@@ -9,13 +9,13 @@ description = "NITRO-System G3D models and textures: BMD0/BTX0 files, MDL0 model
 
 [features]
 default = ["std"]
-std = ["nds-nitro/std", "nds-catalog/std", "formatkit-core/std", "formatkit-codec/std", "formatkit-codec/lzma", "formatkit-gltf/std", "formatkit-pixel/std", "serde_json/std"]
+std = ["nds-nitro/std", "nds-catalog/std", "formatkit-core/std", "formatkit-image/std", "formatkit-gltf/std", "formatkit-pixel/std", "serde_json/std"]
 
 [dependencies]
 libm = "0.2"
 nds-nitro.workspace = true
 formatkit-core.workspace = true
-formatkit-codec.workspace = true
+formatkit-image.workspace = true
 formatkit-gltf.workspace = true
 formatkit-pixel.workspace = true
 nds-catalog.workspace = true

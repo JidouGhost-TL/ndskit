@@ -135,7 +135,7 @@ fn decode(method: &str, stored: &[u8]) -> Result<Vec<u8>, String> {
     match method {
         "blz" => backward::decode(stored, DEFAULT_MAX_OUTPUT).map_err(|e| e.to_string()),
         "zlib" => formatkit_codec::zlib_inflate_with_limit(stored, DEFAULT_MAX_OUTPUT)
-            .ok_or_else(|| "zlib stream does not inflate".to_string()),
+            .map_err(|_| "zlib stream does not inflate".to_string()),
         m if tag_of(m).is_some() => compress::decode(stored, DEFAULT_MAX_OUTPUT)
             .map(|o| o.bytes)
             .map_err(|e| e.to_string()),

@@ -166,12 +166,13 @@ fn main() {
             }
         }
     }
-    let png = formatkit_codec::encode_rgba_png(
+    let png = formatkit_image::encode_png_rgba(
         &formatkit_core::Image {
             width: size as u32,
             height: size as u32,
             rgba: img,
         },
+        formatkit_image::PngEncodeOptions::STORED,
         64 << 20,
     )
     .unwrap();

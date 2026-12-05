@@ -75,7 +75,7 @@ fn new_image(w: i32, h: i32) -> Option<Image> {
 }
 
 fn color(c: u16) -> [u8; 4] {
-    formatkit_pixel::bgr555_to_rgba(c, formatkit_pixel::Alpha555Policy::Opaque)
+    formatkit_pixel::Pixel16Format::Bgr555(formatkit_pixel::Alpha555Policy::Opaque).decode(c)
 }
 
 /// Draw cell `cell_index` onto `img` with the cell origin at image pixel `origin`.
@@ -342,5 +342,10 @@ pub fn render_anim_frame(
 
 /// Encode an image as PNG.
 pub fn to_png(image: &Image) -> Option<Vec<u8>> {
-    formatkit_codec::png::encode_rgba_png(image, MAX_RENDER_BYTES * 2).ok()
+    formatkit_image::encode_png_rgba(
+        image,
+        formatkit_image::PngEncodeOptions::STORED,
+        MAX_RENDER_BYTES * 2,
+    )
+    .ok()
 }

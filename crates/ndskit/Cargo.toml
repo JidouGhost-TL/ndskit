@@ -14,6 +14,7 @@ serde_json.workspace = true
 sha2.workspace = true
 formatkit-core = { workspace = true, features = ["std"] }
 formatkit-codec = { workspace = true, features = ["std", "lzma"] }
+formatkit-image = { workspace = true, features = ["std"] }
 formatkit-patch = { workspace = true, features = ["std"] }
 nds-rom = { workspace = true, features = ["std"] }
 nds-compress = { workspace = true, features = ["std"] }

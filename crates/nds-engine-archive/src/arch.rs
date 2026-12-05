@@ -41,8 +41,8 @@ use crate::prelude::*;
 
 use crate::{align, err, u32le, Member, Result};
 use formatkit_layout::{
-    parse_fixed_record_table_counted, FixedRecordTableSpec, IntFieldSpec, NameEncoding,
-    NamePoolSpec, OffsetBase, SizeMode, TableTermination,
+    FixedRecordTableSpec, IntFieldSpec, NameEncoding, NamePoolSpec, OffsetBase, SizeMode,
+    TableParseOptions, TableTermination,
 };
 use nds_engine_codec::bpe;
 
@@ -267,7 +267,8 @@ impl IndexedArch {
             NameEncoding::NulTerminated,
             4096,
         ));
-        let rows = parse_fixed_record_table_counted(data, &spec, n)
+        let rows = spec
+            .parse_with(data, TableParseOptions::new().with_count(n))
             .map_err(|e| crate::ArchiveError(format!("ARCH: {e}")))?;
         let mut entries = Vec::with_capacity(n);
         for row in rows {

@@ -69,8 +69,8 @@ pub mod catalog;
 use core::fmt;
 
 use formatkit_layout::{
-    pack_fixed_record_table, parse_fixed_record_table, FixedRecordInput, FixedRecordTableSpec,
-    IntFieldSpec, LayoutError, OffsetBase, PackPolicy, SizeMode, TableTermination,
+    pack_fixed_record_table, FixedRecordInput, FixedRecordTableSpec, IntFieldSpec, LayoutError,
+    OffsetBase, PackPolicy, SizeMode, TableTermination,
 };
 use serde_json::{json, Value};
 
@@ -198,7 +198,7 @@ impl TextureObject {
             TableTermination::Counted(SLOTS),
         )
         .with_skip_empty_zero(true);
-        let rows = parse_fixed_record_table(d, &OBJECT_SLOTS_SPEC).map_err(|err| match err {
+        let rows = OBJECT_SLOTS_SPEC.parse(d).map_err(|err| match err {
             LayoutError::OutOfBounds {
                 offset,
                 size,
@@ -405,7 +405,7 @@ impl Container {
             TableTermination::Counted(n),
         )
         .with_offset_base(OffsetBase::Fixed(base as u64));
-        let rows = parse_fixed_record_table(d, &spec).map_err(|err| match err {
+        let rows = spec.parse(d).map_err(|err| match err {
             LayoutError::OutOfBounds {
                 offset,
                 size,

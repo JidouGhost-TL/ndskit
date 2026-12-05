@@ -25,8 +25,8 @@ use crate::prelude::*;
 
 use formatkit_core::{bytes_at, u32_at, Error, Result};
 use formatkit_layout::{
-    parse_fixed_record_table_metadata, FixedRecordTableSpec, IntFieldSpec, NameEncoding,
-    NameFieldSpec, SizeMode, TableTermination,
+    FixedRecordTableSpec, IntFieldSpec, NameEncoding, NameFieldSpec, SizeMode, TableParseOptions,
+    TableTermination,
 };
 use serde_json::Value as Json;
 
@@ -172,7 +172,9 @@ impl FlashDirectory {
         )
         .with_name_field(NameFieldSpec::new(0, NAME, NameEncoding::NulTerminated))
         .with_offset_unit(l.alloc_unit as u64);
-        let rows = parse_fixed_record_table_metadata(data, &spec, u64::MAX).ok()?;
+        let rows = spec
+            .parse_with(data, TableParseOptions::new().with_carrier_len(u64::MAX))
+            .ok()?;
         let out = rows
             .into_iter()
             .map(|row| Entry {

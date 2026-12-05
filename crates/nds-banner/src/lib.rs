@@ -74,7 +74,7 @@ use core::fmt;
 
 use formatkit_core::checksum::Crc16Params;
 use formatkit_core::Image;
-use formatkit_pixel::{bgr555_to_rgba, unpack_4bpp_into, Alpha555Policy, NibbleOrder};
+use formatkit_pixel::{unpack_4bpp_into, Alpha555Policy, NibbleOrder, Pixel16Format};
 
 /// Size of the banner header.
 pub const HEADER_LEN: usize = 0x20;
@@ -354,7 +354,7 @@ pub fn render(
             let px = if i == 0 {
                 [0, 0, 0, 0]
             } else {
-                bgr555_to_rgba(palette[i], Alpha555Policy::Opaque)
+                Pixel16Format::Bgr555(Alpha555Policy::Opaque).decode(palette[i])
             };
             let o = (y * ICON_SIZE + x) * 4;
             rgba[o..o + 4].copy_from_slice(&px);
@@ -886,6 +886,6 @@ impl Banner {
 }
 
 fn png(img: &Image) -> Result<Vec<u8>, BannerError> {
-    formatkit_codec::png::encode_rgba_png(img, 1 << 20)
+    formatkit_image::encode_png_rgba(img, formatkit_image::PngEncodeOptions::STORED, 1 << 20)
         .map_err(|e| BannerError::Invalid(format!("PNG encode: {e}")))
 }

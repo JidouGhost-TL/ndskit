@@ -13,7 +13,7 @@ use crate::dict::ResDict;
 use crate::{put16, put32, Error, Reader, Result};
 use formatkit_core::Image;
 use formatkit_pixel::{
-    bgr555_to_rgba, unpack_2bpp_into, unpack_4bpp_into, Alpha555Policy, BitOrder, NibbleOrder,
+    unpack_2bpp_into, unpack_4bpp_into, Alpha555Policy, BitOrder, NibbleOrder, Pixel16Format,
 };
 
 /// Texture formats (`TEXFMT`, TexImageParam bits 26–28).
@@ -843,7 +843,8 @@ pub fn decode_texture(
     let color = |i: usize, missing: &mut usize| -> [u8; 4] {
         let base = pal_off.unwrap_or(0);
         match pltt.get(base + 2 * i..base + 2 * i + 2) {
-            Some(b) => bgr555_to_rgba(u16::from_le_bytes([b[0], b[1]]), Alpha555Policy::Opaque),
+            Some(b) => Pixel16Format::Bgr555(Alpha555Policy::Opaque)
+                .decode(u16::from_le_bytes([b[0], b[1]])),
             None => {
                 *missing += 1;
                 [0, 0, 0, 0]
@@ -896,7 +897,7 @@ pub fn decode_texture(
             for i in 0..n {
                 let c = u16::from_le_bytes([texels[2 * i], texels[2 * i + 1]]);
                 rgba[i * 4..i * 4 + 4]
-                    .copy_from_slice(&bgr555_to_rgba(c, Alpha555Policy::TopBitAlpha));
+                    .copy_from_slice(&Pixel16Format::Bgr555(Alpha555Policy::TopBitAlpha).decode(c));
             }
         }
         TexFormat::Comp4x4 => {
