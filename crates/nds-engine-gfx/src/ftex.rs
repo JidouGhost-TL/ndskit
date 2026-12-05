@@ -393,7 +393,7 @@ impl Ftex {
                 data: body[..size].to_vec(),
             });
         }
-        if m.pos - doff != data_size {
+        if m.pos() - doff != data_size {
             return Err(field("data_size", data_size as u32));
         }
         let trailer = m.take(16)?;

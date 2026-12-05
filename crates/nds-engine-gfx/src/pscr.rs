@@ -26,7 +26,6 @@ use crate::prelude::*;
 use formatkit_core::Image;
 
 use crate::error::{field, Error, Result};
-use crate::texel::bgr555;
 
 pub const RCSP: &[u8; 4] = b"RCSP";
 pub const FLAP: &[u8; 4] = b"FLAP";
@@ -132,7 +131,7 @@ impl Rcsp {
                 .chunks_exact(2)
                 .flat_map(|c| {
                     let v = u16::from_le_bytes([c[0], c[1]]);
-                    bgr555(v, if v & 0x8000 != 0 { 255 } else { 0 })
+                    formatkit_pixel::bgr555_to_rgba(v, formatkit_pixel::Alpha555Policy::TopBitAlpha)
                 })
                 .collect()
         } else {

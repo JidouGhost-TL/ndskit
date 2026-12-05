@@ -47,53 +47,37 @@ pub fn decode_member(stored: &[u8], size: usize) -> Result<Vec<u8>> {
 /// Decode one stream; returns the output and the bytes consumed (with the trailing
 /// unused flag byte when the token count is a multiple of eight).
 pub fn decode_stream(s: &[u8], size: usize) -> Result<(Vec<u8>, usize)> {
-    let get = |p: usize| -> Result<u8> {
-        s.get(p)
-            .copied()
-            .ok_or_else(|| crate::CodecError("xap-lz: stream truncated".into()))
+    use formatkit_codec::flag_lzss::{
+        decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
+        OvershootPolicy,
     };
-    let mut out = Vec::with_capacity(size);
-    let mut p = 0;
-    let mut flags = 0u8;
-    let mut tokens = 0usize;
-    while out.len() < size {
-        if tokens.is_multiple_of(8) {
-            flags = get(p)?;
-            p += 1;
-        }
-        if flags >> (tokens % 8) & 1 == 0 {
-            out.push(get(p)?);
-            p += 1;
+    use formatkit_core::{u16_at, u8_at};
+
+    let config = FlagLzssConfig {
+        flag_width: FlagWidth::U8,
+        bit_order: FlagBitOrder::LsbFirst,
+        polarity: FlagPolarity::LiteralIsZero,
+        overshoot: OvershootPolicy::Reject,
+    };
+    let outcome = decode_flag_lzss(s, &[], size, size, config, |buf, pos| {
+        let v = u16_at(buf, pos)?;
+        let n = (v >> 12) as usize;
+        let (length, token_bytes) = if n == 0 {
+            let l = usize::from(u8_at(buf, pos + 2)?) + 0x12;
+            (l, 3)
         } else {
-            let v = u16::from(get(p)?) | u16::from(get(p + 1)?) << 8;
-            let n = (v >> 12) as usize;
-            let len = if n == 0 {
-                let l = get(p + 2)? as usize + 0x12;
-                p += 3;
-                l
-            } else {
-                p += 2;
-                n + 2
-            };
-            let d = (v & 0xFFF) as usize;
-            if d == 0 || d > out.len() {
-                return err(format!("xap-lz: distance {d} before the output start"));
-            }
-            if out.len() + len > size {
-                return err("xap-lz: match overruns the decoded size");
-            }
-            let start = out.len() - d;
-            for k in 0..len {
-                let b = out[start + k];
-                out.push(b);
-            }
-        }
-        tokens += 1;
-    }
-    if tokens.is_multiple_of(8) && s.get(p) == Some(&0) {
+            (n + 2, 2)
+        };
+        let distance = (v & 0xFFF) as usize;
+        Ok((FlagLzssMatch { distance, length }, token_bytes))
+    })
+    .map_err(|e| crate::CodecError(format!("xap-lz: {e}")))?;
+
+    let mut p = outcome.bytes_consumed;
+    if outcome.remaining_flag_bits == 0 && s.get(p) == Some(&0) {
         p += 1;
     }
-    Ok((out, p))
+    Ok((outcome.output, p))
 }
 
 struct Tree {

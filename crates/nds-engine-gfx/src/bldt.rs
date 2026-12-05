@@ -604,7 +604,7 @@ impl PaletteAnimation {
             .collect::<Result<_>>()?;
         let mut tracks = Vec::with_capacity(n);
         for off in rel {
-            if data + off != r.pos {
+            if data + off != r.pos() {
                 return Err(field("dsor record offset", off as u32));
             }
             let nk = r.u16()?;

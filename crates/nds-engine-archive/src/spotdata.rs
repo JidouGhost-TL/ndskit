@@ -17,6 +17,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use crate::{err, u32le, Result};
+use formatkit_layout::{iter_chunk_stream, ChunkSizeMode, ChunkStreamSpec, IntFieldSpec};
 
 pub const SIGNATURE: &[u8; 4] = b"SDAT";
 const HEADER: usize = 0x18;
@@ -62,25 +63,39 @@ impl SpotData {
         if index_end > start || start > d.len() || d[index_end..start].iter().any(|&b| b != 0) {
             return err("SDAT record pack: index does not end in zero padding at dataStart");
         }
+        let spec = ChunkStreamSpec::new(
+            start,
+            8,
+            IntFieldSpec::u32_le(4),
+            ChunkSizeMode::IncludesHeader,
+            MAX_RECORDS,
+        )
+        .with_exact_chunks(count);
         let mut records = Vec::with_capacity(count);
         let mut pos = start;
-        for i in 0..count {
+        for (i, chunk) in iter_chunk_stream(d, &spec)
+            .map_err(|_| crate::ArchiveError("SDAT record pack: invalid chunk stream".into()))?
+            .enumerate()
+        {
+            let chunk = chunk.map_err(|_| {
+                crate::ArchiveError(format!("SDAT record pack: record {i} header disagrees"))
+            })?;
             let e = HEADER + 8 * i;
             let (id, kind, off) = (u16le(d, e), u16le(d, e + 2), u32le(d, e + 4)? as usize);
-            if off != pos || pos + 8 > d.len() {
+            if off != chunk.header_offset {
                 return err(format!("SDAT record pack: record {i} is not back to back"));
             }
-            let size = u32le(d, pos + 4)? as usize;
-            if u16le(d, pos) != id || u16le(d, pos + 2) != kind || size < 8 || pos + size > d.len()
-            {
+            if u16le(d, chunk.header_offset) != id || u16le(d, chunk.header_offset + 2) != kind {
                 return err(format!("SDAT record pack: record {i} header disagrees"));
             }
-            records.push(Record {
-                id,
-                kind,
-                payload: d[pos + 8..pos + size].to_vec(),
-            });
-            pos += size;
+            let payload = chunk
+                .payload(d)
+                .ok_or_else(|| {
+                    crate::ArchiveError(format!("SDAT record pack: record {i} header disagrees"))
+                })?
+                .to_vec();
+            records.push(Record { id, kind, payload });
+            pos = chunk.payload_offset + chunk.payload_size;
         }
         if pos != d.len() {
             return err("SDAT record pack: records do not end at fileSize");

@@ -110,25 +110,29 @@ fn bgr(c: u16) -> [f64; 3] {
 /// reflection).
 fn decompose(m: &Mat4) -> Option<([f64; 3], [f64; 4], [f64; 3])> {
     let t = [m[0][3], m[1][3], m[2][3]];
-    let col = |c: usize| [m[0][c], m[1][c], m[2][c]];
-    let len = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    let s = [len(col(0)), len(col(1)), len(col(2))];
+    let cols = [
+        [m[0][0] as f32, m[1][0] as f32, m[2][0] as f32],
+        [m[0][1] as f32, m[1][1] as f32, m[2][1] as f32],
+        [m[0][2] as f32, m[1][2] as f32, m[2][2] as f32],
+    ];
+    let (r, s32) = formatkit_gltf::normalize_basis_columns(
+        cols,
+        formatkit_gltf::DegenerateColumnScale::PreserveExactZero,
+    );
+    let s = s32.map(f64::from);
     if s.iter().any(|&x| x < 1e-9) {
         return None;
     }
-    let mut r = [[0.0; 3]; 3];
-    for c in 0..3 {
-        for row in 0..3 {
-            r[row][c] = m[row][c] / s[c];
-        }
-    }
-    let det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
-        - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
-        + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
+    let det = f64::from(r[0][0])
+        * (f64::from(r[1][1]) * f64::from(r[2][2]) - f64::from(r[1][2]) * f64::from(r[2][1]))
+        - f64::from(r[0][1])
+            * (f64::from(r[1][0]) * f64::from(r[2][2]) - f64::from(r[1][2]) * f64::from(r[2][0]))
+        + f64::from(r[0][2])
+            * (f64::from(r[1][0]) * f64::from(r[2][1]) - f64::from(r[1][1]) * f64::from(r[2][0]));
     // orthonormal check
     for a in 0..3 {
         for b in 0..3 {
-            let d: f64 = (0..3).map(|k| r[k][a] * r[k][b]).sum();
+            let d: f64 = (0..3).map(|k| f64::from(r[k][a]) * f64::from(r[k][b])).sum();
             let want = if a == b { 1.0 } else { 0.0 };
             if (d - want).abs() > 2e-3 {
                 return None;
@@ -138,40 +142,7 @@ fn decompose(m: &Mat4) -> Option<([f64; 3], [f64; 4], [f64; 3])> {
     if det < 0.0 {
         return None;
     }
-    let tr = r[0][0] + r[1][1] + r[2][2];
-    let q = if tr > 0.0 {
-        let s4 = (tr + 1.0).sqrt() * 2.0;
-        [
-            (r[2][1] - r[1][2]) / s4,
-            (r[0][2] - r[2][0]) / s4,
-            (r[1][0] - r[0][1]) / s4,
-            0.25 * s4,
-        ]
-    } else if r[0][0] > r[1][1] && r[0][0] > r[2][2] {
-        let s4 = (1.0 + r[0][0] - r[1][1] - r[2][2]).sqrt() * 2.0;
-        [
-            0.25 * s4,
-            (r[0][1] + r[1][0]) / s4,
-            (r[0][2] + r[2][0]) / s4,
-            (r[2][1] - r[1][2]) / s4,
-        ]
-    } else if r[1][1] > r[2][2] {
-        let s4 = (1.0 + r[1][1] - r[0][0] - r[2][2]).sqrt() * 2.0;
-        [
-            (r[0][1] + r[1][0]) / s4,
-            0.25 * s4,
-            (r[1][2] + r[2][1]) / s4,
-            (r[0][2] - r[2][0]) / s4,
-        ]
-    } else {
-        let s4 = (1.0 + r[2][2] - r[0][0] - r[1][1]).sqrt() * 2.0;
-        [
-            (r[0][2] + r[2][0]) / s4,
-            (r[1][2] + r[2][1]) / s4,
-            0.25 * s4,
-            (r[1][0] - r[0][1]) / s4,
-        ]
-    };
+    let q = formatkit_gltf::shepperd_quaternion_unnormalized(&r).map(f64::from);
     let ql = (q.iter().map(|x| x * x).sum::<f64>()).sqrt();
     Some((t, q.map(|x| x / ql), s))
 }

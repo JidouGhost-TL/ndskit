@@ -170,18 +170,13 @@ impl In<'_> {
 }
 
 fn copy_match(out: &mut Vec<u8>, dist: usize, len: usize, limit: usize) -> Result<()> {
-    if dist == 0 || dist > out.len() {
-        return err(format!("1OZL: distance {dist} before the output start"));
-    }
-    if out.len() + len > limit {
-        return err("1OZL: output past the declared size");
-    }
-    let start = out.len() - dist;
-    for k in 0..len {
-        let b = out[start + k];
-        out.push(b);
-    }
-    Ok(())
+    use formatkit_codec::sliding_window::{append_match, MatchError};
+    append_match(out, &[], dist, len, limit).map_err(|e| match e {
+        MatchError::Distance => {
+            crate::CodecError(format!("1OZL: distance {dist} before the output start"))
+        }
+        MatchError::OutputLimit => crate::CodecError("1OZL: output past the declared size".into()),
+    })
 }
 
 #[derive(Clone, Copy)]

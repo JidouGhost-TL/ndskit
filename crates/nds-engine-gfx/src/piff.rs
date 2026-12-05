@@ -105,26 +105,14 @@ impl Piff {
         if &r.tag()? != b"RBHF" {
             return Err(field("form type", 0u32));
         }
-        const PIFF_CHUNKS_SPEC: ChunkStreamSpec = ChunkStreamSpec {
-            start_offset: 12,
-            header_size: 8,
-            tag_offset: 0,
-            tag_len: 4,
-            size_field: IntFieldSpec::u32_le(4),
-            size_unit: 1,
-            size_mode: ChunkSizeMode::PayloadOnly,
-            alignment: 1,
-            alignment_base: formatkit_layout::ChunkAlignmentBase::CarrierStart,
-            trailer_size: 0,
-            terminator_tag: None,
-            emit_terminator: false,
-            allowed_tags: None,
-            stop_on_unknown_tag: false,
-            terminate_on_zero_size: false,
-            require_eof_closure: true,
-            allow_truncated_final_chunk: false,
-            max_chunks: 65_536,
-        };
+        const PIFF_CHUNKS_SPEC: ChunkStreamSpec = ChunkStreamSpec::new(
+            12,
+            8,
+            IntFieldSpec::u32_le(4),
+            ChunkSizeMode::PayloadOnly,
+            65_536,
+        )
+        .with_tag(0, 4);
         let mut chunks = Vec::new();
         for chunk in iter_chunk_stream(d, &PIFF_CHUNKS_SPEC)
             .map_err(|e| Error::Decode(format!("PIFF: {e}")))?

@@ -72,31 +72,16 @@ fn unit(mode: u32) -> usize {
 /// Decode one stream to `size` bytes; returns the output and the bytes consumed.
 pub fn decode_stream(s: &[u8], size: usize, mode: u32) -> Result<(Vec<u8>, usize)> {
     let u = unit(mode);
-    let mut out = Vec::with_capacity(size);
-    let mut i = 0;
-    while out.len() < size {
-        let c = *s
-            .get(i)
-            .ok_or_else(|| crate::CodecError("RLE!: stream truncated".into()))?;
-        i += 1;
-        let n = (c & 0x7F) as usize + 1;
-        let take = if c & 0x80 != 0 { u } else { n * u };
-        let src = s
-            .get(i..i + take)
-            .ok_or_else(|| crate::CodecError("RLE!: stream truncated".into()))?;
-        if c & 0x80 != 0 {
-            for _ in 0..n {
-                out.extend_from_slice(src);
-            }
-        } else {
-            out.extend_from_slice(src);
-        }
-        i += take;
-        if out.len() > size {
-            return err("RLE!: stream overruns the decoded size");
-        }
+    if !size.is_multiple_of(u) {
+        return err("RLE!: stream overruns the decoded size");
     }
-    Ok((out, i))
+    let decoded = formatkit_codec::rle::decode_high_bit_rle(
+        s,
+        size / u,
+        formatkit_codec::rle::HighBitRleConfig::pixel_units(u),
+    )
+    .map_err(|e| crate::CodecError(format!("RLE!: {e}")))?;
+    Ok((decoded.bytes, decoded.consumed))
 }
 
 /// The shipped encoder's stream for `data` (see the module notes).

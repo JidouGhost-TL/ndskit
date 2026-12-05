@@ -8,11 +8,9 @@ use crate::error::{Error, Result};
 
 /// BGR555 to RGBA with 5-to-8-bit expansion.
 pub fn bgr555(c: u16, alpha: u8) -> [u8; 4] {
-    let e = |s: u16| {
-        let x = ((c >> s) & 31) as u8;
-        x << 3 | x >> 2
-    };
-    [e(0), e(5), e(10), alpha]
+    let mut px = formatkit_pixel::bgr555_to_rgba(c, formatkit_pixel::Alpha555Policy::Opaque);
+    px[3] = alpha;
+    px
 }
 
 /// Little-endian u16 words.

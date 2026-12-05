@@ -80,12 +80,8 @@ impl Gx {
                 }
             }
             Some(Primitive::TriangleStrip) => {
-                for i in 0..v.len().saturating_sub(2) {
-                    if i % 2 == 0 {
-                        out.extend_from_slice(&[v[i], v[i + 1], v[i + 2]])
-                    } else {
-                        out.extend_from_slice(&[v[i + 1], v[i], v[i + 2]])
-                    }
+                for tri in formatkit_core::topology::triangle_strip(v) {
+                    out.extend_from_slice(&tri);
                 }
             }
             Some(Primitive::QuadStrip) => {

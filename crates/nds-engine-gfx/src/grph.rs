@@ -193,7 +193,7 @@ impl Ganm {
         }
         let mut anims = Vec::new();
         for (id, frames_offset, count, looped, first_image) in heads {
-            if frames_offset as usize != r.pos {
+            if frames_offset as usize != r.pos() {
                 return Err(field("GANM frame table offset", frames_offset));
             }
             let mut frames = Vec::new();
@@ -281,11 +281,11 @@ impl Gimg {
                 .collect::<Result<Vec<_>>>()?;
             let mut images = Vec::with_capacity(n);
             for _ in 0..n {
-                let (s, len) = Gimg::parse(&b[r.pos..])?;
+                let (s, len) = Gimg::parse(&b[r.pos()..])?;
                 if s.format == 0x14 {
                     return Err(field("nested composite", 0x14u32));
                 }
-                r.pos += len;
+                let _ = r.take(len)?;
                 images.push(s);
             }
             r.end()?;

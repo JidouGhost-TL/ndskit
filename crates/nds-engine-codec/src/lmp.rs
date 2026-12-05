@@ -107,8 +107,14 @@ impl LmpFile {
         }
         let n = self.size as usize;
         let out = match self.kind {
-            Kind::Zlib => formatkit_codec::zlib_inflate_with_limit(&self.stream, n)
-                .ok_or_else(|| crate::CodecError("LMPK: zlib stream does not inflate".into()))?,
+            Kind::Zlib => {
+                let decoded = formatkit_codec::inflate::zlib_inflate_one_with_limit(&self.stream, n)
+                    .ok_or_else(|| crate::CodecError("LMPK: zlib stream does not inflate".into()))?;
+                if decoded.consumed != self.stream.len() {
+                    return err("LMPK: bytes after the zlib stream");
+                }
+                decoded.bytes
+            }
             #[cfg(feature = "std")]
             Kind::Lzma => {
                 let mut alone = self.header()[4..].to_vec();
@@ -126,16 +132,6 @@ impl LmpFile {
                 self.kind.name(),
                 out.len()
             ));
-        }
-        if self.kind == Kind::Zlib {
-            // The stream must end exactly at the end of the file.
-            let again = formatkit_codec::zlib_inflate_with_limit(
-                &self.stream[..self.stream.len().saturating_sub(1)],
-                n,
-            );
-            if again.as_deref() == Some(out.as_slice()) {
-                return err("LMPK: bytes after the zlib stream");
-            }
         }
         Ok(out)
     }
