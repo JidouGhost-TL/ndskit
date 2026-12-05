@@ -105,6 +105,15 @@ pub fn decode_gx(
 /// characters holds only the remaining lines of each character. Missing data reads as
 /// zero.
 pub fn untile(chars: &[u8], w: usize, h: usize, bits: usize) -> Vec<u8> {
+    if w > 0 && h > 0 && w.is_multiple_of(8) && h.is_multiple_of(8) && bits > 0 && bits.is_multiple_of(8) {
+        let bpp = bits / 8;
+        let needed = w * h * bpp;
+        if let Some(src) = chars.get(..needed) {
+            if let Ok(out) = formatkit_pixel::chunky::untile_chunky_8x8(src, w, h, bpp) {
+                return out;
+            }
+        }
+    }
     let row = bits; // bytes per 8-texel character line
     let cols = w / 8;
     let mut out = vec![0u8; w * h * bits / 8];

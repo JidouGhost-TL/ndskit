@@ -15,12 +15,11 @@ const MAX_PNG_BYTES: usize = 256 << 20;
 /// Encode `image` as a compressed PNG at deflate `level` (1-10; 9 is formatkit's
 /// `COMPRESSED` default).
 pub fn encode(image: &Image, level: u8) -> Result<Vec<u8>, String> {
-    let opts = PngEncodeOptions {
-        compression: PngCompression::Deflate {
+    let opts = PngEncodeOptions::default()
+        .with_compression(PngCompression::Deflate {
             level: level.clamp(1, 10),
-        },
-        filter: PngFilter::Adaptive,
-    };
+        })
+        .with_filter(PngFilter::Adaptive);
     encode_rgba_png_with(image, MAX_PNG_BYTES, &opts).map_err(|e| e.to_string())
 }
 

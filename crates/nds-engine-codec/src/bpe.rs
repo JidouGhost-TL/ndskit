@@ -14,83 +14,13 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 
-use crate::{err, Result, MAX_OUTPUT};
+use crate::{Result, MAX_OUTPUT};
 
 /// Decode a whole block sequence.
 pub fn decode(s: &[u8]) -> Result<Vec<u8>> {
-    let mut ip = 0usize;
-    let mut out = Vec::new();
-    let get = |ip: &mut usize| -> Result<u8> {
-        let b = *s
-            .get(*ip)
-            .ok_or_else(|| crate::CodecError("BPE: stream truncated".into()))?;
-        *ip += 1;
-        Ok(b)
-    };
-    while ip < s.len() {
-        let mut left = [0u8; 256];
-        let mut right = [0u8; 256];
-        for (k, l) in left.iter_mut().enumerate() {
-            *l = k as u8;
-        }
-        let mut c = 0usize;
-        let mut count = get(&mut ip)? as usize;
-        loop {
-            if count > 0x7F {
-                c += count - 0x7F;
-                count = 0;
-            }
-            if c > 256 {
-                return err("BPE: pair table past code 255");
-            }
-            if c == 256 {
-                break;
-            }
-            for _ in 0..=count {
-                if c >= 256 {
-                    return err("BPE: pair table past code 255");
-                }
-                let b = get(&mut ip)?;
-                left[c] = b;
-                if b as usize != c {
-                    right[c] = get(&mut ip)?;
-                }
-                c += 1;
-            }
-            if c == 256 {
-                break;
-            }
-            count = get(&mut ip)? as usize;
-        }
-        let hi = get(&mut ip)? as usize;
-        let lo = get(&mut ip)? as usize;
-        let mut size = hi << 8 | lo;
-        let mut stack: Vec<u8> = Vec::new();
-        loop {
-            let x = if let Some(x) = stack.pop() {
-                x
-            } else {
-                if size == 0 {
-                    break;
-                }
-                size -= 1;
-                get(&mut ip)?
-            };
-            if left[x as usize] == x {
-                out.push(x);
-                if out.len() > MAX_OUTPUT {
-                    return err("BPE: output over limit");
-                }
-            } else {
-                if stack.len() > 4096 {
-                    return err("BPE: pair table loops");
-                }
-                stack.push(right[x as usize]);
-                stack.push(left[x as usize]);
-            }
-        }
-    }
-    Ok(out)
+    formatkit_codec::bpe::decode_bpe(s, MAX_OUTPUT)
+        .map(|outcome| outcome.bytes)
+        .map_err(|e| crate::CodecError(format!("BPE: {e}")))
 }
 
 /// Encode `data` as blocks of at most `block` input bytes, each with the identity
@@ -99,13 +29,8 @@ pub fn decode(s: &[u8]) -> Result<Vec<u8>> {
 /// decodes back to `data`; it does not reproduce the shipped streams, which pair.
 pub fn encode_stored(data: &[u8], block: usize) -> Vec<u8> {
     let block = block.clamp(1, 0xFFFF);
-    let mut out = Vec::with_capacity(data.len() + data.len() / block * 4 + 4);
-    for chunk in data.chunks(block) {
-        out.extend_from_slice(&[0xFF, 0x80, 0xFE]);
-        out.extend_from_slice(&(chunk.len() as u16).to_be_bytes());
-        out.extend_from_slice(chunk);
-    }
-    out
+    formatkit_codec::bpe::encode_bpe_stored(data, block)
+        .expect("block clamped to 1..=0xFFFF is always valid")
 }
 
 #[cfg(test)]

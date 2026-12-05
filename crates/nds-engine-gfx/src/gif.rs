@@ -84,20 +84,6 @@ pub struct GraphicControl {
     pub delay: u16,
 }
 
-impl GraphicControl {
-    fn from_block(d: &SubBlocks) -> Option<Self> {
-        let b = d.0.first()?;
-        if b.len() < 4 {
-            return None;
-        }
-        Some(Self {
-            disposal: (b[0] >> 2) & 7,
-            transparent: (b[0] & 1 != 0).then_some(b[3]),
-            delay: u16::from_le_bytes([b[1], b[2]]),
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gif {
     /// `b"87a"` or `b"89a"`.
@@ -258,86 +244,17 @@ impl Gif {
     /// transparent; disposal 2 restores the frame's area to transparent and 3 to the
     /// canvas before the frame.
     pub fn frames(&self) -> Result<Vec<Frame>> {
-        let (w, h) = (self.width as usize, self.height as usize);
-        let mut canvas = vec![0u8; w * h * 4];
-        let mut out = Vec::new();
-        let mut gce: Option<GraphicControl> = None;
-        for b in &self.blocks {
-            match b {
-                GifBlock::Extension { label: 0xF9, data } => gce = GraphicControl::from_block(data),
-                GifBlock::Extension { .. } => {}
-                GifBlock::Image(im) => {
-                    let pal = im
-                        .local_colors
-                        .as_ref()
-                        .or(self.global_colors.as_ref())
-                        .ok_or_else(|| Error::Decode("image without a color table".into()))?;
-                    let idx = lzw_decode(
-                        im.min_code_size,
-                        &im.data.joined(),
-                        im.width as usize * im.height as usize,
-                    )?;
-                    let rows = row_order(im.height as usize, im.interlaced());
-                    let g = gce.take();
-                    let before = (g.map(|g| g.disposal) == Some(3)).then(|| canvas.clone());
-                    let trans = g.and_then(|g| g.transparent);
-                    for (sy, &dy) in rows.iter().enumerate() {
-                        let y = im.top as usize + dy;
-                        if y >= h {
-                            continue;
-                        }
-                        for sx in 0..im.width as usize {
-                            let x = im.left as usize + sx;
-                            if x >= w {
-                                continue;
-                            }
-                            let Some(&ci) = idx.get(sy * im.width as usize + sx) else {
-                                continue;
-                            };
-                            if Some(ci) == trans {
-                                continue;
-                            }
-                            let c = pal.get(ci as usize).copied().unwrap_or([0, 0, 0]);
-                            let p = (y * w + x) * 4;
-                            canvas[p..p + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-                        }
-                    }
-                    out.push(Frame {
-                        image: Image::new(self.width as u32, self.height as u32, canvas.clone()),
-                        delay: g.map_or(0, |g| g.delay),
-                    });
-                    match g.map(|g| g.disposal) {
-                        Some(2) => {
-                            for y in im.top as usize..(im.top as usize + im.height as usize).min(h)
-                            {
-                                for x in
-                                    im.left as usize..(im.left as usize + im.width as usize).min(w)
-                                {
-                                    let p = (y * w + x) * 4;
-                                    canvas[p..p + 4].fill(0);
-                                }
-                            }
-                        }
-                        Some(3) => canvas = before.unwrap_or(canvas),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        Ok(out)
+        let decoded = formatkit_codec::gif::decode_gif(&self.to_bytes(), usize::MAX)
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        Ok(decoded
+            .frames
+            .into_iter()
+            .map(|f| Frame {
+                image: Image::new(u32::from(decoded.width), u32::from(decoded.height), f.rgba),
+                delay: f.delay_cs,
+            })
+            .collect())
     }
-}
-
-/// Source row `i` lands on display row `order[i]`.
-fn row_order(h: usize, interlaced: bool) -> Vec<usize> {
-    if !interlaced {
-        return (0..h).collect();
-    }
-    let mut v = Vec::with_capacity(h);
-    for (start, step) in [(0, 8), (4, 8), (2, 4), (1, 2)] {
-        v.extend((start..h).step_by(step));
-    }
-    v
 }
 
 /// Variable-length LZW as the GIF specification defines it (LSB-first codes, clear and

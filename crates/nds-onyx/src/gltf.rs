@@ -8,9 +8,9 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use formatkit_core::Image;
+use formatkit_gltf::{AlphaMode, GltfBuilder, MaterialOptions, Prim, PrimExtras};
 use nds_g3d::gx::{GeCmd, Primitive};
 use nds_g3d::scene::{from_rowvec43, mul, transform_dir, transform_point, Mat4, IDENTITY};
-use serde_json::{json, Value};
 
 /// A texture bound to a part.
 pub struct Bound {
@@ -232,47 +232,6 @@ fn run(cmds: &[GeCmd]) -> (Vec<V>, Vec<String>) {
     (g.out, g.warn)
 }
 
-#[derive(Default)]
-struct Bin {
-    data: Vec<u8>,
-    views: Vec<Value>,
-    accessors: Vec<Value>,
-}
-
-impl Bin {
-    fn view(&mut self, b: &[u8], target: Option<u32>) -> usize {
-        while !self.data.len().is_multiple_of(4) {
-            self.data.push(0)
-        }
-        let mut v = json!({"buffer": 0, "byteOffset": self.data.len(), "byteLength": b.len()});
-        if let Some(t) = target {
-            v["target"] = json!(t);
-        }
-        self.data.extend_from_slice(b);
-        self.views.push(v);
-        self.views.len() - 1
-    }
-    fn floats(&mut self, v: &[f32], width: usize, ty: &str, minmax: bool) -> usize {
-        let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
-        let view = self.view(&bytes, Some(34962));
-        let mut a = json!({"bufferView": view, "componentType": 5126, "count": v.len() / width, "type": ty});
-        if minmax && !v.is_empty() {
-            let mut lo = vec![f32::INFINITY; width];
-            let mut hi = vec![f32::NEG_INFINITY; width];
-            for c in v.chunks_exact(width) {
-                for k in 0..width {
-                    lo[k] = lo[k].min(c[k]);
-                    hi[k] = hi[k].max(c[k]);
-                }
-            }
-            a["min"] = json!(lo);
-            a["max"] = json!(hi);
-        }
-        self.accessors.push(a);
-        self.accessors.len() - 1
-    }
-}
-
 /// Result of an export.
 pub struct Export {
     pub glb: Vec<u8>,
@@ -291,9 +250,9 @@ fn wrap(repeat: bool, flip: bool) -> u32 {
 /// Export `parts` as one glTF scene with a mesh per part. Textures are embedded as
 /// stored (uncompressed) PNGs.
 pub fn export(parts: &[Part]) -> Export {
-    let mut bin = Bin::default();
-    let (mut meshes, mut nodes, mut mats, mut images, mut samplers, mut textures) =
-        (vec![], vec![], vec![], vec![], vec![], vec![]);
+    let mut builder = GltfBuilder::new();
+    builder.set_generator("nds-onyx");
+    let mut scene_nodes = Vec::new();
     let mut warnings = Vec::new();
     let mut triangles = 0;
     for p in parts {
@@ -307,93 +266,88 @@ pub fn export(parts: &[Part]) -> Export {
             .texture
             .as_ref()
             .map(|t| (t.image.width as f64, t.image.height as f64));
-        let mut posv = Vec::new();
-        let mut nrm = Vec::new();
-        let mut col = Vec::new();
-        let mut tex = Vec::new();
+        let mut positions = Vec::with_capacity(tris.len());
+        let mut normals = Vec::new();
+        let mut colors_rgb = Vec::new();
+        let mut uvs = Vec::new();
         let has_n = tris.iter().all(|v| v.normal.is_some());
         let has_c = tris.iter().all(|v| v.color.is_some());
         let has_t = size.is_some() && tris.iter().all(|v| v.uv.is_some());
         for v in &tris {
-            posv.extend(v.pos.map(|x| x as f32));
+            positions.push(v.pos.map(|x| x as f32));
             if has_n {
                 let n = v.normal.unwrap();
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
-                nrm.extend(n.map(|x| (x / l) as f32));
+                normals.push(n.map(|x| (x / l) as f32));
             }
             if has_c {
-                col.extend(v.color.unwrap().map(|x| x as f32));
+                colors_rgb.push(v.color.unwrap().map(|x| x as f32));
             }
             if has_t {
                 let (w, h) = size.unwrap();
                 let uv = v.uv.unwrap();
-                tex.extend([(uv[0] / w) as f32, (uv[1] / h) as f32]);
+                uvs.push([(uv[0] / w) as f32, (uv[1] / h) as f32]);
             }
-        }
-        let mut attrs = json!({"POSITION": bin.floats(&posv, 3, "VEC3", true)});
-        if has_n {
-            attrs["NORMAL"] = json!(bin.floats(&nrm, 3, "VEC3", false));
-        }
-        if has_c {
-            attrs["COLOR_0"] = json!(bin.floats(&col, 3, "VEC3", false));
-        }
-        if has_t {
-            attrs["TEXCOORD_0"] = json!(bin.floats(&tex, 2, "VEC2", false));
         }
         let base = match (has_c, p.color) {
             (false, Some(c)) => bgr(c),
             _ => [1.0, 1.0, 1.0],
         };
-        let mut pbr = json!({"baseColorFactor": [base[0], base[1], base[2], 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0});
-        let mut mat = json!({"name": p.name, "doubleSided": true});
+        let mut mat_opts = MaterialOptions {
+            double_sided: true,
+            ..MaterialOptions::default()
+        };
+        let mut tex_idx = None;
         if let (Some(t), true) = (&p.texture, has_t) {
-            match formatkit_codec::encode_rgba_png_with(
-                &t.image,
-                usize::MAX,
-                &formatkit_codec::PngEncodeOptions::STORED,
-            ) {
-                Ok(png) => {
-                    let view = bin.view(&png, None);
-                    images.push(json!({"bufferView": view, "mimeType": "image/png"}));
+            match builder.add_png_image_with(&t.image, &formatkit_codec::PngEncodeOptions::STORED) {
+                Ok(img_idx) => {
                     let r = t.param;
-                    samplers.push(json!({"magFilter": 9728, "minFilter": 9728,
-                        "wrapS": wrap(r & 1 << 16 != 0, r & 1 << 18 != 0),
-                        "wrapT": wrap(r & 1 << 17 != 0, r & 1 << 19 != 0)}));
-                    textures
-                        .push(json!({"source": images.len() - 1, "sampler": samplers.len() - 1}));
-                    pbr["baseColorTexture"] = json!({"index": textures.len() - 1});
+                    let sampler = builder.add_sampler(
+                        Some(9728),
+                        Some(9728),
+                        wrap(r & 1 << 16 != 0, r & 1 << 18 != 0),
+                        wrap(r & 1 << 17 != 0, r & 1 << 19 != 0),
+                    );
+                    tex_idx = Some(builder.add_texture(img_idx, Some(sampler)));
                     if t.has_alpha {
-                        mat["alphaMode"] = json!("MASK");
+                        mat_opts.alpha_mode = AlphaMode::Mask;
                     }
                 }
                 Err(e) => warnings.push(format!("{}: png: {e}", p.name)),
             }
         }
-        mat["pbrMetallicRoughness"] = pbr;
-        mats.push(mat);
-        meshes.push(json!({"name": p.name, "primitives": [{"attributes": attrs, "material": mats.len() - 1, "mode": 4}]}));
-        nodes.push(json!({"name": p.name, "mesh": meshes.len() - 1}));
-    }
-    let mut doc = json!({
-        "asset": {"version": "2.0", "generator": "nds-onyx"},
-        "scene": 0,
-        "scenes": [{"nodes": (0..nodes.len()).collect::<Vec<_>>()}],
-        "nodes": nodes,
-    });
-    if !meshes.is_empty() {
-        doc["meshes"] = json!(meshes);
-        doc["materials"] = json!(mats);
-        doc["accessors"] = json!(bin.accessors);
-        doc["bufferViews"] = json!(bin.views);
-        doc["buffers"] = json!([{"byteLength": bin.data.len()}]);
-    }
-    if !images.is_empty() {
-        doc["images"] = json!(images);
-        doc["samplers"] = json!(samplers);
-        doc["textures"] = json!(textures);
+        let mat_idx = builder
+            .add_pbr_material(
+                Some(&p.name),
+                [base[0] as f32, base[1] as f32, base[2] as f32, 1.0],
+                0.0,
+                1.0,
+                tex_idx,
+                mat_opts,
+            )
+            .expect("finite PBR material parameters");
+        let indices: Vec<u32> = (0..positions.len() as u32).collect();
+        let prim = Prim {
+            material: mat_idx,
+            positions,
+            normals,
+            uvs: has_t.then_some(uvs),
+            colors: None,
+            joints: None,
+            weights: None,
+            indices,
+        };
+        let mesh_idx = builder
+            .add_mesh_with_vec3_colors(
+                Some(&p.name),
+                vec![(prim, has_c.then_some(colors_rgb), PrimExtras::default())],
+            )
+            .expect("valid mesh primitive");
+        let node_idx = builder.add_node(Some(p.name.clone()), None, Some(mesh_idx));
+        scene_nodes.push(node_idx);
     }
     Export {
-        glb: nds_g3d::gltf::glb(&doc, &bin.data),
+        glb: builder.finish_glb(scene_nodes),
         triangles,
         warnings,
     }

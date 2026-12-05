@@ -49,16 +49,14 @@ pub fn decode_member(stored: &[u8], size: usize) -> Result<Vec<u8>> {
 pub fn decode_stream(s: &[u8], size: usize) -> Result<(Vec<u8>, usize)> {
     use formatkit_codec::flag_lzss::{
         decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
-        OvershootPolicy,
     };
     use formatkit_core::{u16_at, u8_at};
 
-    let config = FlagLzssConfig {
-        flag_width: FlagWidth::U8,
-        bit_order: FlagBitOrder::LsbFirst,
-        polarity: FlagPolarity::LiteralIsZero,
-        overshoot: OvershootPolicy::Reject,
-    };
+    let config = FlagLzssConfig::new(
+        FlagWidth::U8,
+        FlagBitOrder::LsbFirst,
+        FlagPolarity::LiteralIsZero,
+    );
     let outcome = decode_flag_lzss(s, &[], size, size, config, |buf, pos| {
         let v = u16_at(buf, pos)?;
         let n = (v >> 12) as usize;

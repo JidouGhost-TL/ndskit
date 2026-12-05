@@ -773,27 +773,16 @@ impl Impl {
                 };
                 let mut v = if ones_fold {
                     // end-around-carry sum: accumulate wide, then fold the carries back in
-                    let wide = FoldChecksum {
-                        unit: fu,
-                        op: FoldOp::Sum,
-                        bits: 64,
-                        seed,
-                        xor_out: 0,
-                    };
+                    let wide = FoldChecksum::new(fu, FoldOp::Sum, 64).with_seed(seed);
                     let mut s = wide.compute(bytes)?;
                     while s > mask {
                         s = (s & mask) + (s >> bits);
                     }
                     s
                 } else {
-                    FoldChecksum {
-                        unit: fu,
-                        op: if xor { FoldOp::Xor } else { FoldOp::Sum },
-                        bits,
-                        seed: seed & mask,
-                        xor_out: 0,
-                    }
-                    .compute(bytes)?
+                    FoldChecksum::new(fu, if xor { FoldOp::Xor } else { FoldOp::Sum }, bits)
+                        .with_seed(seed & mask)
+                        .compute(bytes)?
                 };
                 v = match post {
                     Post::None => v,

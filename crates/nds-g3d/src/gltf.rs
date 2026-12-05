@@ -17,8 +17,12 @@ use crate::model::Model;
 use crate::scene::{self, Draw, Mat4};
 use crate::tex::{TexFormat, TexSet};
 use crate::{Error, G3dFile, Result};
-use serde_json::{json, Value};
 use alloc::collections::BTreeMap;
+use formatkit_gltf::{
+    mat4_from_trs, mat4_to_trs, AlphaMode, DegenerateColumnScale, GltfBuilder, MaterialOptions,
+    Prim, PrimExtras,
+};
+use serde_json::Value;
 
 /// A decoded texture in the glTF document: (texture index, width, height, has alpha,
 /// translucent).
@@ -33,63 +37,6 @@ pub struct Export {
     pub warnings: Vec<String>,
 }
 
-#[derive(Default)]
-struct Bin {
-    data: Vec<u8>,
-    views: Vec<Value>,
-    accessors: Vec<Value>,
-}
-
-impl Bin {
-    fn align(&mut self) {
-        while !self.data.len().is_multiple_of(4) {
-            self.data.push(0);
-        }
-    }
-
-    fn view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
-        self.align();
-        let mut v = json!({"buffer": 0, "byteOffset": self.data.len(), "byteLength": bytes.len()});
-        if let Some(t) = target {
-            v["target"] = json!(t);
-        }
-        self.data.extend_from_slice(bytes);
-        self.views.push(v);
-        self.views.len() - 1
-    }
-
-    fn floats(&mut self, vals: &[[f32; 4]], comps: usize, minmax: bool) -> usize {
-        let mut b = Vec::with_capacity(vals.len() * comps * 4);
-        for v in vals {
-            for c in &v[..comps] {
-                b.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-        let view = self.view(&b, Some(34962));
-        let ty = match comps {
-            2 => "VEC2",
-            3 => "VEC3",
-            _ => "VEC4",
-        };
-        let mut a =
-            json!({"bufferView": view, "componentType": 5126, "count": vals.len(), "type": ty});
-        if minmax {
-            let mut mn = vec![f32::MAX; comps];
-            let mut mx = vec![f32::MIN; comps];
-            for v in vals {
-                for c in 0..comps {
-                    mn[c] = mn[c].min(v[c]);
-                    mx[c] = mx[c].max(v[c]);
-                }
-            }
-            a["min"] = json!(mn);
-            a["max"] = json!(mx);
-        }
-        self.accessors.push(a);
-        self.accessors.len() - 1
-    }
-}
-
 fn wrap(repeat: bool, flip: bool) -> u32 {
     match (repeat, flip) {
         (true, true) => 33648,
@@ -98,66 +45,40 @@ fn wrap(repeat: bool, flip: bool) -> u32 {
     }
 }
 
-fn bgr(c: u16) -> [f64; 3] {
+fn bgr(c: u16) -> [f32; 3] {
     [
-        (c & 31) as f64 / 31.0,
-        ((c >> 5) & 31) as f64 / 31.0,
-        ((c >> 10) & 31) as f64 / 31.0,
+        (c & 31) as f32 / 31.0,
+        ((c >> 5) & 31) as f32 / 31.0,
+        ((c >> 10) & 31) as f32 / 31.0,
     ]
 }
 
-/// Decompose a column-vector affine matrix into glTF TRS (`None` when it has shear or a
-/// reflection).
-fn decompose(m: &Mat4) -> Option<([f64; 3], [f64; 4], [f64; 3])> {
-    let t = [m[0][3], m[1][3], m[2][3]];
-    let cols = [
-        [m[0][0] as f32, m[1][0] as f32, m[2][0] as f32],
-        [m[0][1] as f32, m[1][1] as f32, m[2][1] as f32],
-        [m[0][2] as f32, m[1][2] as f32, m[2][2] as f32],
-    ];
-    let (r, s32) = formatkit_gltf::normalize_basis_columns(
-        cols,
-        formatkit_gltf::DegenerateColumnScale::PreserveExactZero,
-    );
-    let s = s32.map(f64::from);
-    if s.iter().any(|&x| x < 1e-9) {
-        return None;
-    }
-    let det = f64::from(r[0][0])
-        * (f64::from(r[1][1]) * f64::from(r[2][2]) - f64::from(r[1][2]) * f64::from(r[2][1]))
-        - f64::from(r[0][1])
-            * (f64::from(r[1][0]) * f64::from(r[2][2]) - f64::from(r[1][2]) * f64::from(r[2][0]))
-        + f64::from(r[0][2])
-            * (f64::from(r[1][0]) * f64::from(r[2][1]) - f64::from(r[1][1]) * f64::from(r[2][0]));
-    // orthonormal check
-    for a in 0..3 {
-        for b in 0..3 {
-            let d: f64 = (0..3).map(|k| f64::from(r[k][a]) * f64::from(r[k][b])).sum();
-            let want = if a == b { 1.0 } else { 0.0 };
-            if (d - want).abs() > 2e-3 {
-                return None;
-            }
+fn mat4_to_col_major(m: &Mat4) -> [f32; 16] {
+    let mut out = [0.0f32; 16];
+    for c in 0..4 {
+        for r in 0..4 {
+            out[c * 4 + r] = m[r][c] as f32;
         }
     }
-    if det < 0.0 {
-        return None;
-    }
-    let q = formatkit_gltf::shepperd_quaternion_unnormalized(&r).map(f64::from);
-    let ql = (q.iter().map(|x| x * x).sum::<f64>()).sqrt();
-    Some((t, q.map(|x| x / ql), s))
+    out
 }
 
-fn node_json(name: String, m: &Mat4) -> Value {
-    match decompose(m) {
-        Some((t, r, s)) => json!({"name": name, "translation": t, "rotation": r, "scale": s}),
-        None => {
-            let mut v = Vec::with_capacity(16);
-            for c in 0..4 {
-                v.extend(m.iter().map(|row| row[c]));
-            }
-            json!({"name": name, "matrix": v})
+fn add_transform_node(builder: &mut GltfBuilder, name: String, m: &Mat4) -> usize {
+    let col = mat4_to_col_major(m);
+    let (t, r, s) = mat4_to_trs(&col, DegenerateColumnScale::PreserveExactZero);
+    let pure_trs = s.iter().all(|&x| x >= 1e-9)
+        && mat4_from_trs(t, r, s)
+            .iter()
+            .zip(col.iter())
+            .all(|(a, b)| (a - b).abs() <= 2e-3);
+    if pure_trs {
+        if let Ok(idx) = builder.try_add_node_trs(Some(name.clone()), t, r, s, None) {
+            return idx;
         }
     }
+    builder
+        .try_add_node_matrix(Some(name.clone()), col, None)
+        .unwrap_or_else(|_| builder.add_node(Some(name), None, None))
 }
 
 /// How textures are embedded.
@@ -182,12 +103,11 @@ impl ExportOptions {
     /// compressed output).
     pub fn compressed(level: u8) -> Self {
         Self {
-            png: formatkit_codec::PngEncodeOptions {
-                compression: formatkit_codec::PngCompression::Deflate {
+            png: formatkit_codec::PngEncodeOptions::default()
+                .with_compression(formatkit_codec::PngCompression::Deflate {
                     level: level.clamp(1, 10),
-                },
-                filter: formatkit_codec::PngFilter::Adaptive,
-            },
+                })
+                .with_filter(formatkit_codec::PngFilter::Adaptive),
         }
     }
 }
@@ -215,10 +135,10 @@ pub fn export_model_with(
             warnings.push(format!("evaluate: {k} ×{n}"));
         }
     }
-    let mut bin = Bin::default();
-    let mut images = Vec::new();
-    let mut gl_textures = Vec::new();
-    let mut samplers = Vec::new();
+    let mut builder = GltfBuilder::new();
+    builder.set_generator("nds-g3d");
+    builder.set_scene_name(name);
+
     let mut tex_cache: BTreeMap<(usize, usize, Option<usize>, u32), BoundTex> = BTreeMap::new();
     let bindings = model.materials.bindings();
 
@@ -245,27 +165,17 @@ pub fn export_model_with(
                     } else if p.format() != TexFormat::None {
                         match ts.decode(ti, pi) {
                             Ok(d) => {
-                                let png = formatkit_codec::encode_rgba_png_with(
-                                    &d.image,
-                                    256 << 20,
-                                    &options.png,
-                                )
-                                .map_err(|_| Error::invalid("png encode", 0, ti as u64))?;
-                                let view = bin.view(&png, None);
-                                images.push(json!({"bufferView": view, "mimeType": "image/png", "name": tn.as_str_lossy()}));
-                                samplers.push(json!({
-                                    "magFilter": 9728, "minFilter": 9728,
-                                    "wrapS": wrap(wrapbits & 1 != 0, wrapbits & 4 != 0),
-                                    "wrapT": wrap(wrapbits & 2 != 0, wrapbits & 8 != 0),
-                                }));
-                                gl_textures.push(json!({"source": images.len() - 1, "sampler": samplers.len() - 1}));
-                                let c = (
-                                    gl_textures.len() - 1,
-                                    p.width(),
-                                    p.height(),
-                                    d.has_alpha,
-                                    d.translucent,
+                                let img_idx = builder
+                                    .add_png_image_with(&d.image, &options.png)
+                                    .map_err(|_| Error::invalid("png encode", 0, ti as u64))?;
+                                let sampler_idx = builder.add_sampler(
+                                    Some(9728),
+                                    Some(9728),
+                                    wrap(wrapbits & 1 != 0, wrapbits & 4 != 0),
+                                    wrap(wrapbits & 2 != 0, wrapbits & 8 != 0),
                                 );
+                                let tex_idx = builder.add_texture(img_idx, Some(sampler_idx));
+                                let c = (tex_idx, p.width(), p.height(), d.has_alpha, d.translucent);
                                 tex_cache.insert((si, ti, pi, wrapbits), c);
                                 bound = Some(c);
                             }
@@ -284,52 +194,68 @@ pub fn export_model_with(
     }
 
     // glTF materials, one per (material, uses vertex colors)
-    let mut gl_mats = Vec::new();
     let mut mat_map: BTreeMap<(Option<u8>, bool), usize> = BTreeMap::new();
-    let mut material_for = |mat: Option<u8>, vcolor: bool, gl_mats: &mut Vec<Value>| -> usize {
-        if let Some(&i) = mat_map.get(&(mat, vcolor)) {
-            return i;
-        }
-        let v = match mat.and_then(|m| model.materials.materials.get(m as usize).map(|x| (m, x))) {
-            Some((mi, m)) => {
-                let d = bgr(m.diffuse());
-                let a = m.alpha() as f64 / 31.0;
-                let rgb = if vcolor { [1.0, 1.0, 1.0] } else { d };
-                let mut pbr = json!({"baseColorFactor": [rgb[0], rgb[1], rgb[2], a], "metallicFactor": 0.0, "roughnessFactor": 1.0});
-                let tex = mat_tex.get(mi as usize).copied().flatten();
-                if let Some((t, ..)) = tex {
-                    pbr["baseColorTexture"] = json!({"index": t});
-                }
-                let name = model
-                    .materials
-                    .dict
-                    .entries
-                    .get(mi as usize)
-                    .map(|e| e.name.as_str_lossy())
-                    .unwrap_or_default();
-                let front = m.poly_attr & 0x80 != 0;
-                let back = m.poly_attr & 0x40 != 0;
-                let mut j = json!({"name": name, "pbrMetallicRoughness": pbr, "doubleSided": front && back});
-                let alpha_mode = match tex {
-                    _ if m.alpha() < 31 => "BLEND",
-                    Some((_, _, _, _, true)) => "BLEND",
-                    Some((_, _, _, true, false)) => "MASK",
-                    _ => "OPAQUE",
-                };
-                j["alphaMode"] = json!(alpha_mode);
-                if m.poly_attr & 0xf == 0 {
-                    j["extensions"] = json!({"KHR_materials_unlit": {}});
-                }
-                j
+    let mut material_for =
+        |mat: Option<u8>, vcolor: bool, builder: &mut GltfBuilder| -> Result<usize> {
+            if let Some(&i) = mat_map.get(&(mat, vcolor)) {
+                return Ok(i);
             }
-            None => json!({"name": "default", "pbrMetallicRoughness": {"metallicFactor": 0.0}}),
+            let idx = match mat
+                .and_then(|m| model.materials.materials.get(m as usize).map(|x| (m, x)))
+            {
+                Some((mi, m)) => {
+                    let d = bgr(m.diffuse());
+                    let a = m.alpha() as f32 / 31.0;
+                    let rgb = if vcolor { [1.0, 1.0, 1.0] } else { d };
+                    let tex = mat_tex.get(mi as usize).copied().flatten();
+                    let mat_name = model
+                        .materials
+                        .dict
+                        .entries
+                        .get(mi as usize)
+                        .map(|e| e.name.as_str_lossy())
+                        .unwrap_or_default();
+                    let front = m.poly_attr & 0x80 != 0;
+                    let back = m.poly_attr & 0x40 != 0;
+                    let alpha_mode = match tex {
+                        _ if m.alpha() < 31 => AlphaMode::Blend,
+                        Some((_, _, _, _, true)) => AlphaMode::Blend,
+                        Some((_, _, _, true, false)) => AlphaMode::Mask,
+                        _ => AlphaMode::Opaque,
+                    };
+                    let opts = MaterialOptions {
+                        double_sided: front && back,
+                        alpha_mode,
+                        alpha_cutoff: 0.5,
+                        unlit: m.poly_attr & 0xf == 0,
+                    };
+                    builder
+                        .add_pbr_material(
+                            Some(&mat_name),
+                            [rgb[0], rgb[1], rgb[2], a],
+                            0.0,
+                            1.0,
+                            tex.map(|(t, ..)| t),
+                            opts,
+                        )
+                        .map_err(|_| Error::invalid("gltf material", 0, u64::from(mi)))?
+                }
+                None => builder
+                    .add_pbr_material(
+                        Some("default"),
+                        [1.0, 1.0, 1.0, 1.0],
+                        0.0,
+                        1.0,
+                        None,
+                        MaterialOptions::default(),
+                    )
+                    .map_err(|_| Error::invalid("gltf default material", 0, 0))?,
+            };
+            mat_map.insert((mat, vcolor), idx);
+            Ok(idx)
         };
-        gl_mats.push(v);
-        mat_map.insert((mat, vcolor), gl_mats.len() - 1);
-        gl_mats.len() - 1
-    };
 
-    let mut prims = Vec::new();
+    let mut prims: Vec<(Prim, Option<Vec<[f32; 3]>>, PrimExtras)> = Vec::new();
     for d in sc
         .draws
         .iter()
@@ -340,109 +266,89 @@ pub fn export_model_with(
             material,
             ..
         } = d;
-        let pos: Vec<[f32; 4]> = triangles
+        let positions: Vec<[f32; 3]> = triangles
             .iter()
-            .map(|v| [v.pos[0] as f32, v.pos[1] as f32, v.pos[2] as f32, 0.0])
+            .map(|v| [v.pos[0] as f32, v.pos[1] as f32, v.pos[2] as f32])
             .collect();
-        let mut attrs = serde_json::Map::new();
-        attrs.insert("POSITION".into(), json!(bin.floats(&pos, 3, true)));
-        if triangles.iter().all(|v| v.normal.is_some()) {
-            let n: Vec<[f32; 4]> = triangles
+        let normals: Vec<[f32; 3]> = if triangles.iter().all(|v| v.normal.is_some()) {
+            triangles
                 .iter()
-                .map(|v| v.normal.unwrap())
-                .map(|n| [n[0] as f32, n[1] as f32, n[2] as f32, 0.0])
-                .collect();
-            attrs.insert("NORMAL".into(), json!(bin.floats(&n, 3, false)));
-        }
+                .map(|v| {
+                    let n = v.normal.unwrap();
+                    [n[0] as f32, n[1] as f32, n[2] as f32]
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let vcolor = triangles.iter().any(|v| v.color.is_some());
-        if vcolor {
-            let c: Vec<[f32; 4]> = triangles
+        let colors_rgb = vcolor.then(|| {
+            triangles
                 .iter()
-                .map(|v| v.color.unwrap_or([1.0; 3]))
-                .map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, 0.0])
-                .collect();
-            attrs.insert("COLOR_0".into(), json!(bin.floats(&c, 3, false)));
-        }
+                .map(|v| {
+                    let c = v.color.unwrap_or([1.0; 3]);
+                    [c[0] as f32, c[1] as f32, c[2] as f32]
+                })
+                .collect()
+        });
         let tex = material.and_then(|m| mat_tex.get(m as usize).copied().flatten());
-        if let Some((_, w, h, ..)) = tex {
-            let uv: Vec<[f32; 4]> = triangles
+        let uvs = tex.map(|(_, w, h, ..)| {
+            triangles
                 .iter()
-                .map(|v| v.uv.unwrap_or([0.0; 2]))
-                .map(|t| [(t[0] / w as f64) as f32, (t[1] / h as f64) as f32, 0.0, 0.0])
-                .collect();
-            attrs.insert("TEXCOORD_0".into(), json!(bin.floats(&uv, 2, false)));
-        }
-        let mi = material_for(*material, vcolor, &mut gl_mats);
-        prims.push(json!({"attributes": attrs, "material": mi, "mode": 4}));
+                .map(|v| {
+                    let t = v.uv.unwrap_or([0.0; 2]);
+                    [(t[0] / w as f64) as f32, (t[1] / h as f64) as f32]
+                })
+                .collect()
+        });
+        let mi = material_for(*material, vcolor, &mut builder)?;
+        let indices: Vec<u32> = (0..positions.len() as u32).collect();
+        prims.push((
+            Prim {
+                material: mi,
+                positions,
+                normals,
+                uvs,
+                colors: None,
+                joints: None,
+                weights: None,
+                indices,
+            },
+            colors_rgb,
+            PrimExtras::default(),
+        ));
     }
 
     // node hierarchy
     let nn = model.nodes.nodes.len();
-    let mut nodes: Vec<Value> = (0..nn)
-        .map(|i| {
-            let name = model
-                .nodes
-                .dict
-                .entries
-                .get(i)
-                .map(|e| e.name.as_str_lossy())
-                .unwrap_or_default();
-            node_json(name, &scene::node_local(model, i))
-        })
-        .collect();
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); nn];
-    let mut roots = Vec::new();
+    for i in 0..nn {
+        let node_name = model
+            .nodes
+            .dict
+            .entries
+            .get(i)
+            .map(|e| e.name.as_str_lossy())
+            .unwrap_or_default();
+        add_transform_node(&mut builder, node_name, &scene::node_local(model, i));
+    }
+    let mut scene_nodes = Vec::new();
     for i in 0..nn {
         match sc.node_parent[i] {
-            Some(p) if (p as usize) < nn && p as usize != i => children[p as usize].push(i),
-            _ => roots.push(i),
+            Some(p) if (p as usize) < nn && p as usize != i => builder.add_child(p as usize, i),
+            _ => scene_nodes.push(i),
         }
     }
-    for (i, c) in children.into_iter().enumerate() {
-        if !c.is_empty() {
-            nodes[i]["children"] = json!(c);
-        }
-    }
-    let mut scene_nodes: Vec<usize> = roots;
-    let mut meshes = Vec::new();
     if !prims.is_empty() {
-        meshes.push(json!({"name": name, "primitives": prims}));
-        nodes.push(json!({"name": format!("{name}_mesh"), "mesh": 0}));
-        scene_nodes.push(nodes.len() - 1);
+        let mesh_idx = builder
+            .add_mesh_with_vec3_colors(Some(name), prims)
+            .map_err(|_| Error::invalid("gltf mesh", 0, 0))?;
+        let mesh_node = builder.add_node(Some(format!("{name}_mesh")), None, Some(mesh_idx));
+        scene_nodes.push(mesh_node);
     }
-    bin.align();
-    let mut doc = json!({
-        "asset": {"version": "2.0", "generator": "nds-g3d"},
-        "scene": 0,
-        "scenes": [{"name": name, "nodes": scene_nodes}],
-        "nodes": nodes,
-    });
-    let unlit = gl_mats.iter().any(|m| m.get("extensions").is_some());
-    if unlit {
-        doc["extensionsUsed"] = json!(["KHR_materials_unlit"]);
-    }
-    if !meshes.is_empty() {
-        doc["meshes"] = json!(meshes);
-    }
-    if !gl_mats.is_empty() {
-        doc["materials"] = json!(gl_mats);
-    }
-    if !images.is_empty() {
-        doc["images"] = json!(images);
-        doc["textures"] = json!(gl_textures);
-        doc["samplers"] = json!(samplers);
-    }
-    if !bin.views.is_empty() {
-        doc["buffers"] = json!([{"byteLength": bin.data.len()}]);
-        doc["bufferViews"] = json!(bin.views);
-    }
-    if !bin.accessors.is_empty() {
-        doc["accessors"] = json!(bin.accessors);
-    }
-    Ok(Export {
-        glb: glb(&doc, &bin.data),
-        warnings,
-    })
+    let glb = builder
+        .try_finish_glb(scene_nodes)
+        .map_err(|_| Error::invalid("glb finish", 0, 0))?;
+    Ok(Export { glb, warnings })
 }
 
 /// Pack a JSON document and binary buffer into a `.glb`.

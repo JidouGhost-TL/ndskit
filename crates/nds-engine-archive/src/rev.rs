@@ -40,10 +40,7 @@ const SPEC: ChunkStreamSpec = ChunkStreamSpec::new(
 .with_require_eof_closure(false);
 
 /// Zero padding to 4 after every payload, the last one included.
-const POLICY: PackPolicy = PackPolicy {
-    pad_final_entry: true,
-    ..PackPolicy::TIGHT
-};
+const POLICY: PackPolicy = PackPolicy::TIGHT.with_pad_final_entry(true);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevChunk {

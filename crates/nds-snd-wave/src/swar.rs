@@ -74,24 +74,15 @@ impl Swar {
         let count = count as usize;
         let table_end = TABLE_OFFSET + 4 * count;
         crate::need("SWAR offset table", bytes, table_end)?;
-        const SWAR_TOC_SPEC: CountedOffsetArraySpec = CountedOffsetArraySpec {
-            array_offset: TABLE_OFFSET,
-            count: 0,
-            count_adjust: 0,
-            entry_width: IntWidth::U32,
-            endian: Endian::Little,
-            offset_base: OffsetBase::Absolute,
-            offset_unit: 1,
-            trailing_zero_trim: false,
-            has_eof_sentinel: false,
-            bit_shift: 0,
-            bit_mask: u64::MAX,
-            skip_zero_entries: false,
-            skip_sentinel: None,
-            order_policy: formatkit_layout::OffsetOrderPolicy::RequireMonotonic,
-            zero_count_implicit_blob: false,
-            max_entries: MAX_WAVES as usize,
-        };
+        const SWAR_TOC_SPEC: CountedOffsetArraySpec = CountedOffsetArraySpec::new(
+            TABLE_OFFSET,
+            0,
+            IntWidth::U32,
+            Endian::Little,
+            MAX_WAVES as usize,
+        )
+        .with_offset_base(OffsetBase::Absolute)
+        .with_order_policy(formatkit_layout::OffsetOrderPolicy::RequireMonotonic);
         let spans = parse_counted_offset_array_with_count(bytes, &SWAR_TOC_SPEC, count)
             .map_err(|e| WaveError::Inconsistent(format!("SWAR offset table: {e}")))?;
         let mut waves = Vec::with_capacity(count);

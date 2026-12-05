@@ -305,24 +305,10 @@ impl ModelFile {
         if n == 0 {
             return bad("empty model set");
         }
-        const MODEL_SET_SPEC: CountedOffsetArraySpec = CountedOffsetArraySpec {
-            array_offset: 4,
-            count: 0,
-            count_adjust: 0,
-            entry_width: IntWidth::U32,
-            endian: Endian::Little,
-            offset_base: OffsetBase::Absolute,
-            offset_unit: 1,
-            trailing_zero_trim: false,
-            has_eof_sentinel: false,
-            bit_shift: 0,
-            bit_mask: u64::MAX,
-            skip_zero_entries: false,
-            skip_sentinel: None,
-            order_policy: formatkit_layout::OffsetOrderPolicy::RequireMonotonic,
-            zero_count_implicit_blob: false,
-            max_entries: u16::MAX as usize,
-        };
+        const MODEL_SET_SPEC: CountedOffsetArraySpec =
+            CountedOffsetArraySpec::new(4, 0, IntWidth::U32, Endian::Little, u16::MAX as usize)
+                .with_offset_base(OffsetBase::Absolute)
+                .with_order_policy(formatkit_layout::OffsetOrderPolicy::RequireMonotonic);
         let spans = parse_counted_offset_array_with_count(s, &MODEL_SET_SPEC, n)
             .map_err(|e| Error(format!("model set: {e}")))?;
         if spans[0].offset as usize != 4 + 4 * n {
@@ -350,24 +336,15 @@ impl ModelFile {
         let mut set_header = [0u8; 4];
         set_header[..2].copy_from_slice(&(self.models.len() as u16).to_le_bytes());
         set_header[2..4].copy_from_slice(&self.set_pad.to_le_bytes());
-        let set_spec = CountedOffsetArraySpec {
-            array_offset: 4,
-            count: self.models.len(),
-            count_adjust: 0,
-            entry_width: IntWidth::U32,
-            endian: Endian::Little,
-            offset_base: OffsetBase::Absolute,
-            offset_unit: 1,
-            trailing_zero_trim: false,
-            has_eof_sentinel: false,
-            bit_shift: 0,
-            bit_mask: u64::MAX,
-            skip_zero_entries: false,
-            skip_sentinel: None,
-            order_policy: formatkit_layout::OffsetOrderPolicy::RequireMonotonic,
-            zero_count_implicit_blob: false,
-            max_entries: u16::MAX as usize,
-        };
+        let set_spec = CountedOffsetArraySpec::new(
+            4,
+            self.models.len(),
+            IntWidth::U32,
+            Endian::Little,
+            u16::MAX as usize,
+        )
+        .with_offset_base(OffsetBase::Absolute)
+        .with_order_policy(formatkit_layout::OffsetOrderPolicy::RequireMonotonic);
         let payloads: Vec<&[u8]> = self.models.iter().map(|m| m.data.as_slice()).collect();
         let set = pack_counted_offset_array(&set_spec, &PackPolicy::TIGHT, &set_header, &payloads)
             .expect("BDL0 model set fits in u32");
