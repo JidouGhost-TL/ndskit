@@ -11,7 +11,10 @@
 //!   bit mask), certainty tiers and evidence. Offsets are absolute in the device image.
 //! - **kit extensions** — `checksum_impl` (exact parameters of a checksum when the
 //!   schema's algorithm id needs them: summing unit, seed, final XOR, complement,
-//!   ones'-complement fold, CRC polynomial), and an optional `container`: a
+//!   ones'-complement fold, CRC polynomial; the kinds and per-checksum rules of
+//!   [`crate::def_ext`]: bit-serial LFSR CRCs, weighted sums, lookup2, SHA-1 / HMAC-SHA1,
+//!   stride-0 sums, conditions that put a checksum in force, any-of copy groups,
+//!   newest-copy counters, length fields, pointers and repeats), and an optional `container`: a
 //!   [`FieldMap`](crate::FieldMap) whose family codec relocates units (journals,
 //!   directories, copy pairs) and owns their structural checks.
 //!
@@ -45,6 +48,7 @@ use formatkit_core::checksum::{FoldChecksum, FoldOp, FoldUnit};
 use formatkit_core::{Crc16Params, Crc32Params, Endian, Error, Result};
 use serde_json::{json, Value as Json};
 
+use crate::def_ext::{self as ext, CheckRules, Lfsr};
 use crate::field::{hex, json_usize, unhex};
 use crate::map::FieldMap;
 use crate::{device_classes, FieldId, SaveFormat, Value};
@@ -144,7 +148,7 @@ pub struct Slot {
 }
 
 /// How a checksum is computed, in full.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Impl {
     /// Fold over `unit`-byte words (sum or xor) masked to `bits`, then an optional
     /// ones'-complement end-around fold, negation or complement.
@@ -178,6 +182,67 @@ pub enum Impl {
     Adler32,
     /// Owned by the container family codec (checked by its report, recomputed by its fix).
     Container,
+    /// Bit-serial, non-augmented CRC register (see [`crate::def_ext`]).
+    Lfsr(Lfsr),
+    /// Position-weighted byte sum.
+    WeightedSum {
+        unit: usize,
+        seed: u64,
+        bits: u8,
+    },
+    /// Keyed position-weighted sum.
+    XorWeightedSum {
+        key: u32,
+        step: u32,
+        bias: i64,
+        signed: bool,
+        bits: u8,
+    },
+    /// Jenkins lookup2 `hash()`.
+    Lookup2 {
+        golden: u32,
+        initval: u32,
+    },
+    /// SHA-1 digest (stored as raw bytes).
+    Sha1,
+    /// HMAC-SHA1 digest under `key` (stored as raw bytes).
+    HmacSha1 {
+        key: Vec<u8>,
+    },
+    /// The value at the covered start, counted `len` (a stored field) times by a stride-0 loop.
+    Stride0Sum {
+        len_from: ext::FieldRef,
+        bits: u8,
+    },
+    /// `c = rotl(c, rotate) ^ byte`.
+    RotlXor {
+        bits: u8,
+        rotate: u8,
+        seed: u64,
+    },
+    /// Shift-add with a 64-to-32 XOR fold, optionally `^ len`.
+    ShiftAddXorFold {
+        shift: u8,
+        add: u32,
+        seed: u32,
+        xor_len: bool,
+    },
+    /// `!(Σ (v + add) ^ ⊕ v)` with `v = byte << (i mod 4)`.
+    ShiftAddXor {
+        add: u32,
+    },
+    /// Fletcher-32 seeded `0xffff` with end-around carry.
+    FletcherOnes,
+}
+
+impl Impl {
+    /// Width of a digest the kind produces (raw bytes), or `None` for an integer value.
+    pub fn digest_len(&self) -> Option<usize> {
+        match self {
+            Impl::Sha1 | Impl::HmacSha1 { .. } => Some(20),
+            _ => None,
+        }
+    }
 }
 
 /// The final step of a fold.
@@ -202,6 +267,8 @@ pub struct Checksum {
     pub little: bool,
     pub final_xor: u64,
     pub certainty: String,
+    /// When the checksum is in force and how its copies are accepted (kit extension).
+    pub rules: CheckRules,
 }
 
 /// Field encodings of the constraint schema.
@@ -327,9 +394,73 @@ impl core::fmt::Debug for SaveDef {
 
 fn parse_impl(algorithm: &str, decl: &Json, ext: Option<&Json>) -> Result<Impl> {
     let init = opt_u64(decl, "init_value");
-    if let Some(e) = ext {
+    let bits_of = |e: &Json, default: usize| -> Result<u8> {
+        let b = json_usize(e.get("bits")).unwrap_or(default);
+        if !(1..=64).contains(&b) {
+            return Err(bad(format!("checksum_impl: bits {b}")));
+        }
+        Ok(b as u8)
+    };
+    // an entry with only rules (no kind) keeps the algorithm's own computation
+    if let Some(e) = ext.filter(|e| e.get("kind").is_some()) {
         let kind = req_str(e, "kind", "checksum_impl")?;
         return Ok(match kind {
+            "lfsr" => Impl::Lfsr(Lfsr::parse(e)?),
+            "weighted_sum" => {
+                let unit = json_usize(e.get("unit")).unwrap_or(1);
+                if unit != 1 && unit != 4 {
+                    return Err(bad(format!("weighted_sum unit {unit}")));
+                }
+                Impl::WeightedSum {
+                    unit,
+                    seed: opt_u64(e, "seed").or(init).unwrap_or(0),
+                    bits: bits_of(e, 16)?,
+                }
+            }
+            "xor_weighted_sum" => Impl::XorWeightedSum {
+                key: opt_u64(e, "key").ok_or_else(|| bad("xor_weighted_sum needs key"))? as u32,
+                step: opt_u64(e, "step").ok_or_else(|| bad("xor_weighted_sum needs step"))? as u32,
+                bias: e.get("bias").and_then(Json::as_i64).unwrap_or(0),
+                signed: e
+                    .get("signed_bytes")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
+                bits: bits_of(e, 32)?,
+            },
+            "jenkins_lookup2" => Impl::Lookup2 {
+                golden: opt_u64(e, "golden").unwrap_or(0x9e37_79b9) as u32,
+                initval: opt_u64(e, "initval").or(init).unwrap_or(0) as u32,
+            },
+            "sha1" => Impl::Sha1,
+            "hmac_sha1" => Impl::HmacSha1 {
+                key: unhex(req_str(e, "key_hex", "hmac_sha1")?)?,
+            },
+            "stride0_sum" => Impl::Stride0Sum {
+                len_from: ext::FieldRef::parse_pub(
+                    e.get("len_from")
+                        .ok_or_else(|| bad("stride0_sum needs len_from"))?,
+                    "len_from",
+                )?,
+                bits: bits_of(e, 32)?,
+            },
+            "rotl_xor" => {
+                let bits = bits_of(e, 16)?;
+                Impl::RotlXor {
+                    bits,
+                    rotate: (json_usize(e.get("rotate")).unwrap_or(1) % usize::from(bits)) as u8,
+                    seed: opt_u64(e, "seed").or(init).unwrap_or(0),
+                }
+            }
+            "shift_add_xorfold" => Impl::ShiftAddXorFold {
+                shift: json_usize(e.get("shift")).unwrap_or(5).min(32) as u8,
+                add: opt_u64(e, "add").unwrap_or(1) as u32,
+                seed: opt_u64(e, "seed").or(init).unwrap_or(0) as u32,
+                xor_len: e.get("xor_len").and_then(Json::as_bool).unwrap_or(true),
+            },
+            "shift_addxor" => Impl::ShiftAddXor {
+                add: opt_u64(e, "add").unwrap_or(0) as u32,
+            },
+            "fletcher_ones" => Impl::FletcherOnes,
             "fold" => {
                 let unit = json_usize(e.get("unit")).unwrap_or(1);
                 if ![1, 2, 4].contains(&unit) {
@@ -420,6 +551,12 @@ fn parse_impl(algorithm: &str, decl: &Json, ext: Option<&Json>) -> Result<Impl> 
         "fletcher16" => Impl::Fletcher16,
         "fletcher32" => Impl::Fletcher32,
         "adler32" => Impl::Adler32,
+        "sha1" => Impl::Sha1,
+        "hmac_sha1" => {
+            return Err(bad(
+                "hmac_sha1 checksum needs a checksum_impl entry with its key_hex",
+            ))
+        }
         "custom_decomp" => {
             return Err(bad(
                 "custom_decomp checksum needs a checksum_impl entry (its exact parameters)",
@@ -545,7 +682,10 @@ impl SaveDef {
             if !ALGORITHMS.contains(&algorithm.as_str()) {
                 return Err(bad(format!("checksum {id}: algorithm {algorithm:?}")));
             }
-            let imp = parse_impl(&algorithm, k, ext.get(&id))?;
+            let entry = ext.get(&id);
+            let imp = parse_impl(&algorithm, k, entry)?;
+            let ck_little = little(k, "endianness", default_little);
+            let rules = CheckRules::parse(entry, default_little)?;
             let mut covered = Vec::new();
             for r in k
                 .get("covered_ranges")
@@ -567,24 +707,58 @@ impl SaveDef {
             }
             let stored_width = req_usize(k, "stored_width", "checksum")?;
             let stored_offset = req_usize(k, "stored_offset", "checksum")?;
-            if stored_offset + stored_width > byte_size || stored_width == 0 || stored_width > 8 {
+            let max_width = imp.digest_len().map_or(8, |_| 32);
+            if stored_offset + stored_width > byte_size
+                || stored_width == 0
+                || stored_width > max_width
+                || imp.digest_len().is_some_and(|d| stored_width < d)
+            {
                 return Err(bad(format!("checksum {id}: stored field")));
             }
-            checksums.push(Checksum {
-                id,
+            if rules.stored_bit != 0 && !matches!(imp, Impl::Lfsr(_)) {
+                return Err(bad(format!("checksum {id}: stored_bit needs an lfsr kind")));
+            }
+            let base = Checksum {
+                id: id.clone(),
                 algorithm,
                 imp,
                 covered,
                 stored_offset,
                 stored_width,
-                little: little(k, "endianness", default_little),
+                little: ck_little,
                 final_xor: opt_u64(k, "final_xor").unwrap_or(0),
                 certainty: k
                     .get("certainty")
                     .and_then(Json::as_str)
                     .unwrap_or("plausible")
                     .to_string(),
-            });
+                rules,
+            };
+            match ext::parse_repeat(entry)? {
+                None => checksums.push(base),
+                Some((count, stride)) => {
+                    for i in 0..count {
+                        let by = i * stride;
+                        let mut c = base.clone();
+                        c.id = format!("{id}[{i}]");
+                        c.covered = base
+                            .covered
+                            .iter()
+                            .map(|r| r.start + by..r.end + by)
+                            .collect();
+                        c.stored_offset += by;
+                        c.rules = base.rules.shifted(by, i);
+                        if c.stored_offset + c.stored_width > byte_size
+                            || c.covered.iter().any(|r| r.end > byte_size)
+                        {
+                            return Err(bad(format!(
+                                "checksum {id}: copy {i} of the repeat exceeds the media size"
+                            )));
+                        }
+                        checksums.push(c);
+                    }
+                }
+            }
         }
         let mut fields = Vec::new();
         for f in c
@@ -748,9 +922,41 @@ fn crc8(b: &[u8], poly: u8, init: u8) -> u64 {
 }
 
 impl Impl {
-    /// The checksum value of `bytes` (before the declared final XOR).
+    /// The checksum value of `bytes` (before the declared final XOR). Digest kinds return
+    /// an error here (see [`Impl::digest`]); [`Impl::Stride0Sum`] needs the whole image.
     pub fn compute(&self, bytes: &[u8]) -> Result<u64> {
         Ok(match *self {
+            Impl::Lfsr(l) => l.compute(bytes, 0, 0),
+            Impl::WeightedSum { unit, seed, bits } => {
+                ext::weighted_sum(bytes, unit, seed, u32::from(bits))
+            }
+            Impl::XorWeightedSum {
+                key,
+                step,
+                bias,
+                signed,
+                bits,
+            } => ext::xor_weighted_sum(bytes, key, step, bias, signed, u32::from(bits)),
+            Impl::Lookup2 { golden, initval } => {
+                u64::from(ext::jenkins_lookup2(bytes, golden, initval))
+            }
+            Impl::RotlXor { bits, rotate, seed } => {
+                ext::rotl_xor(bytes, u32::from(bits), u32::from(rotate), seed)
+            }
+            Impl::ShiftAddXorFold {
+                shift,
+                add,
+                seed,
+                xor_len,
+            } => ext::shift_add_xorfold(bytes, u32::from(shift), add, seed, xor_len),
+            Impl::ShiftAddXor { add } => ext::shift_addxor(bytes, add),
+            Impl::FletcherOnes => ext::fletcher_ones(bytes),
+            Impl::Sha1 | Impl::HmacSha1 { .. } => {
+                return Err(bad("digest checksums are compared as bytes"))
+            }
+            Impl::Stride0Sum { .. } => {
+                return Err(bad("stride0_sum reads its length from the image"))
+            }
             Impl::Fold {
                 unit,
                 big,
@@ -834,6 +1040,15 @@ impl Impl {
             Impl::Container => return Err(bad("container checksums are computed by the family")),
         })
     }
+
+    /// The digest of `bytes` for a digest kind.
+    pub fn digest(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            Impl::Sha1 => Some(ext::sha1(bytes).to_vec()),
+            Impl::HmacSha1 { key } => Some(ext::hmac_sha1(key, bytes).to_vec()),
+            _ => None,
+        }
+    }
 }
 
 fn read_uint(data: &[u8], at: usize, width: usize, little: bool) -> Result<u64> {
@@ -858,36 +1073,212 @@ fn write_uint(data: &mut [u8], at: usize, width: usize, little: bool, v: u64) ->
     Ok(())
 }
 
+/// What one checksum reads on an image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// Whether the checksum is in force (its `active_if` holds).
+    pub active: bool,
+    /// Stored bytes (an integer value: its little-endian bytes).
+    pub stored: Vec<u8>,
+    /// The bytes the covered data calls for.
+    pub expected: Vec<u8>,
+    /// A computed value the loader refuses (`reject_computed`).
+    pub rejected: bool,
+}
+
+impl Outcome {
+    /// In force and matching (and not a refused value).
+    pub fn ok(&self) -> bool {
+        self.stored == self.expected && !self.rejected
+    }
+}
+
+fn hexs(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 impl Checksum {
-    fn stored_range(&self) -> Range<usize> {
-        self.stored_offset..self.stored_offset + self.stored_width
+    fn mask(&self) -> u64 {
+        if self.stored_width >= 8 {
+            u64::MAX
+        } else {
+            (1u64 << (8 * self.stored_width)) - 1
+        }
     }
 
     /// Covered bytes, concatenated in declaration order, with the stored field read as zero.
-    fn covered_bytes(&self, data: &[u8]) -> Result<Vec<u8>> {
-        let st = self.stored_range();
+    fn covered_bytes(
+        &self,
+        data: &[u8],
+        covered: &[Range<usize>],
+        stored: Range<usize>,
+    ) -> Result<Vec<u8>> {
         let mut out = Vec::new();
-        for r in &self.covered {
+        for r in covered {
             let b = formatkit_core::bytes_at(data, r.start, r.end - r.start)?;
             for (i, &x) in b.iter().enumerate() {
-                out.push(if st.contains(&(r.start + i)) { 0 } else { x });
+                out.push(if stored.contains(&(r.start + i)) {
+                    0
+                } else {
+                    x
+                });
             }
         }
         Ok(out)
     }
 
-    /// `(stored, expected)` values.
-    pub fn evaluate(&self, data: &[u8]) -> Result<(u64, u64)> {
-        let mask = if self.stored_width >= 8 {
-            u64::MAX
-        } else {
-            (1u64 << (8 * self.stored_width)) - 1
+    /// Bit positions of a value stored `stored_bit` bits into a packed stream.
+    fn stored_bits(&self, at: usize) -> (usize, u8, bool) {
+        let lsb = match &self.imp {
+            Impl::Lfsr(l) => l.lsb_first,
+            _ => true,
         };
-        let expected = (self.imp.compute(&self.covered_bytes(data)?)? ^ self.final_xor) & mask;
-        Ok((
-            read_uint(data, self.stored_offset, self.stored_width, self.little)?,
-            expected,
-        ))
+        (at, self.rules.stored_bit, lsb)
+    }
+
+    fn read_stored(&self, data: &[u8], at: usize) -> Result<u64> {
+        if self.rules.stored_bit == 0 {
+            return read_uint(data, at, self.stored_width, self.little);
+        }
+        let (at, sb, lsb) = self.stored_bits(at);
+        let nbits = 8 * self.stored_width;
+        let b = formatkit_core::bytes_at(data, at, self.stored_width + 1)?;
+        let mut v = 0u64;
+        for k in 0..nbits {
+            let pos = usize::from(sb) + k;
+            let (byte, bit) = (b[pos / 8], pos % 8);
+            let x = if lsb {
+                (byte >> bit) & 1
+            } else {
+                (byte >> (7 - bit)) & 1
+            };
+            // the value's own bits go into the stream least significant first
+            v |= u64::from(x) << k;
+        }
+        Ok(v)
+    }
+
+    fn write_stored(&self, data: &mut [u8], at: usize, v: u64) -> Result<()> {
+        if self.rules.stored_bit == 0 {
+            return write_uint(data, at, self.stored_width, self.little, v);
+        }
+        let (at, sb, lsb) = self.stored_bits(at);
+        let nbits = 8 * self.stored_width;
+        let b = formatkit_core::bytes_at_mut(data, at, self.stored_width + 1)?;
+        for k in 0..nbits {
+            let pos = usize::from(sb) + k;
+            let (i, bit) = (pos / 8, pos % 8);
+            let sh = if lsb { bit } else { 7 - bit };
+            let x = ((v >> k) & 1) as u8;
+            b[i] = (b[i] & !(1 << sh)) | (x << sh);
+        }
+        Ok(())
+    }
+
+    /// Whether the checksum is in force on `data`.
+    pub fn active(&self, data: &[u8]) -> Result<bool> {
+        self.rules.active(data)
+    }
+
+    /// Stored and expected bytes on `data`, after the entry's rules.
+    pub fn outcome(&self, data: &[u8]) -> Result<Outcome> {
+        let active = self.rules.active(data)?;
+        let (covered, at) = self
+            .rules
+            .resolve(data, &self.covered, self.stored_offset)?;
+        let stored_span = if self.rules.stored_bit == 0 {
+            at..at + self.stored_width
+        } else {
+            at..at + self.stored_width + 1
+        };
+        if stored_span.end > data.len() {
+            return Err(bad(format!("{}: stored field past the image", self.id)));
+        }
+        let bytes = self.covered_bytes(data, &covered, stored_span.clone())?;
+        if let Some(d) = self.imp.digest(&bytes) {
+            let mut expected = d;
+            expected.resize(self.stored_width, 0);
+            return Ok(Outcome {
+                active,
+                stored: data[stored_span].to_vec(),
+                expected,
+                rejected: false,
+            });
+        }
+        let raw = match &self.imp {
+            Impl::Stride0Sum { len_from, bits } => {
+                let len = len_from.read(data)?;
+                ext::stride0_sum(data, covered[0].start, len, u32::from(*bits))?
+            }
+            Impl::Lfsr(l) if self.rules.stored_bit != 0 => {
+                l.compute(&bytes, data[at], self.rules.stored_bit)
+            }
+            imp => imp.compute(&bytes)?,
+        };
+        let v = (raw ^ self.final_xor) & self.mask();
+        let s = self.read_stored(data, at)?;
+        let enc = |x: u64| x.to_le_bytes()[..self.stored_width.min(8)].to_vec();
+        Ok(Outcome {
+            active,
+            stored: enc(s),
+            expected: enc(v),
+            rejected: self.rules.reject_computed.contains(&v),
+        })
+    }
+
+    /// `(stored, expected)` integer values (digest kinds: an error; see [`Self::outcome`]).
+    pub fn evaluate(&self, data: &[u8]) -> Result<(u64, u64)> {
+        if self.imp.digest_len().is_some() {
+            return Err(bad(format!("{}: a digest is compared as bytes", self.id)));
+        }
+        let o = self.outcome(data)?;
+        let v = |b: &[u8]| b.iter().rev().fold(0u64, |a, &x| (a << 8) | u64::from(x));
+        Ok((v(&o.stored), v(&o.expected)))
+    }
+
+    /// Store the expected value. Returns whether any byte changed.
+    fn write(&self, data: &mut [u8]) -> Result<bool> {
+        let o = self.outcome(data)?;
+        if o.stored == o.expected {
+            return Ok(false);
+        }
+        let (_, at) = self
+            .rules
+            .resolve(data, &self.covered, self.stored_offset)?;
+        if self.imp.digest_len().is_some() {
+            formatkit_core::bytes_at_mut(data, at, self.stored_width)?.copy_from_slice(&o.expected);
+        } else {
+            let v = o
+                .expected
+                .iter()
+                .rev()
+                .fold(0u64, |a, &x| (a << 8) | u64::from(x));
+            self.write_stored(data, at, v)?;
+        }
+        Ok(true)
+    }
+
+    fn detail(&self, o: &Outcome) -> String {
+        if self.imp.digest_len().is_some() {
+            format!(
+                "stored {}, computed {} ({})",
+                hexs(&o.stored),
+                hexs(&o.expected),
+                self.algorithm
+            )
+        } else {
+            let v = |b: &[u8]| b.iter().rev().fold(0u64, |a, &x| (a << 8) | u64::from(x));
+            let mut d = format!(
+                "stored 0x{:x}, computed 0x{:x} ({})",
+                v(&o.stored),
+                v(&o.expected),
+                self.algorithm
+            );
+            if o.rejected {
+                d.push_str("; the loader refuses this computed value");
+            }
+            d
+        }
     }
 
     fn covers(&self, at: Range<usize>) -> bool {
@@ -1095,24 +1486,7 @@ impl SaveDef {
                 },
             });
         }
-        for k in &self.checksums {
-            if k.imp == Impl::Container {
-                continue;
-            }
-            let (ok, detail) = match k.evaluate(data) {
-                Ok((s, e)) => (
-                    s == e,
-                    format!("stored 0x{s:x}, computed 0x{e:x} ({})", k.algorithm),
-                ),
-                Err(e) => (false, e.to_string()),
-            };
-            findings.push(Finding {
-                kind: "checksum",
-                name: k.id.clone(),
-                ok,
-                detail,
-            });
-        }
+        findings.extend(self.checksum_findings(data));
         for f in &self.fields {
             let (ok, detail) = match decode(data, f) {
                 Ok(v) => match rule_violation(f, &v) {
@@ -1151,6 +1525,169 @@ impl SaveDef {
         }
     }
 
+    /// Findings of the declared checksums: one per checksum (a checksum not in force is
+    /// reported as such and never fails), and one per any-of group (the group fails only
+    /// when no member in force passes; a member of a passing group is not a failure).
+    pub fn checksum_findings(&self, data: &[u8]) -> Vec<Finding> {
+        let mut out = Vec::new();
+        let outcomes: BTreeMap<&str, Result<Outcome>> = self
+            .checksums
+            .iter()
+            .filter(|k| k.imp != Impl::Container)
+            .map(|k| (k.id.as_str(), k.outcome(data)))
+            .collect();
+        let in_force = |k: &Checksum| self.in_force_with(k, &outcomes);
+        // group -> copy label -> (members in force, all of them pass, counter)
+        type Copies = BTreeMap<String, (usize, bool, Option<u64>)>;
+        let mut groups: BTreeMap<String, (usize, Copies)> = BTreeMap::new();
+        for k in &self.checksums {
+            let Some(g) = &k.rules.group else { continue };
+            let e = groups.entry(g.clone()).or_default();
+            e.0 += 1;
+            let label = k.rules.copy.clone().unwrap_or_else(|| k.id.clone());
+            let c = e.1.entry(label).or_insert((0, true, None));
+            if in_force(k) {
+                let pass = matches!(outcomes.get(k.id.as_str()), Some(Ok(o)) if o.ok());
+                c.0 += 1;
+                c.1 &= pass;
+                if c.2.is_none() {
+                    c.2 = k.rules.newest.as_ref().and_then(|f| f.read(data).ok());
+                }
+            }
+        }
+        let group_ok = |g: &String| {
+            groups.get(g).is_some_and(|(_, copies)| {
+                copies.values().all(|c| c.0 == 0) || copies.values().any(|c| c.0 > 0 && c.1)
+            })
+        };
+        for k in &self.checksums {
+            let Some(r) = outcomes.get(k.id.as_str()) else {
+                continue;
+            };
+            let (ok, mut detail) = match r {
+                Ok(o) if !o.active => (true, format!("not in force ({})", k.algorithm)),
+                Ok(_) if !in_force(k) => (
+                    true,
+                    format!(
+                        "not in force: requires {} ({})",
+                        k.rules.requires.join(", "),
+                        k.algorithm
+                    ),
+                ),
+                Ok(o) => (o.ok(), k.detail(o)),
+                Err(e) => (false, e.to_string()),
+            };
+            let gok = k.rules.group.as_ref().map(group_ok);
+            if let (Some(g), Some(true)) = (&k.rules.group, gok) {
+                if !ok {
+                    detail.push_str(&format!("; another copy of group {g} passes"));
+                }
+            }
+            let soft_fail = k.rules.soft && !(ok || gok == Some(true));
+            if soft_fail {
+                detail.push_str("; soft: the loader keeps the save (defaults for this part, or the value is not checked)");
+            }
+            out.push(Finding {
+                kind: "checksum",
+                name: k.id.clone(),
+                ok: ok || gok == Some(true) || soft_fail,
+                detail,
+            });
+        }
+        for (g, (members, copies)) in &groups {
+            let soft = self
+                .checksums
+                .iter()
+                .filter(|k| k.rules.group.as_ref() == Some(g))
+                .all(|k| k.rules.soft);
+            let ok = group_ok(g) || soft;
+            let live: Vec<_> = copies.iter().filter(|(_, c)| c.0 > 0).collect();
+            let passing: Vec<_> = live.iter().filter(|(_, c)| c.1).collect();
+            // a newest-copy loader takes the passing copy with the largest counter (the
+            // first such copy on a tie)
+            let mut pick: Option<(&String, Option<u64>)> = None;
+            for (id, c) in &passing {
+                if pick.is_none_or(|q| c.2 > q.1) {
+                    pick = Some((id, c.2));
+                }
+            }
+            let detail = if live.is_empty() {
+                format!("no copy in force ({members} checksums)")
+            } else if let Some((id, c)) = pick {
+                match c {
+                    Some(c) => format!(
+                        "{} of {} copies in force pass; the newest passing copy is {id} (counter {c})",
+                        passing.len(),
+                        live.len()
+                    ),
+                    None => format!(
+                        "{} of {} copies in force pass; first passing copy {id}",
+                        passing.len(),
+                        live.len()
+                    ),
+                }
+            } else if soft {
+                format!(
+                    "none of the {} copies in force passes (soft: the loader keeps the save)",
+                    live.len()
+                )
+            } else {
+                format!("none of the {} copies in force passes", live.len())
+            };
+            out.push(Finding {
+                kind: "group",
+                name: g.clone(),
+                ok,
+                detail,
+            });
+        }
+        out
+    }
+
+    /// Whether `k` is in force: its own condition holds and every checksum it `requires`
+    /// is in force and passes (a missing requirement id counts as not passing).
+    fn in_force_with(&self, k: &Checksum, outcomes: &BTreeMap<&str, Result<Outcome>>) -> bool {
+        fn go(
+            def: &SaveDef,
+            k: &Checksum,
+            outcomes: &BTreeMap<&str, Result<Outcome>>,
+            depth: usize,
+        ) -> bool {
+            let Some(Ok(o)) = outcomes.get(k.id.as_str()) else {
+                return false;
+            };
+            if !o.active || depth > 8 {
+                return o.active && depth <= 8;
+            }
+            k.rules.requires.iter().all(|r| {
+                let dep = def.checksums.iter().find(|c| &c.id == r).or_else(|| {
+                    // `x[i]` falls back to an unrepeated `x`
+                    let base = r.rsplit_once('[').map(|(b, _)| b)?;
+                    def.checksums.iter().find(|c| c.id == base)
+                });
+                match dep {
+                    Some(d) => {
+                        go(def, d, outcomes, depth + 1)
+                            && matches!(outcomes.get(d.id.as_str()), Some(Ok(o)) if o.ok())
+                    }
+                    None => false,
+                }
+            })
+        }
+        go(self, k, outcomes, 0)
+    }
+
+    /// Whether checksum `k` is in force on `data` (its condition and its requirements).
+    pub fn checksum_in_force(&self, k: &Checksum, data: &[u8]) -> bool {
+        let mut outcomes = BTreeMap::new();
+        for c in &self.checksums {
+            if c.imp != Impl::Container {
+                outcomes.insert(c.id.as_str(), c.outcome(data));
+            }
+        }
+        self.in_force_with(k, &outcomes)
+    }
+
     /// Recompute every checksum (declared and container). Returns the ids rewritten.
     pub fn fix(&self, data: &mut [u8]) -> Result<Vec<String>> {
         if data.len() != self.byte_size {
@@ -1170,12 +1707,13 @@ impl SaveDef {
                 }
             }
             for k in &self.checksums {
-                if k.imp == Impl::Container {
+                if k.imp == Impl::Container || !k.active(data)? {
                     continue;
                 }
-                let (s, e) = k.evaluate(data)?;
-                if s != e {
-                    write_uint(data, k.stored_offset, k.stored_width, k.little, e)?;
+                if !k.rules.requires.is_empty() && !self.checksum_in_force(k, data) {
+                    continue;
+                }
+                if k.write(data)? {
                     any = true;
                     if !changed.contains(&k.id) {
                         changed.push(k.id.clone());

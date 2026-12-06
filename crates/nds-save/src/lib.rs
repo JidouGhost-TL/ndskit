@@ -51,6 +51,7 @@ use prelude::*;
 pub mod catalog;
 pub mod checksum;
 pub mod def;
+pub mod def_ext;
 pub mod family;
 pub mod field;
 pub mod map;

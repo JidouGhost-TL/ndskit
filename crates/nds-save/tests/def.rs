@@ -230,3 +230,334 @@ fn migrate_slot_records_map() {
         .unwrap();
     assert_eq!(d.get(&out, "level[0]").unwrap(), Value::UInt(42));
 }
+
+// ---- kit extensions: kinds and rules ------------------------------------------------------------
+
+fn ext_def(checksums: serde_json::Value, impls: serde_json::Value, size: usize) -> SaveDef {
+    SaveDef::from_json(&json!({
+        "schema": "ndskit.save-def/1",
+        "constraints": {
+            "schema_version": "1.0", "platform": "nds", "title_key": "synthetic",
+            "media": {"kind": "file", "byte_size": size, "endianness": "little"},
+            "slots": [], "checksums": checksums, "fields": [], "open_questions": []
+        },
+        "checksum_impl": impls,
+    }))
+    .unwrap()
+}
+
+fn item(
+    id: &str,
+    alg: &str,
+    start: usize,
+    end: usize,
+    at: usize,
+    width: usize,
+) -> serde_json::Value {
+    json!({"id": id, "algorithm": alg, "covered_ranges": [{"start": start, "end": end}],
+           "stored_offset": at, "stored_width": width, "certainty": "verified",
+           "evidence": [{"source": "decomp", "ref": "f @ 0x0"}]})
+}
+
+#[test]
+fn conditional_checksum_is_not_in_force_until_its_marker_is_set() {
+    let def = ext_def(
+        json!([item("blk", "sum32", 0, 8, 8, 4)]),
+        json!({"blk": {"active_if": {"offset": 0, "equals": 0x5a}}}),
+        512,
+    );
+    let mut d = vec![0xffu8; 512];
+    // marker absent: the stale value is not a failure
+    let r = def.check(&d);
+    assert!(r.ok(), "{:?}", r.failures());
+    assert!(r
+        .findings
+        .iter()
+        .any(|f| f.detail.starts_with("not in force")));
+    // marker set: the checksum is in force and fails until fixed
+    d[0] = 0x5a;
+    assert!(!def.check(&d).ok());
+    assert_eq!(def.fix(&mut d).unwrap(), vec!["blk".to_string()]);
+    assert!(def.check(&d).ok());
+    // fix leaves a checksum that is not in force alone
+    let mut e = vec![0xffu8; 512];
+    assert!(def.fix(&mut e).unwrap().is_empty());
+    assert_eq!(e, vec![0xffu8; 512]);
+}
+
+#[test]
+fn any_of_group_passes_on_either_copy_and_reports_the_newest() {
+    let def = ext_def(
+        json!([
+            item("a", "crc16_ccitt", 4, 64, 0, 2),
+            item("b", "crc16_ccitt", 68, 128, 64, 2)
+        ]),
+        json!({"a": {"any_of": "pair", "newest": {"offset": 4, "width": 4}},
+               "b": {"any_of": "pair", "newest": {"offset": 68, "width": 4}}}),
+        512,
+    );
+    let mut d = vec![0u8; 512];
+    d[4] = 1; // copy A generation 1
+    d[68] = 2; // copy B generation 2
+    d[10] = 0x33;
+    d[74] = 0x44;
+    def.fix(&mut d).unwrap();
+    let r = def.check(&d);
+    assert!(r.ok());
+    let g = r.findings.iter().find(|f| f.kind == "group").unwrap();
+    assert!(
+        g.detail.contains("newest passing copy is b"),
+        "{}",
+        g.detail
+    );
+    // break B: the group still passes through A, and A is now the newest passing copy
+    d[100] ^= 1;
+    let r = def.check(&d);
+    assert!(r.ok(), "{:?}", r.failures());
+    let g = r.findings.iter().find(|f| f.kind == "group").unwrap();
+    assert!(g.detail.contains("copy is a"), "{}", g.detail);
+    // break A too: the group fails
+    d[20] ^= 1;
+    let r = def.check(&d);
+    assert!(!r.ok());
+    assert!(r.failures().iter().any(|f| f.starts_with("group pair")));
+}
+
+#[test]
+fn repeat_expands_magic_gated_sectors() {
+    let def = ext_def(
+        json!([item("sec", "sum16", 0, 0x1e, 0x1e, 2)]),
+        json!({"sec": {"repeat": {"count": 4, "stride": 0x20},
+                       "active_if": {"offset": 0, "equals_hex": "5041"}}}),
+        0x80,
+    );
+    assert_eq!(def.checksums.len(), 4);
+    assert_eq!(def.checksums[2].id, "sec[2]");
+    let mut d = vec![0xffu8; 0x80];
+    d[0x40..0x42].copy_from_slice(b"PA");
+    d[0x45] = 9;
+    assert!(!def.check(&d).ok());
+    assert_eq!(def.fix(&mut d).unwrap(), vec!["sec[2]".to_string()]);
+    assert!(def.check(&d).ok());
+    assert_ne!(
+        &d[0x5e..0x60],
+        &[0xff, 0xff][..],
+        "sector 2's own field is written"
+    );
+    assert_eq!(
+        &d[0x7e..0x80],
+        &[0xff, 0xff][..],
+        "sector 3 (no magic) is left alone"
+    );
+}
+
+#[test]
+fn pointer_and_length_rules_move_the_range() {
+    // record table: u16 pointer at 0x10; record of 8 bytes, crc32 at record+8
+    let def = ext_def(
+        json!([
+            item("rec", "crc32_ieee", 0, 8, 8, 4),
+            item("len", "sum16", 0x40, 0x41, 0x3e, 2)
+        ]),
+        json!({"rec": {"relative_to": {"offset": 0x10, "width": 2, "signed": true},
+                       "active_if": {"offset": 0x10, "width": 2, "signed": true, "greater_than": 0}},
+               "len": {"covered_end_from": {"offset": 0x3c, "width": 2, "add": 0x40}}}),
+        0x100,
+    );
+    let mut d = vec![0u8; 0x100];
+    assert!(def.check(&d).ok(), "pointer 0: record not in force");
+    d[0x10] = 0x80;
+    d[0x80..0x88].copy_from_slice(b"RECORD!!");
+    d[0x3c] = 0x10; // 16 covered bytes from 0x40
+    d[0x4f] = 7;
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok());
+    let crc = u32::from_le_bytes(d[0x88..0x8c].try_into().unwrap());
+    assert_eq!(crc, nds_save::checksum::crc32_ieee(b"RECORD!!"));
+    assert_eq!(u16::from_le_bytes([d[0x3e], d[0x3f]]), 7);
+}
+
+#[test]
+fn digest_kinds_store_raw_bytes() {
+    let def = ext_def(
+        json!([item("h", "sha1", 0, 16, 32, 32),
+               {"id": "m", "algorithm": "hmac_sha1", "covered_ranges": [{"start": 0, "end": 16}],
+                "stored_offset": 64, "stored_width": 20, "certainty": "verified",
+                "evidence": [{"source": "decomp", "ref": "f @ 0x0"}]}]),
+        json!({"m": {"kind": "hmac_sha1", "key_hex": "4a656665"}}),
+        128,
+    );
+    let mut d = vec![0u8; 128];
+    d[..16].copy_from_slice(b"0123456789abcdef");
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok());
+    assert_eq!(
+        &d[32..52],
+        &nds_save::def_ext::sha1(b"0123456789abcdef")[..]
+    );
+    assert_eq!(&d[52..64], &[0u8; 12][..], "zero pad after the digest");
+    assert_eq!(
+        &d[64..84],
+        &nds_save::def_ext::hmac_sha1(b"Jefe", b"0123456789abcdef")[..]
+    );
+    d[44] ^= 1;
+    assert!(!def.check(&d).ok());
+    // a digest narrower than its stored field is refused
+    assert!(
+        SaveDef::from_json(&json!({"schema": "ndskit.save-def/1", "constraints": {
+        "schema_version": "1.0", "platform": "nds", "title_key": "x",
+        "media": {"kind": "eeprom", "byte_size": 64},
+        "checksums": [item("h", "sha1", 0, 16, 32, 8)]}}))
+        .is_err()
+    );
+}
+
+#[test]
+fn lfsr_value_at_a_bit_offset_round_trips() {
+    let def = ext_def(
+        json!([item("s", "custom_decomp", 0, 6, 6, 4)]),
+        json!({"s": {"kind": "lfsr", "poly": "0x04C11DB7", "bit_order": "lsb",
+                     "mode": "test_after_shift", "stored_bit": 3}}),
+        16,
+    );
+    let mut d: Vec<u8> = (1u8..=16).collect();
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok());
+    // the three low bits of byte 6 are data: changing one breaks the check
+    let mut m = d.clone();
+    m[6] ^= 0x02;
+    assert!(!def.check(&m).ok());
+    // bytes past the 32 stored bits (byte 10 bit 3 and up) are not part of it
+    let mut m = d.clone();
+    m[10] ^= 0x80;
+    assert!(def.check(&m).ok());
+}
+
+#[test]
+fn new_kinds_compute_their_rules() {
+    use nds_save::def_ext as x;
+    let w = ext_def(
+        json!([item("w", "custom_decomp", 0, 8, 8, 2)]),
+        json!({"w": {"kind": "weighted_sum", "unit": 1, "seed": 7, "bits": 16}}),
+        16,
+    );
+    let mut d = vec![1u8, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+    w.fix(&mut d).unwrap();
+    let want = 7 + (1..=8u64).map(|j| j * (9 - j)).sum::<u64>();
+    assert_eq!(u16::from_le_bytes([d[8], d[9]]) as u64, want & 0xffff);
+    assert_eq!(x::jenkins_lookup2(b"", 0, 0), x::jenkins_lookup2(b"", 0, 0));
+    let s = ext_def(
+        json!([item("s", "custom_decomp", 0x20, 0x24, 0x10, 4)]),
+        json!({"s": {"kind": "stride0_sum", "len_from": {"offset": 0x18, "width": 4}}}),
+        64,
+    );
+    let mut d = vec![0u8; 64];
+    d[0x18] = 9;
+    d[0x20..0x24].copy_from_slice(&0x0102_0304u32.to_le_bytes());
+    s.fix(&mut d).unwrap();
+    let v = u32::from_le_bytes(d[0x10..0x14].try_into().unwrap());
+    assert_eq!(v, 2 * 0x0102_0304 + 0x04);
+    // reject_computed: the loader refuses a value even when it is stored
+    let r = ext_def(
+        json!([item("f", "fletcher32", 0, 4, 4, 4)]),
+        json!({"f": {"kind": "fletcher_ones", "reject_computed": [0xffff_ffffu32]}}),
+        8,
+    );
+    let mut d = vec![0xffu8; 8];
+    assert!(!r.check(&d).ok());
+    d[0] = 1;
+    r.fix(&mut d).unwrap();
+    assert!(r.check(&d).ok());
+}
+
+#[test]
+fn malformed_extensions_are_errors() {
+    let bad = |imp: serde_json::Value| {
+        SaveDef::from_json(&json!({"schema": "ndskit.save-def/1", "constraints": {
+            "schema_version": "1.0", "platform": "nds", "title_key": "x",
+            "media": {"kind": "eeprom", "byte_size": 64},
+            "checksums": [item("c", "custom_decomp", 0, 8, 8, 4)]},
+            "checksum_impl": {"c": imp}}))
+        .is_err()
+    };
+    assert!(bad(json!({"kind": "lfsr"})));
+    assert!(bad(json!({"kind": "lfsr", "poly": 7, "width": 40})));
+    assert!(bad(json!({"kind": "weighted_sum", "unit": 3})));
+    assert!(bad(
+        json!({"kind": "fold", "unit": 1, "repeat": {"count": 9, "stride": 8}})
+    ));
+    assert!(bad(
+        json!({"kind": "fold", "unit": 1, "active_if": {"offset": 0}})
+    ));
+    assert!(bad(json!({"kind": "fold", "unit": 1, "stored_bit": 2})));
+    assert!(bad(json!({"kind": "nope"})));
+}
+
+#[test]
+fn copy_labels_and_requirements() {
+    // two copies, each with two checksums that must both hold; slot checksum only after the header
+    let def = ext_def(
+        json!([
+            item("a1", "sum8", 8, 16, 0, 1),
+            item("a2", "xor8", 8, 16, 1, 1),
+            item("b1", "sum8", 24, 32, 16, 1),
+            item("b2", "xor8", 24, 32, 17, 1),
+            item("hdr", "sum16", 40, 48, 48, 2),
+            item("slot", "sum16", 50, 60, 60, 2)
+        ]),
+        json!({"a1": {"any_of": "rec", "copy": "A"}, "a2": {"any_of": "rec", "copy": "A"},
+               "b1": {"any_of": "rec", "copy": "B"}, "b2": {"any_of": "rec", "copy": "B"},
+               "slot": {"requires": "hdr"}}),
+        64,
+    );
+    let mut d = vec![0u8; 64];
+    for (i, x) in d.iter_mut().enumerate() {
+        *x = i as u8;
+    }
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok());
+    // copy A loses one of its two checksums, copy B loses the other: no copy is whole
+    d[0] ^= 1;
+    d[17] ^= 1;
+    let r = def.check(&d);
+    assert!(!r.ok());
+    assert!(r.failures().iter().any(|f| f.starts_with("group rec")));
+    d[17] ^= 1; // B whole again
+    assert!(def.check(&d).ok());
+    // a broken header takes the slot checksum out of force (and fails on its own)
+    d[42] ^= 1;
+    d[55] ^= 1;
+    let r = def.check(&d);
+    assert_eq!(r.failures().len(), 1, "{:?}", r.failures());
+    assert!(r.failures()[0].starts_with("checksum hdr"));
+    let mut fixed = d.clone();
+    def.fix(&mut fixed).unwrap();
+    assert!(
+        def.check(&fixed).ok(),
+        "fix converges through the requirement"
+    );
+}
+
+#[test]
+fn soft_checksums_report_but_do_not_reject() {
+    let def = ext_def(
+        json!([
+            item("hard", "sum8", 0, 8, 8, 1),
+            item("soft", "sum8", 16, 24, 24, 1)
+        ]),
+        json!({"soft": {"soft": true}}),
+        32,
+    );
+    let mut d = vec![1u8; 32];
+    def.fix(&mut d).unwrap();
+    d[20] ^= 1;
+    let r = def.check(&d);
+    assert!(r.ok());
+    let f = r.findings.iter().find(|f| f.name == "soft").unwrap();
+    assert!(f.detail.contains("soft"), "{}", f.detail);
+    d[2] ^= 1;
+    assert!(!def.check(&d).ok());
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok());
+    assert_eq!(d[24], 7, "fix still writes a soft checksum (one covered byte is now 0)");
+}

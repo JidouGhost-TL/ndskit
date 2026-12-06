@@ -188,6 +188,12 @@ reported `unchecked` when the reader accepts any value once the covering checksu
 (`ndskit.save-def/1`, see the `nds_save::def` docs) instead of a field map: one declarative
 document with the layout, checks and value rules, run by one generic engine; `save migrate`
 converts a field map into one, and `set --ignore-rules` writes values that break its rules.
+Besides the schema's checksum algorithms, a definition's `checksum_impl` entries can name
+bit-serial (non-augmented) CRC registers, position-weighted sums, Jenkins lookup2, SHA-1 and
+HMAC-SHA1 digests and stride-0 sums, and can put a checksum in force only when a marker,
+flag bit or slot byte says so, accept any one valid copy of a group (reporting the newest by
+a counter), take a covered length from a stored field, follow a stored pointer, or repeat a
+checksum over an array of slots or sectors (see the `nds_save::def_ext` docs).
 No maps or definitions ship with ndskit.
 
 Repack (`nds_fs::Repacker`) writes files back into an image. Unmodified files are

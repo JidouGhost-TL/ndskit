@@ -302,3 +302,110 @@ fn save_flash_directory_matches_spec() {
         },
     );
 }
+
+/// `save-def-checksums`: real saves checked against a declarative definition
+/// (`ndskit.save-def/1`, companion file `args.def`) whose checksums use the kit extensions
+/// (bit-serial CRCs, weighted sums, lookup2, SHA-1/HMAC-SHA1, stride-0 sums, conditions,
+/// any-of copies, repeats). The digest records every checksum and group finding, the stored
+/// and expected bytes of each checksum in force, a flip probe per checksum in force (the
+/// flipped image must fail that checksum, or leave its group passing through another copy),
+/// and the fix round trip (each probe, fixed, verifies again).
+struct DefSubject;
+
+impl Digest for DefSubject {
+    fn digest(&self, bytes: &[u8], args: &Args) -> formatkit_core::Result<Json> {
+        use nds_save::def::SaveDef;
+        let name = args
+            .str("def")
+            .ok_or_else(|| malformed("args", "no definition (a companion, not a save)"))?;
+        let text = companion("save-def-checksums", name)?;
+        let def =
+            SaveDef::from_json_str(std::str::from_utf8(&text).map_err(|e| malformed("def", e))?)?;
+        let mut coverage = BTreeSet::new();
+        for (_, e) in def.checksum_impl.as_object().into_iter().flatten() {
+            if let Some(k) = e.get("kind").and_then(Json::as_str) {
+                coverage.insert(format!("kind:{k}"));
+            }
+            for r in [
+                "active_if",
+                "any_of",
+                "newest",
+                "reject_computed",
+                "covered_end_from",
+                "relative_to",
+                "repeat",
+                "stored_bit",
+            ] {
+                if e.get(r).is_some() {
+                    coverage.insert(format!("rule:{r}"));
+                }
+            }
+        }
+        let report = def.check(bytes);
+        coverage.insert(format!("ok:{}", report.ok()));
+        let mut checksums = BTreeMap::new();
+        let mut in_force = Vec::new();
+        for k in &def.checksums {
+            if k.imp == nds_save::def::Impl::Container {
+                continue;
+            }
+            let o = k.outcome(bytes)?;
+            coverage.insert(if o.active {
+                "checksum:in-force".to_string()
+            } else {
+                "checksum:not-in-force".to_string()
+            });
+            if o.active {
+                in_force.push(k);
+            }
+            checksums.insert(
+                k.id.clone(),
+                json!({"active": o.active, "ok": o.ok(), "stored": hash_bytes(&o.stored),
+                       "expected": hash_bytes(&o.expected)}),
+            );
+        }
+        let groups: BTreeMap<String, Json> = report
+            .findings
+            .iter()
+            .filter(|f| f.kind == "group")
+            .map(|f| (f.name.clone(), json!({"ok": f.ok, "detail": f.detail})))
+            .collect();
+        if !groups.is_empty() {
+            coverage.insert("group".into());
+        }
+        // one flip per checksum in force: the first covered byte outside its stored field
+        let mut probes = Vec::new();
+        for k in in_force {
+            let at =
+                k.covered.iter().flat_map(|r| r.clone()).find(|&i| {
+                    !(k.stored_offset..k.stored_offset + k.stored_width + 1).contains(&i)
+                });
+            let Some(at) = at else { continue };
+            let mut m = bytes.to_vec();
+            m[at] ^= 0x01;
+            let broke = !def.check(&m).ok();
+            let mut fixed = m.clone();
+            let fix_ok = def.fix(&mut fixed).is_ok() && def.check(&fixed).ok();
+            if broke {
+                coverage.insert("probe:rejected".into());
+            }
+            probes.push(json!({"id": k.id, "at": at, "rejected": broke, "fix_verifies": fix_ok}));
+        }
+        with_file_hash(
+            json!({
+                "coverage": coverage.into_iter().collect::<Vec<_>>(),
+                "ok": report.ok(),
+                "failures": report.failures(),
+                "checksums": checksums,
+                "groups": groups,
+                "probes": probes,
+            }),
+            bytes,
+        )
+    }
+}
+
+#[test]
+fn save_def_checksums_matches_spec() {
+    formatkit_corpus_test::run_dir("save-def-checksums", &DefSubject);
+}
