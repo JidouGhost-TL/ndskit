@@ -15,6 +15,8 @@ file (the git index, like the private gate):
                   repository nor a reserved example/noreply domain
   game data       ROM, save and archive files, and any binary blob
   attribution     AI co-author trailers
+  release key     a campaign release key (<game code>-r<rev>-<ROM sha prefix>) in any file
+  patch id        a registry patch id (crates/ndskit-patches) that is not opaque (dm-<8 hex>)
 
 Dynamic workstation identity (the current user and host name) is not checked:
 on a CI runner those are the runner's own. Exit status 1 when anything is found.
@@ -48,6 +50,10 @@ SECRET = re.compile(
 EMAIL = re.compile(r"\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 RESERVED_EMAIL = re.compile(r"@(?:[\w.-]+\.)?(?:example\.(?:com|org|net)|users\.noreply\.github\.com)$", re.I)
 TRAILER = re.compile(r"^\s*Co-Authored-By:\s*.+$", re.IGNORECASE | re.MULTILINE)
+RELEASE_KEY = re.compile(r"(?<![0-9A-Za-z])[0-9A-Z#]{4}-r\d{1,2}-[0-9a-f]{8,16}(?![0-9a-f])")
+PATCH_ID = re.compile(r'^\s*id:\s*"([^"]*)"', re.MULTILINE)
+OPAQUE_PATCH_ID = re.compile(r"^dm-[0-9a-f]{8}$")
+PATCH_REGISTRY = "crates/ndskit-patches/src/lib.rs"
 GAME_DATA_EXT = {".nds", ".srl", ".dsi", ".ids", ".sav", ".dsv", ".gba", ".gb", ".gbc", ".bin", ".iso",
                  ".zip", ".7z", ".rar", ".dsm", ".dst"}
 
@@ -82,6 +88,12 @@ def scan(root: Path) -> tuple[list[str], int]:
                 addr = m.group(0).lower()
                 if addr not in authors and not RESERVED_EMAIL.search(addr):
                     failures.append(f"{rel}:{lineno}: email: {m.group(0)}")
+        for m in RELEASE_KEY.finditer(text):
+            failures.append(f"{rel}: release key: {m.group(0)}")
+        if rel == PATCH_REGISTRY:
+            for m in PATCH_ID.finditer(text):
+                if not OPAQUE_PATCH_ID.match(m.group(1)):
+                    failures.append(f"{rel}: patch id is not opaque: {m.group(1)}")
         for m in TRAILER.finditer(text):
             failures.append(f"{rel}: attribution trailer: {m.group(0).strip()}")
     return failures, len(files)

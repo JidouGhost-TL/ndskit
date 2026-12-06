@@ -124,8 +124,22 @@ pub fn apply_verified(source_path: &str, id: Option<&str>) -> R<(Vec<u8>, Report
         Some(i) => {
             ndskit_patches::find_by_id(i).ok_or_else(|| format!("no verified patch {i:?}"))?
         }
-        None => ndskit_patches::find_by_base_sha256(&sha)
-            .ok_or_else(|| format!("{source_path}: no verified patch for sha256 {sha}"))?,
+        None => {
+            let all: Vec<&str> = verified()
+                .iter()
+                .filter(|e| e.base_sha256.eq_ignore_ascii_case(&sha))
+                .map(|e| e.id)
+                .collect();
+            if all.len() > 1 {
+                return Err(format!(
+                    "{source_path}: {} verified patches apply to sha256 {sha}; pick one with --id ({})",
+                    all.len(),
+                    all.join(", ")
+                ));
+            }
+            ndskit_patches::find_by_base_sha256(&sha)
+                .ok_or_else(|| format!("{source_path}: no verified patch for sha256 {sha}"))?
+        }
     };
     if !entry.base_sha256.eq_ignore_ascii_case(&sha) {
         return Err(format!(

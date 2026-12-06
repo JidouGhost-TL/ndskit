@@ -386,7 +386,7 @@ pub enum PatchCmd {
         /// Apply a verified registry micro-patch instead of a patch file.
         #[arg(long, conflicts_with_all = ["patch", "format"])]
         verified: bool,
-        /// Registry id (with --verified); default: the entry whose base is the source's SHA-256.
+        /// Registry id (with --verified); default: the entry whose base is the source's SHA-256 (refused when several apply).
         #[arg(long, requires = "verified")]
         id: Option<String>,
         #[arg(short, long)]

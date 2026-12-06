@@ -41,7 +41,7 @@ Nintendo DS cartridge images and their contents. Built on
 | `nds-onyx` | Serialized resource objects of one 3D engine (palettes, texels, textures, geometry, meshes, scenes, 2D stream objects), version variants chosen by which layout consumes the file |
 | `nds-nspace` | `BDL0` model files of one 3D engine: header, model set, name bindings and the standard `TEX0` texture block |
 | `nds-catalog` | Capability records each format crate contributes (`catalog::FORMATS`), composed into the `formatkit.capabilities.v1` manifest |
-| `ndskit-patches` | Generated registry of verified micro-patches (debug-menu enablements, each with base/patch/target SHA-256 and the embedded IPS bytes); `no_std`, no dependencies; used by `ndskit patch apply --verified` |
+| `ndskit-patches` | Generated registry of verified micro-patches (debug-menu enablements under opaque ids, each with base/patch/target SHA-256 and the embedded IPS bytes; a patch applies only to the exact base image); `no_std`, no dependencies; used by `ndskit patch apply --verified` |
 | `ndskit` | Facade re-exporting every format crate (`ndskit::{rom, fs, compress, nitro, narc, banner, g2d, g2d_cell, g2d_legacy, font, g3d, g3d_anim, snd, snd_wave, media, text, save, engine_gfx, engine_codec, lzma, engine_archive, texobj, enginetext, sad, onyx, nspace}`) plus the whole-image operations the CLI drives (`ndskit::{assets, rebuild, dump, code, rom_tool, text_edit, save_tool, patch_tool, detect, catalog}`) |
 | `ndskit-cli` | `ndskit` command-line tool: a thin clap front end over the `ndskit` library operations |
 
