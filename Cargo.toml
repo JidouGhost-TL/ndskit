@@ -55,7 +55,7 @@ formatkit-audio = { version = "=0.2.0", default-features = false, features = ["w
 formatkit-corpus-test = "=0.2.0"
 formatkit-patch = { version = "=0.2.0", default-features = false }
 sha2 = "0.10"
-mobiclip = { version = "=0.2.0", default-features = false, features = ["alloc"] }
+mobiclip = { version = "=0.2.1", default-features = false, features = ["alloc"] }
 serde_json = "1"
 nds-catalog = { path = "crates/nds-catalog", version = "=0.1.0", default-features = false }
 ndskit-patches = { path = "crates/ndskit-patches", version = "=0.1.0", default-features = false }

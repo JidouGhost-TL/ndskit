@@ -328,7 +328,7 @@ fn movie_digest(bytes: &[u8], c: &mut BTreeSet<String>) -> formatkit_core::Resul
     if !d.tracks.is_empty() {
         c.insert("decode:wav-per-track".into());
     }
-    Ok(json!({
+    let mut out = json!({
         "y4m_header": d.y4m_header,
         "frames": d.frames,
         "frame_bytes": d.frame_bytes,
@@ -336,7 +336,13 @@ fn movie_digest(bytes: &[u8], c: &mut BTreeSet<String>) -> formatkit_core::Resul
         "audio_codec": d.audio_codec,
         "audio_rate": d.audio_rate,
         "tracks": wavs,
-    }))
+    });
+    if let Some(f) = d.stopped_at {
+        // the decoder refused this frame (outside the retail clamp table); frames before it are hashed
+        out["stopped_at"] = json!(f);
+        c.insert("decode:stopped-at-clamp-table".into());
+    }
+    Ok(out)
 }
 
 impl Digest for MediaSubject {

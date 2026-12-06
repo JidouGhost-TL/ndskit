@@ -417,9 +417,9 @@ dependencies = [
 
 [[package]]
 name = "mobiclip"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7934ad01b77ff12bb30d3e4de427d040c598bb74358151a98bb57522e02033a8"
+checksum = "1c33a38f623142358e7fe45ad935191859deb67aca080dc0234dd32ad2036c95"
 
 [[package]]
 name = "nds-banner"

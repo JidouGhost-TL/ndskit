@@ -481,6 +481,11 @@ fn movie(ctx: &Ctx, out: &mut Outcome, o: &super::walk::Obj, data: &[u8]) {
     let Some(d) = decoded else { return };
     out.status = "decoded";
     out.info["frames"] = json!(d.frames);
+    if let Some(f) = d.stopped_at {
+        // the retail output is undefined from this frame on (outside the retail clamp table)
+        out.info["stopped_at_frame"] = json!(f);
+        out.info["stopped_why"] = json!("frame outside the retail clamp table");
+    }
     out.info["audio_codec"] = json!(d.audio_codec);
     out.info["audio_tracks"] = json!(d.tracks.len());
     for (t, s) in d.tracks.iter().enumerate() {

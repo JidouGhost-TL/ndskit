@@ -4,9 +4,14 @@
 //! without colour conversion. `MODS` frames are the decoder's output before the player's
 //! display deblock (a post filter outside the prediction loop). Each audio track comes out as
 //! signed 16-bit mono samples for a WAV file. [`mobiclip`] checks both against the retail
-//! decoders in its own golden corpus. `MODS` movies tagged `N1` / `N2` (no retail decoder
-//! output to check them against; `N1` does not decode as `N3`) are not decoded; see
-//! [`unsupported`].
+//! decoders in its own golden corpus, for every `MODS` build (`N1`, `N2`, `N3`, each decoded
+//! with its own codec build, picked from the tag) and for `VXDS`.
+//!
+//! The retail `MODS` inverse transforms clamp through a table; a residual past its end reads
+//! whatever the game linked next to it, so the retail output is undefined from that frame on.
+//! [`mobiclip`] refuses such a frame (`OutsideRetailClampTable`) instead of guessing. Here the
+//! decode then stops: the frames before it are delivered, the audio up to it is returned, and
+//! [`MovieAudioVideo::stopped_at`] names the refused frame.
 #[allow(unused_imports)]
 use crate::prelude::*;
 
@@ -28,22 +33,23 @@ pub struct MovieAudioVideo {
     pub audio_codec: Option<&'static str>,
     /// Signed 16-bit samples of each audio track.
     pub tracks: Vec<Vec<i16>>,
+    /// The frame the decoder refused because it reconstructs a sample outside the retail
+    /// clamp table (the retail output is undefined from there), or `None` when every frame
+    /// decoded. `frames` counts the frames delivered before it.
+    pub stopped_at: Option<u32>,
 }
 
-/// Why a movie is not decoded, or `None` when [`decode_movie`] takes it. Only versions whose
-/// decoder output is checked against a retail decoder are decoded: every `VXDS` movie and
-/// `MODS` movies tagged `N3`.
+/// Why a movie is not decoded, or `None` when [`decode_movie`] takes it: every `VXDS` movie
+/// and `MODS` movies of the three retail builds (`N1`, `N2`, `N3`). Other `MODS` tags are
+/// refused (no retail decoder is known for them).
 pub fn unsupported(d: &[u8]) -> Option<&'static str> {
     match d.get(..6) {
-        Some(b"MODSN3") => None,
+        Some(b"MODSN1" | b"MODSN2" | b"MODSN3") => None,
         Some(m) if m.starts_with(b"VXDS") => None,
-        Some(b"MODSN1") => {
-            Some("MODS N1 video is not decoded (only N3 is checked against a retail decoder)")
+        Some(m) if m.starts_with(b"MODS") => {
+            Some("MODS build tag other than N1/N2/N3 (no retail decoder to check against)")
         }
-        Some(b"MODSN2") => {
-            Some("MODS N2 video is not decoded (only N3 is checked against a retail decoder)")
-        }
-        _ => Some("not a MODS N3 or VXDS movie"),
+        _ => Some("not a MODS or VXDS movie"),
     }
 }
 
@@ -79,10 +85,21 @@ pub fn decode_movie(
     let mut tracks = vec![Vec::new(); info.audio_tracks as usize];
     let mut buf = vec![0u8; m.i420_frame_size()];
     let mut frames = 0u32;
-    while let Some(i) = m
-        .decode_next(&mut tracks)
-        .map_err(|e| MediaError::Invalid(format!("Mobiclip decode, frame {frames}: {e}")))?
-    {
+    let mut stopped_at = None;
+    loop {
+        let i = match m.decode_next(&mut tracks) {
+            Ok(Some(i)) => i,
+            Ok(None) => break,
+            Err(mobiclip::Error::OutsideRetailClampTable { frame }) => {
+                stopped_at = Some(frame);
+                break;
+            }
+            Err(e) => {
+                return Err(MediaError::Invalid(format!(
+                    "Mobiclip decode, frame {frames}: {e}"
+                )))
+            }
+        };
         m.write_i420(&mut buf).map_err(err)?;
         frame(&buf).map_err(|e| MediaError::Invalid(format!("frame {i}: {e}")))?;
         frames += 1;
@@ -101,6 +118,7 @@ pub fn decode_movie(
         audio_rate: info.audio_rate,
         audio_codec,
         tracks,
+        stopped_at,
     })
 }
 
@@ -120,9 +138,11 @@ mod tests {
         assert!(!is_movie(b"RIFF"));
         assert!(decode_movie(b"RIFF\0\0\0\0", &mut sink).is_err());
         assert!(decode_movie(b"MODS", &mut sink).is_err());
-        assert!(unsupported(b"MODSN1\n\0").is_some());
-        assert!(unsupported(b"MODSN2\n\0").is_some());
+        assert!(unsupported(b"MODSN1\n\0").is_none());
+        assert!(unsupported(b"MODSN2\n\0").is_none());
         assert!(unsupported(b"MODSN3\n\0").is_none());
+        assert!(unsupported(b"MODSN4\n\0").is_some());
+        assert!(unsupported(b"RIFF\0\0").is_some());
         assert!(unsupported(b"VXDS\0\0").is_none());
         assert!(decode_movie(b"VXDS\0\0", &mut sink).is_err());
     }

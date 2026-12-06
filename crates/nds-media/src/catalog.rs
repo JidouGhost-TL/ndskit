@@ -12,7 +12,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["MODS"],
         corpus_keys: &["media-mods", "media-mods-reference"],
-        notes: "Mobiclip MODS movie container: frame table, audio track parameters and optional codebook/key-frame index kept byte-identical. Decoded through the mobiclip crate for N3 movies (N1/N2 movies, with no retail decoder output to check against, are not decoded): Vx2 video to .y4m (the codec's YUV 4:2:0 planes, before the player's display deblock) and each audio track (Standard, FastAudio, IMA-ADPCM, PCM) to WAV. Checked against the retail decoders: video frame-exact on 1,606 of 1,607 retail MODS streams (the other differs only after a retail clamp-table overflow, where mobiclip clamps), audio sample-exact on every retail track checked.",
+        notes: "Mobiclip MODS movie container: frame table, audio track parameters and optional codebook/key-frame index kept byte-identical. Decoded through the mobiclip crate for all three retail builds (N1, N2, N3, each with its own codec build picked from the tag): Vx2 video to .y4m (the codec's YUV 4:2:0 planes, before the player's display deblock) and each audio track (Standard, FastAudio, IMA-ADPCM, PCM) to WAV. Checked against the retail decoders: video frame-exact and audio sample-exact. A frame whose residual falls outside the retail clamp table (where the retail output is undefined) ends the decode: the frames before it are written and the refused frame is reported.",
     },
     FormatEntry {
         id: "video.vx",
