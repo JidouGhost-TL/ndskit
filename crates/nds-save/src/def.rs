@@ -1677,6 +1677,29 @@ impl SaveDef {
         go(self, k, outcomes, 0)
     }
 
+    /// Whether an earlier member of `k`'s any-of group, in force on `data`, has the same
+    /// stored field (so `k` is an alternative for that field, not a second writer).
+    fn shares_field_with_earlier(&self, k: &Checksum, data: &[u8]) -> bool {
+        let Some(g) = &k.rules.group else {
+            return false;
+        };
+        for c in &self.checksums {
+            if core::ptr::eq(c, k) {
+                return false;
+            }
+            if c.rules.group.as_ref() == Some(g)
+                && c.stored_offset == k.stored_offset
+                && c.stored_width == k.stored_width
+                && c.rules.relative_to.is_none()
+                && k.rules.relative_to.is_none()
+                && c.active(data).unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Whether checksum `k` is in force on `data` (its condition and its requirements).
     pub fn checksum_in_force(&self, k: &Checksum, data: &[u8]) -> bool {
         let mut outcomes = BTreeMap::new();
@@ -1711,6 +1734,11 @@ impl SaveDef {
                     continue;
                 }
                 if !k.rules.requires.is_empty() && !self.checksum_in_force(k, data) {
+                    continue;
+                }
+                // alternatives of one any-of group stored in the same field (either of two
+                // halves may match one stored word): the first member in force writes it
+                if self.shares_field_with_earlier(k, data) {
                     continue;
                 }
                 if k.write(data)? {

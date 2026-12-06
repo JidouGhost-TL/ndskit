@@ -9,10 +9,10 @@ pub const FORMATS: &[FormatEntry] = &[
         category: Category::Save,
         crate_name: "nds-save",
         capabilities: caps::PDE,
-        tier: 1,
+        tier: 2,
         signatures: &[],
-        corpus_keys: &[],
-        notes: "Declarative save definition (ndskit.save-def/1): the cross-kit save-constraint document (media and wrong-size guards, slots, checksums by algorithm and covered range, typed fields with value rules) plus exact checksum parameters and an optional container map, checked, read, edited, fixed and synthesized by one engine. Synthetic tests only; per-title definitions are data supplied by the user.",
+        corpus_keys: &["save-def-checksums"],
+        notes: "Declarative save definition (ndskit.save-def/1): the cross-kit save-constraint document (media and wrong-size guards, slots, checksums by algorithm and covered range, typed fields with value rules) plus exact checksum parameters and an optional container map, checked, read, edited, fixed and synthesized by one engine. Kit checksum kinds beyond the schema (bit-serial CRC registers, weighted sums, Jenkins lookup2, SHA-1 / HMAC-SHA1, stride-0 sums) and rules (conditions, any-of copies with a newest counter, requirements, soft checks, length fields, pointers, repeats) are checked on real game saves in the corpus. Per-title definitions are data supplied by the user.",
     },
     FormatEntry {
         id: "save.block-journal",

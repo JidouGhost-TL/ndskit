@@ -559,5 +559,29 @@ fn soft_checksums_report_but_do_not_reject() {
     assert!(!def.check(&d).ok());
     def.fix(&mut d).unwrap();
     assert!(def.check(&d).ok());
-    assert_eq!(d[24], 7, "fix still writes a soft checksum (one covered byte is now 0)");
+    assert_eq!(
+        d[24], 7,
+        "fix still writes a soft checksum (one covered byte is now 0)"
+    );
+}
+
+#[test]
+fn alternatives_sharing_one_stored_field_fix_once() {
+    // the stored word matches the sum of half A or of half B
+    let def = ext_def(
+        json!([
+            item("a", "sum16", 4, 12, 0, 2),
+            item("b", "sum16", 12, 20, 0, 2)
+        ]),
+        json!({"a": {"any_of": "rec"}, "b": {"any_of": "rec"}}),
+        32,
+    );
+    let mut d: Vec<u8> = (0u8..32).collect();
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok());
+    assert_eq!(u16::from_le_bytes([d[0], d[1]]), (4u16..12).sum::<u16>());
+    d[5] ^= 1; // half A now stale; B never matched: the group fails until fixed
+    assert!(!def.check(&d).ok());
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok());
 }

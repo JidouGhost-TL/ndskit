@@ -10,7 +10,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 
 | | formats | tier 2 | tier 1 | tier 0 |
 |---|---:|---:|---:|---:|
-| all | 138 | 132 | 6 | 0 |
+| all | 138 | 133 | 5 | 0 |
 
 ## rom
 
@@ -195,7 +195,7 @@ Tiers: `2` = the external golden corpus keys listed pass in required mode (`tool
 | `save.block-journal` | nds-save | parse, decode, reproduce, edit | 2 |  | `save-block-journal` | Block-journal save container: fixed-size blocks carrying numbered file chunks, guarded by a sum8 pair, magic, version and generation toggle, with the newest write counter selected, fields decoded, repaired and written back unchanged. |
 | `save.copy-pair-records` | nds-save | parse, decode, reproduce, edit | 2 |  | `save-copy-pair-records` | Copy-pair save container: named records kept in two or more full copies with a payload checksum and used flag, the first valid copy selected, with fields decoded, repaired and written back unchanged. |
 | `save.crc-chained-blocks` | nds-save | parse, decode, reproduce, edit | 2 |  | `save-crc-chained-blocks` | CRC-chained-block save container: head and tail signatures around a chain of CRC-16/CCITT-guarded blocks, with fields decoded, repaired and written back unchanged. |
-| `save.definition` | nds-save | parse, decode, edit | 1 |  |  | Declarative save definition (ndskit.save-def/1): the cross-kit save-constraint document (media and wrong-size guards, slots, checksums by algorithm and covered range, typed fields with value rules) plus exact checksum parameters and an optional container map, checked, read, edited, fixed and synthesized by one engine. Synthetic tests only; per-title definitions are data supplied by the user. |
+| `save.definition` | nds-save | parse, decode, edit | 2 |  | `save-def-checksums` | Declarative save definition (ndskit.save-def/1): the cross-kit save-constraint document (media and wrong-size guards, slots, checksums by algorithm and covered range, typed fields with value rules) plus exact checksum parameters and an optional container map, checked, read, edited, fixed and synthesized by one engine. Kit checksum kinds beyond the schema (bit-serial CRC registers, weighted sums, Jenkins lookup2, SHA-1 / HMAC-SHA1, stride-0 sums) and rules (conditions, any-of copies with a newest counter, requirements, soft checks, length fields, pointers, repeats) are checked on real game saves in the corpus. Per-title definitions are data supplied by the user. |
 | `save.flash-directory` | nds-save | parse, decode, reproduce, edit | 2 |  | `save-flash-directory` | FLASH directory save container: superblocks holding a directory of named files with CRC-32-guarded, copy-on-write allocations, with fields decoded, repaired and written back unchanged. |
 | `save.slot-records` | nds-save | parse, decode, reproduce, edit | 2 |  | `save-slot-records` | Fixed-stride slot-record save container: one checksum and magic per slot, a bad slot reading as empty, with fields decoded, repaired and written back unchanged. |
 
