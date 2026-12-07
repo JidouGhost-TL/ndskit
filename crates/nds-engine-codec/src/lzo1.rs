@@ -10,6 +10,9 @@
 //! | 0x4    | 4    | decoded size (the allocation size)  |
 //! | 0x8    | 4    | stream length                       |
 //! | 0xC    | n    | stream; the file ends with it       |
+//!
+//! [`Lzo1File::encode`] reproduces the shipped streams byte for byte (see
+//! [`nds_compress::lzo1x`] for the measured parse).
 #[allow(unused_imports)]
 use crate::prelude::*;
 
@@ -111,8 +114,15 @@ pub fn decode_stream(s: &[u8], limit: usize) -> Result<(Vec<u8>, usize)> {
         .map_err(|e| crate::CodecError(format!("1OZL: {e}")))
 }
 
-/// Encode `data` into an LZO1X-1 compressed stream.
+/// Encode `data` as one stream with the shipped encoder's parse
+/// ([`nds_compress::lzo1x`]): the shipped streams come back byte for byte.
 pub fn encode_stream(data: &[u8]) -> Vec<u8> {
+    nds_compress::lzo1x::encode(data)
+}
+
+/// Encode `data` into an LZO1X-1 (single-pass greedy) stream: smaller effort, not the
+/// shipped parse.
+pub fn encode_stream_lzo1x_1(data: &[u8]) -> Vec<u8> {
     formatkit_codec::lzo1x::encode_lzo1x_1(data).expect("LZO1X-1 encoding of a slice is infallible")
 }
 

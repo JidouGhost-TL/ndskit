@@ -13,7 +13,7 @@ Nintendo DS cartridge images and their contents. Built on
 |---|---|
 | `nds-rom` | Checked cartridge header: fields, header/logo CRC-16, release identity |
 | `nds-fs` | Cartridge filesystem: FAT, FNT name tree, ARM9/ARM7 overlay tables, extract, byte-identical repack |
-| `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; rule-selectable LZ77/extended LZ77 encoders that reproduce shipped streams; the backward codec of compressed overlays and the ARM9 static module (decode, probe, encode, shipped-stream rules); `nds-fs` decompressor |
+| `nds-compress` | DS compressed-data streams (LZ77, extended LZ77, Huffman, RLE, delta) over formatkit's tagged codecs; strict probe; rule-selectable LZ77/extended LZ77 encoders that reproduce shipped streams; an LZO1X encoder reproducing the shipped `1OZL` parse; the backward codec of compressed overlays and the ARM9 static module (decode, probe, encode, shipped-stream rules); `nds-fs` decompressor |
 | `nds-nitro` | NITRO-System binary framing: common file header and data blocks |
 | `nds-font` | NFTR fonts: glyphs (1–8 bpp), widths, code maps; byte-identical write; PNG sheet, JSON, BDF; text rendering |
 | `nds-narc` | NARC archives: strict parse, list/extract, byte-identical write, repacker and builder (named and `-n` forms) |
@@ -162,9 +162,9 @@ class and parameters, `deflate()` re-encodes with them, and the log records both
 1.0.6..1.0.9) l6 w15 m8 default`); streams from a class its engine does not cover are carried as
 `engine-unsupported`.
 `nds_compress::deflate::set_engine` adds a zlib engine tried after it. Encoders whose engine
-is still to be chosen are hooks: LZO1X
-(`nds_engine_codec::layer::set_lzo1x_engine`); `set_lzma_engine` adds an LZMA encoder tried
-after the built-in one. TWL digests and
+is still to be chosen are hooks. The `1OZL` LZO1X streams are re-encoded by
+`nds_compress::lzo1x`, which reproduces the shipped parse (`set_lzo1x_engine` adds an encoder
+tried after it); `set_lzma_engine` adds an LZMA encoder tried after the built-in one. TWL digests and
 signatures are carried, not recomputed. `rom rebuild` runs both levels and logs, per level,
 the SHA-256, the first differing offset and the region that owns it, and the re-encoding
 statistics.

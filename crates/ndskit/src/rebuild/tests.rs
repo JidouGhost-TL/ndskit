@@ -206,8 +206,8 @@ fn level_two_relocates_a_grown_member() {
 
 #[test]
 fn level_two_records_streams_carried_as_stored() {
-    // A `1OZL` file whose stream is all literals: it decodes, but no encoder here makes
-    // it, so level 2 carries it as stored and records why.
+    // A `1OZL` file whose stream is all literals: it decodes, but neither the shipped
+    // parse nor LZO1X-1 makes it, so level 2 carries it as stored and records why.
     let data = b"abcabcabcabcabcabc".to_vec();
     let mut stream = vec![0x11 + data.len() as u8];
     stream.extend_from_slice(&data);
@@ -230,7 +230,7 @@ fn level_two_records_streams_carried_as_stored() {
     let p = &s2.passed_through[0];
     assert_eq!(p["method"], "1ozl");
     assert_eq!(p["path"], "/plain.bin");
-    assert_eq!(p["reason"], "no-encoder");
+    assert_eq!(p["reason"], "no-policy-match");
     assert_eq!(s2.methods["lz10"].exact, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

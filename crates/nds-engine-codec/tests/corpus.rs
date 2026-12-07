@@ -3,7 +3,8 @@
 //!
 //! - `engine-1ozl`: one `1OZL` file per sample. The digest records the header, a hash
 //!   of the decoded bytes, the decoded signature, and whether the canonical encoder's
-//!   stream decodes back to the same bytes and whether it is byte-identical.
+//!   stream decodes back to the same bytes and whether it is byte-identical; coverage
+//!   names the parse rules and stream shapes that encoding used (`parse:*`).
 //!
 //! - `engine-pack`: one `PACK` part per sample: header, a hash of the part's decoded
 //!   bytes, and whether the shipped-rules LZ encoder reproduces the stored stream.
@@ -72,7 +73,13 @@ impl Digest for Lzo1 {
                 "other"
             }
         ));
-        let again = Lzo1File::encode(&out).to_bytes();
+        let (stream, trace) = nds_compress::lzo1x::encode_traced(&out);
+        coverage.extend(trace.names().map(|n| format!("parse:{n}")));
+        let again = Lzo1File {
+            decoded_size: out.len() as u32,
+            stream,
+        }
+        .to_bytes();
         let ok = decode(&again).map_err(|e| malformed("re-decode", e))? == out;
         let re = reencode_atom(&mut coverage, ok, again == bytes);
         if f.to_bytes() != bytes {

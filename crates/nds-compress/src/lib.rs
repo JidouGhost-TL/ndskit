@@ -119,6 +119,7 @@ pub mod catalog;
 pub mod deflate;
 pub mod huffman;
 pub mod lz;
+pub mod lzo1x;
 pub mod reproduce;
 pub mod wrapped;
 

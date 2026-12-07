@@ -16,7 +16,7 @@ pub const FORMATS: &[FormatEntry] = &[
         tier: 2,
         signatures: &["1OZL"],
         corpus_keys: &["engine-1ozl"],
-        notes: "Engine 1OZL header in front of one LZO1X-grammar stream: decoded to the declared size and re-encoded from arbitrary input, kept byte-identical. The shipped streams come from an optimal-parse LZO1X encoder that is not reproduced here; a rebuild carries them as stored unless an encoder is registered (layer::set_lzo1x_engine).",
+        notes: "Engine 1OZL header in front of one LZO1X-grammar stream: decoded to the declared size and re-encoded from arbitrary input. The encoder (nds_compress::lzo1x) reproduces the shipped lazy-matching parse, so a rebuild re-encodes the shipped streams byte for byte; an LZO1X-1 encoder and a registered engine (layer::set_lzo1x_engine) are tried after it.",
     },
     FormatEntry {
         id: "compression.pack",

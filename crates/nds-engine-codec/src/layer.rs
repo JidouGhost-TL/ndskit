@@ -12,7 +12,7 @@
 //! | `rle!` | run-length blocks      | [`crate::rle::encode_block`]                     |
 //! | `lmpk` | zlib                   | a zlib deflate (`nds_compress::deflate` hook)    |
 //! | `lmp2` | LZMA-alone, no end mark| the LZMA SDK reference encoder, `fb=128`, `bt4` ([`nds_lzma`]) |
-//! | `1ozl` | LZO1X grammar          | an optimal-parse LZO1X encoder not reproduced here ([`Lzo1xEngine`] hook) |
+//! | `1ozl` | LZO1X grammar          | a lazy-matching LZO1X encoder ([`nds_compress::lzo1x`]); LZO1X-1 and the [`Lzo1xEngine`] hook after it |
 //!
 //! The decoders in each wrapper's module stay the independent oracle: a stream counts
 //! as reproduced only when the re-encoded bytes equal the stored ones, which the
@@ -30,12 +30,18 @@ use crate::{asba, lmp, lzo1, pack, rle};
 /// The layer names [`reproduce`] handles (as the rebuild's unpacker names them).
 pub const LAYERS: [&str; 6] = ["1ozl", "asba", "pack", "lmpk", "lmp2", "rle!"];
 
-/// An encoder for the `1OZL` stream family (LZO1X grammar).
+/// An extra encoder for the `1OZL` stream family (LZO1X grammar), tried after the
+/// built-in ones.
 pub trait Lzo1xEngine: Send + Sync {
     fn name(&self) -> &str;
     /// The stream (no `1OZL` header) for `data`, or `None`.
     fn lzo1x(&self, data: &[u8]) -> Option<Vec<u8>>;
 }
+
+/// The variant name of the built-in `1OZL` encoder (the shipped lazy-matching parse).
+pub const LZO1X_SHIPPED_VARIANT: &str = "shipped";
+/// The variant name of the LZO1X-1 fallback tried after it.
+pub const LZO1X_1_VARIANT: &str = "greedy";
 
 /// The variant name of the built-in `LMP2` encoder (LZMA SDK reference encoder, its
 /// tools' defaults: 128 fast bytes, `bt4`, the header's properties and dictionary).
@@ -71,7 +77,7 @@ fn lzma_engine() -> Option<&'static dyn LzmaEngine> {
     None
 }
 
-/// Register the process-wide `1OZL` encoder; fails (returning it) when one is set.
+/// Register an extra process-wide `1OZL` encoder; fails (returning it) when one is set.
 /// Needs the `std` feature.
 #[cfg(feature = "std")]
 pub fn set_lzo1x_engine(e: Box<dyn Lzo1xEngine>) -> Result<(), Box<dyn Lzo1xEngine>> {
@@ -199,23 +205,21 @@ fn lzo1_layer(stored: &[u8], decoded: &[u8]) -> Outcome {
         }
         .to_bytes()
     };
-    let mut candidates = vec![(
-        "greedy".to_string(),
-        Some(wrap(lzo1::encode_stream(decoded))),
-    )];
-    if let Some(e) = lzo1x_engine() {
-        candidates.push((e.name().to_string(), e.lzo1x(decoded).map(wrap)));
-    }
-    match Outcome::first_exact(stored, candidates) {
-        Outcome::PassThrough(p) if lzo1x_engine().is_none() => Outcome::pass(
-            Reason::NoEncoder,
-            format!(
-                "shipped encoder is an optimal-parse LZO1X encoder; no engine registered ({})",
-                p.detail
-            ),
-        ),
-        o => o,
-    }
+    // The shipped parse first; the others are only built when it differs.
+    let candidates = core::iter::once_with(|| {
+        let s = lzo1::encode_stream(decoded);
+        (LZO1X_SHIPPED_VARIANT.to_string(), Some(wrap(s)))
+    })
+    .chain(core::iter::once_with(|| {
+        let s = lzo1::encode_stream_lzo1x_1(decoded);
+        (LZO1X_1_VARIANT.to_string(), Some(wrap(s)))
+    }))
+    .chain(
+        lzo1x_engine()
+            .into_iter()
+            .map(|e| (e.name().to_string(), e.lzo1x(decoded).map(wrap))),
+    );
+    Outcome::first_exact(stored, candidates)
 }
 
 #[cfg(test)]
@@ -274,8 +278,24 @@ mod tests {
         }
         let z = lzo1::Lzo1File::encode(&d).to_bytes();
         exact(reproduce("1ozl", &z, &d), &z);
+        let g = lzo1::Lzo1File {
+            decoded_size: d.len() as u32,
+            stream: lzo1::encode_stream_lzo1x_1(&d),
+        }
+        .to_bytes();
+        match reproduce("1ozl", &g, &d) {
+            Some(Outcome::Exact { variant, .. }) => {
+                let want = if g == z {
+                    LZO1X_SHIPPED_VARIANT
+                } else {
+                    LZO1X_1_VARIANT
+                };
+                assert_eq!(variant, want);
+            }
+            o => panic!("LZO1X-1 stream not reproduced: {o:?}"),
+        }
         let mut s = lzo1::Lzo1File::encode(&d);
-        s.stream = lzo1::encode_stream(&d[..d.len() - 1]);
+        s.stream = lzo1::encode_stream_lzo1x_1(&d[..d.len() - 1]);
         let bad = s.to_bytes();
         assert!(matches!(
             reproduce("1ozl", &bad, &d),
