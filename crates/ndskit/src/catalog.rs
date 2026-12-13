@@ -10,8 +10,10 @@ pub use nds_catalog::{Category, FormatEntry as Entry};
 
 /// Manifest schema.
 pub const SCHEMA: &str = "formatkit.capabilities.v1";
-/// The FormatKit release the workspace is built against.
-pub const FORMATKIT_VERSION: &str = "0.1.16";
+/// The FormatKit release the workspace is built against, read from the workspace
+/// `Cargo.lock`'s resolved `formatkit-core` entry by `build.rs` so this cannot drift from
+/// the pinned dependency the way a hand-written literal did.
+pub const FORMATKIT_VERSION: &str = env!("NDSKIT_FORMATKIT_VERSION");
 
 /// Every crate's records, in crate order.
 pub const SOURCES: &[&[FormatEntry]] = &[
