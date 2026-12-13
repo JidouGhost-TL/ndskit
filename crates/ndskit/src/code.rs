@@ -90,7 +90,12 @@ pub fn unpack_code(rom: &str, out_dir: &str) -> Result<crate::Report, String> {
                     Processor::Arm9 => "overlay9",
                     Processor::Arm7 => "overlay7",
                 };
-                let name = format!("{dir}/ov{:04}.bin", ov.id);
+                // Name by FAT file id, not by the table's overlay `id`: a title whose overlay
+                // table holds two groups that each restart their id numbering (B6O*, BM8*)
+                // would otherwise collide two entries on one path, so the second write
+                // silently overwrites the first and the first entry's `code.json` row points
+                // at the wrong bytes. `file_id` is the FAT id and is unique per table entry.
+                let name = format!("{dir}/ov{:04}.bin", ov.file_id);
                 match overlay_image(&fs, &image, ov) {
                     Ok(bytes) => {
                         put(out, &name, &bytes)?;
