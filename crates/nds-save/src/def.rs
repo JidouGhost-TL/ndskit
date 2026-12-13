@@ -45,7 +45,7 @@ use alloc::collections::BTreeMap;
 use core::ops::Range;
 
 use formatkit_core::checksum::{FoldChecksum, FoldOp, FoldUnit};
-use formatkit_core::{Crc16Params, Crc32Params, Endian, Error, Result};
+use formatkit_core::{Crc16Params, Crc32Params, Crc8Params, Endian, Error, Result};
 use serde_json::{json, Value as Json};
 
 use crate::def_ext::{self as ext, CheckRules, Lfsr};
@@ -652,7 +652,11 @@ impl SaveDef {
                     .and_then(Json::as_str)
                     .map(str::to_string),
             };
-            if slot.offset + slot.length > byte_size {
+            let slot_end = slot
+                .offset
+                .checked_add(slot.length)
+                .ok_or_else(|| bad(format!("slot {}: offset + length overflows", slot.id)))?;
+            if slot_end > byte_size {
                 return Err(bad(format!("slot {} exceeds the media size", slot.id)));
             }
             slots.push(slot);
@@ -683,6 +687,7 @@ impl SaveDef {
                 return Err(bad(format!("checksum {id}: algorithm {algorithm:?}")));
             }
             let entry = ext.get(&id);
+            ext::deny_unknown_entry_keys(entry)?;
             let imp = parse_impl(&algorithm, k, entry)?;
             let ck_little = little(k, "endianness", default_little);
             let rules = CheckRules::parse(entry, default_little)?;
@@ -708,7 +713,8 @@ impl SaveDef {
             let stored_width = req_usize(k, "stored_width", "checksum")?;
             let stored_offset = req_usize(k, "stored_offset", "checksum")?;
             let max_width = imp.digest_len().map_or(8, |_| 32);
-            if stored_offset + stored_width > byte_size
+            let stored_end = stored_offset.checked_add(stored_width);
+            if stored_end.is_none_or(|end| end > byte_size)
                 || stored_width == 0
                 || stored_width > max_width
                 || imp.digest_len().is_some_and(|d| stored_width < d)
@@ -738,17 +744,34 @@ impl SaveDef {
                 None => checksums.push(base),
                 Some((count, stride)) => {
                     for i in 0..count {
-                        let by = i * stride;
+                        let by = i.checked_mul(stride).ok_or_else(|| {
+                            bad(format!("checksum {id}: repeat offset overflows"))
+                        })?;
                         let mut c = base.clone();
                         c.id = format!("{id}[{i}]");
                         c.covered = base
                             .covered
                             .iter()
-                            .map(|r| r.start + by..r.end + by)
-                            .collect();
-                        c.stored_offset += by;
-                        c.rules = base.rules.shifted(by, i);
-                        if c.stored_offset + c.stored_width > byte_size
+                            .map(|r| {
+                                let start = r.start.checked_add(by).ok_or_else(|| {
+                                    bad(format!(
+                                        "checksum {id}: repeat covered range overflows"
+                                    ))
+                                })?;
+                                let end = r.end.checked_add(by).ok_or_else(|| {
+                                    bad(format!(
+                                        "checksum {id}: repeat covered range overflows"
+                                    ))
+                                })?;
+                                Ok(start..end)
+                            })
+                            .collect::<Result<_>>()?;
+                        c.stored_offset = c.stored_offset.checked_add(by).ok_or_else(|| {
+                            bad(format!("checksum {id}: repeat stored offset overflows"))
+                        })?;
+                        c.rules = base.rules.shifted(by, i)?;
+                        let copy_end = c.stored_offset.checked_add(c.stored_width);
+                        if copy_end.is_none_or(|end| end > byte_size)
                             || c.covered.iter().any(|r| r.end > byte_size)
                         {
                             return Err(bad(format!(
@@ -779,7 +802,10 @@ impl SaveDef {
                 return Err(bad(format!("field {name}: integer wider than 8 bytes")));
             }
             let offset = req_usize(f, "offset", "field")?;
-            if offset + width > byte_size {
+            let field_end = offset
+                .checked_add(width)
+                .ok_or_else(|| bad(format!("field {name}: offset + width overflows")))?;
+            if field_end > byte_size {
                 return Err(bad(format!("field {name} exceeds the media size")));
             }
             let r = f.get("constraints").cloned().unwrap_or(Json::Null);
@@ -883,42 +909,6 @@ impl SaveDef {
         }
         v
     }
-}
-
-// ---- checksum arithmetic ------------------------------------------------------------------------
-
-fn fletcher16(b: &[u8]) -> u64 {
-    let (mut a, mut c) = (0u32, 0u32);
-    for &x in b {
-        a = (a + u32::from(x)) % 255;
-        c = (c + a) % 255;
-    }
-    u64::from((c << 8) | a)
-}
-
-fn fletcher32(b: &[u8]) -> u64 {
-    let (mut a, mut c) = (0u32, 0u32);
-    for w in b.chunks(2) {
-        let v = u32::from(w[0]) | (u32::from(*w.get(1).unwrap_or(&0)) << 8);
-        a = (a + v) % 65535;
-        c = (c + a) % 65535;
-    }
-    u64::from((c << 16) | a)
-}
-
-fn crc8(b: &[u8], poly: u8, init: u8) -> u64 {
-    let mut c = init;
-    for &x in b {
-        c ^= x;
-        for _ in 0..8 {
-            c = if c & 0x80 != 0 {
-                (c << 1) ^ poly
-            } else {
-                c << 1
-            };
-        }
-    }
-    u64::from(c)
 }
 
 impl Impl {
@@ -1033,9 +1023,17 @@ impl Impl {
                     .compute(bytes),
                 )
             }
-            Impl::Crc8 { poly, init } => crc8(bytes, poly, init),
-            Impl::Fletcher16 => fletcher16(bytes),
-            Impl::Fletcher32 => fletcher32(bytes),
+            Impl::Crc8 { poly, init } => u64::from(
+                Crc8Params {
+                    polynomial: poly,
+                    seed: init,
+                    xor_out: 0,
+                    reflected: false,
+                }
+                .compute(bytes),
+            ),
+            Impl::Fletcher16 => u64::from(formatkit_core::checksum::fletcher16(bytes)),
+            Impl::Fletcher32 => u64::from(formatkit_core::checksum::fletcher32(bytes, Endian::Little)),
             Impl::Adler32 => u64::from(formatkit_core::checksum::adler32(bytes)),
             Impl::Container => return Err(bad("container checksums are computed by the family")),
         })
@@ -1178,6 +1176,15 @@ impl Checksum {
     /// Whether the checksum is in force on `data`.
     pub fn active(&self, data: &[u8]) -> Result<bool> {
         self.rules.active(data)
+    }
+
+    /// Covered ranges and stored offset after `covered_end_from` / `relative_to`, i.e.
+    /// what [`Self::outcome`] and [`Self::write`] actually use: declared `covered` and
+    /// `stored_offset` only describe a pointer-relative checksum before the pointer is
+    /// read, so a probe that must land inside the covered range (and outside the stored
+    /// field) needs this, not the declared ranges.
+    pub fn resolved_ranges(&self, data: &[u8]) -> Result<(Vec<Range<usize>>, usize)> {
+        self.rules.resolve(data, &self.covered, self.stored_offset)
     }
 
     /// Stored and expected bytes on `data`, after the entry's rules.
@@ -1692,7 +1699,7 @@ impl SaveDef {
                 && c.stored_width == k.stored_width
                 && c.rules.relative_to.is_none()
                 && k.rules.relative_to.is_none()
-                && c.active(data).unwrap_or(false)
+                && self.checksum_in_force(c, data)
             {
                 return true;
             }

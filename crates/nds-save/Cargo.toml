@@ -16,6 +16,8 @@ formatkit-core.workspace = true
 formatkit-layout.workspace = true
 nds-catalog.workspace = true
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
+sha1 = { version = "0.10", default-features = false }
+hmac = { version = "0.12", default-features = false }
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true

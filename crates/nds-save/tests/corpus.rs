@@ -373,23 +373,40 @@ impl Digest for DefSubject {
         if !groups.is_empty() {
             coverage.insert("group".into());
         }
-        // one flip per checksum in force: the first covered byte outside its stored field
+        // one flip per checksum in force: the first covered byte outside its stored
+        // field. The *resolved* ranges (after `covered_end_from` / `relative_to`), not
+        // the declared ones, so a pointer-relative checksum's probe lands inside the
+        // bytes it actually covers instead of flipping an unrelated byte.
         let mut probes = Vec::new();
         for k in in_force {
-            let at =
-                k.covered.iter().flat_map(|r| r.clone()).find(|&i| {
-                    !(k.stored_offset..k.stored_offset + k.stored_width + 1).contains(&i)
-                });
+            let (covered, stored_offset) = k.resolved_ranges(bytes)?;
+            let at = covered.iter().flat_map(|r| r.clone()).find(|&i| {
+                !(stored_offset..stored_offset + k.stored_width + 1).contains(&i)
+            });
             let Some(at) = at else { continue };
             let mut m = bytes.to_vec();
             m[at] ^= 0x01;
             let broke = !def.check(&m).ok();
             let mut fixed = m.clone();
             let fix_ok = def.fix(&mut fixed).is_ok() && def.check(&fixed).ok();
+            // fix(fix(x)) == fix(x): a second fix must touch nothing. An oscillating
+            // any-of alternative (the bug af895c9/C6 fixed) would fail exactly this.
+            let mut twice = fixed.clone();
+            let idempotent = fix_ok
+                && def.fix(&mut twice).is_ok_and(|changed| changed.is_empty())
+                && twice == fixed;
+            if fix_ok {
+                assert!(
+                    idempotent,
+                    "{}: probe at 0x{at:x}, fixed once, is not a fixpoint (fix(fix(x)) != fix(x))",
+                    k.id
+                );
+            }
             if broke {
                 coverage.insert("probe:rejected".into());
             }
-            probes.push(json!({"id": k.id, "at": at, "rejected": broke, "fix_verifies": fix_ok}));
+            probes.push(json!({"id": k.id, "at": at, "rejected": broke, "fix_verifies": fix_ok,
+                                "fix_idempotent": idempotent}));
         }
         with_file_hash(
             json!({

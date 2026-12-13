@@ -378,6 +378,22 @@ fn pointer_and_length_rules_move_the_range() {
 }
 
 #[test]
+fn pointer_overflow_is_an_error_not_a_panic_or_wrap() {
+    // An 8-byte pointer near `u64::MAX` added to a covered range or the stored offset
+    // must be a reported error, never a panic (debug) or a silent wrap (release).
+    let def = ext_def(
+        json!([item("rec", "crc32_ieee", 0, 8, 8, 4)]),
+        json!({"rec": {"relative_to": {"offset": 0x10, "width": 8, "signed": false}}}),
+        0x100,
+    );
+    let mut d = vec![0u8; 0x100];
+    d[0x10..0x18].copy_from_slice(&(u64::MAX - 5).to_le_bytes());
+    assert!(def.checksums[0].outcome(&d).is_err());
+    assert!(def.fix(&mut d.clone()).is_err());
+    assert!(!def.check(&d).ok());
+}
+
+#[test]
 fn digest_kinds_store_raw_bytes() {
     let def = ext_def(
         json!([item("h", "sha1", 0, 16, 32, 32),
@@ -491,6 +507,31 @@ fn malformed_extensions_are_errors() {
     ));
     assert!(bad(json!({"kind": "fold", "unit": 1, "stored_bit": 2})));
     assert!(bad(json!({"kind": "nope"})));
+    // misspelled rule keys used to load silently and simply never apply (C5): a typo is
+    // now a load error instead of a rule that quietly does nothing.
+    assert!(bad(
+        json!({"kind": "fold", "unit": 1, "relativ_to": {"offset": 0, "width": 2}})
+    ));
+    assert!(bad(
+        json!({"kind": "fold", "unit": 1, "activ_if": {"offset": 0, "equals": 1}})
+    ));
+    // misspelled keys inside a nested fixed-shape object are also rejected
+    assert!(bad(
+        json!({"kind": "fold", "unit": 1,
+               "relative_to": {"offset": 0, "width": 2, "sigend": true}})
+    ));
+    assert!(bad(
+        json!({"kind": "fold", "unit": 1,
+               "active_if": {"offset": 0, "eqauls": 1}})
+    ));
+    assert!(bad(json!({"kind": "fold", "unit": 1, "repeat": {"cuont": 2, "stride": 8}})));
+    // the rules the typos above were meant to spell still load cleanly
+    assert!(!bad(
+        json!({"kind": "fold", "unit": 1, "relative_to": {"offset": 0, "width": 2}})
+    ));
+    assert!(!bad(
+        json!({"kind": "fold", "unit": 1, "active_if": {"offset": 0, "equals": 1}})
+    ));
 }
 
 #[test]
@@ -584,4 +625,29 @@ fn alternatives_sharing_one_stored_field_fix_once() {
     assert!(!def.check(&d).ok());
     def.fix(&mut d).unwrap();
     assert!(def.check(&d).ok());
+}
+
+#[test]
+fn an_any_of_member_not_in_force_through_requires_does_not_block_the_other() {
+    // C6: "a" has no `active_if` of its own (so `active()` is always true), but it
+    // `requires` "r", whose own `active_if` never holds, so "a" is never in force. "b"
+    // shares the same stored field through the any-of group and carries no `requires`.
+    // `shares_field_with_earlier` must treat "a" as not in force (honouring `requires`,
+    // not just `active()`), or neither alternative ever writes the shared field.
+    let def = ext_def(
+        json!([
+            item("r", "sum8", 0, 1, 1, 1),
+            item("a", "sum16", 8, 16, 16, 2),
+            item("b", "sum16", 8, 16, 16, 2)
+        ]),
+        json!({"r": {"active_if": {"offset": 2, "equals": 1}},
+               "a": {"any_of": "g", "requires": "r"},
+               "b": {"any_of": "g"}}),
+        32,
+    );
+    // non-trivial data: the shared field does not already match by coincidence, so
+    // `fix` must actually write it for `check` to pass.
+    let mut d: Vec<u8> = (0u8..32).collect();
+    def.fix(&mut d).unwrap();
+    assert!(def.check(&d).ok(), "{:?}", def.check(&d).failures());
 }

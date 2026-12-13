@@ -126,11 +126,14 @@ impl FieldRef {
         Self::parse(v, what, true)
     }
 
-    pub(crate) fn shifted(&self, by: usize) -> Self {
-        Self {
-            offset: self.offset + by,
+    pub(crate) fn shifted(&self, by: usize) -> Result<Self> {
+        Ok(Self {
+            offset: self
+                .offset
+                .checked_add(by)
+                .ok_or_else(|| bad("repeat: a field offset overflows"))?,
             ..self.clone()
-        }
+        })
     }
 
     /// The unsigned value.
@@ -253,23 +256,23 @@ impl Cond {
         })
     }
 
-    fn shifted(&self, by: usize) -> Self {
-        match self {
+    fn shifted(&self, by: usize) -> Result<Self> {
+        Ok(match self {
             Cond::Leaf {
                 at,
                 mask,
                 signed,
                 test,
             } => Cond::Leaf {
-                at: at.shifted(by),
+                at: at.shifted(by)?,
                 mask: *mask,
                 signed: *signed,
                 test: test.clone(),
             },
-            Cond::All(v) => Cond::All(v.iter().map(|c| c.shifted(by)).collect()),
-            Cond::Any(v) => Cond::Any(v.iter().map(|c| c.shifted(by)).collect()),
-            Cond::Not(c) => Cond::Not(Box::new(c.shifted(by))),
-        }
+            Cond::All(v) => Cond::All(v.iter().map(|c| c.shifted(by)).collect::<Result<_>>()?),
+            Cond::Any(v) => Cond::Any(v.iter().map(|c| c.shifted(by)).collect::<Result<_>>()?),
+            Cond::Not(c) => Cond::Not(Box::new(c.shifted(by)?)),
+        })
     }
 
     /// Whether the condition holds on `data`.
@@ -344,6 +347,148 @@ pub struct CheckRules {
     pub stored_bit: u8,
 }
 
+// ---- unknown-key rejection ----------------------------------------------------------------------
+//
+// `CheckRules::parse` and `parse_impl`'s `kind` arms only ever read keys they know by
+// name (`e.get("...")`), so a misspelled key (`"relativ_to"`, `"activ_if"`) used to be
+// silently ignored: the rule simply never applied, and the entry still loaded. These
+// validators reject any key outside the fixed set a `checksum_impl` entry (or one of its
+// nested, fixed-shape objects) accepts — `formatkit-schema`'s `deny_unknown_fields`
+// equivalent for this engine's own extension document.
+
+/// Rule keys every `checksum_impl` entry accepts regardless of `kind`.
+const RULE_KEYS: &[&str] = &[
+    "kind",
+    "active_if",
+    "any_of",
+    "copy",
+    "soft",
+    "requires",
+    "newest",
+    "reject_computed",
+    "covered_end_from",
+    "relative_to",
+    "stored_bit",
+    "repeat",
+];
+
+/// Extra keys one `kind` consumes, beyond [`RULE_KEYS`].
+fn kind_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "lfsr" => &["width", "poly", "init", "bit_order", "mode", "xor_out", "nbits"],
+        "weighted_sum" => &["unit", "seed", "bits"],
+        "xor_weighted_sum" => &["key", "step", "bias", "signed_bytes", "bits"],
+        "jenkins_lookup2" => &["golden", "initval"],
+        "hmac_sha1" => &["key_hex"],
+        "stride0_sum" => &["len_from", "bits"],
+        "rotl_xor" => &["bits", "rotate", "seed"],
+        "shift_add_xorfold" => &["shift", "add", "seed", "xor_len"],
+        "shift_addxor" => &["add"],
+        "fold" => &["unit", "bits", "endianness", "op", "fold", "post", "seed"],
+        "crc16" | "crc32" => &["poly", "init", "xor_out", "reflected"],
+        // "sha1", "fletcher_ones" and "container" take no extra keys.
+        _ => &[],
+    }
+}
+
+/// The offset-reference shape (`{offset, width, endianness}`), optionally with `extra`
+/// keys the caller also reads from the same object (`relative_to`'s `signed`,
+/// `covered_end_from`'s `add`).
+fn field_ref_keys(extra: &[&'static str]) -> Vec<&'static str> {
+    let mut v = vec!["offset", "width", "endianness"];
+    v.extend_from_slice(extra);
+    v
+}
+
+/// `v`'s keys (when it is a JSON object) must all be in `allowed`; otherwise a `what`
+/// error names the first one that is not.
+fn deny_unknown_keys(v: &Json, allowed: &[&str], what: &str) -> Result<()> {
+    let Some(obj) = v.as_object() else {
+        return Ok(());
+    };
+    for k in obj.keys() {
+        if !allowed.contains(&k.as_str()) {
+            return Err(bad(format!("{what}: unknown key {k:?}")));
+        }
+    }
+    Ok(())
+}
+
+/// A condition's own keys, recursively (mirrors [`Cond::parse`]'s branching exactly, so
+/// every key that parser reads is accepted and nothing else is).
+fn deny_unknown_cond_keys(v: &Json) -> Result<()> {
+    if let Some(a) = v.as_array() {
+        return a.iter().try_for_each(deny_unknown_cond_keys);
+    }
+    if let Some(a) = v.get("all").and_then(Json::as_array) {
+        deny_unknown_keys(v, &["all"], "condition")?;
+        return a.iter().try_for_each(deny_unknown_cond_keys);
+    }
+    if let Some(a) = v.get("any").and_then(Json::as_array) {
+        deny_unknown_keys(v, &["any"], "condition")?;
+        return a.iter().try_for_each(deny_unknown_cond_keys);
+    }
+    if let Some(c) = v.get("not") {
+        deny_unknown_keys(v, &["not"], "condition")?;
+        return deny_unknown_cond_keys(c);
+    }
+    if v.get("equals_hex").is_some() {
+        return deny_unknown_keys(v, &["offset", "equals_hex"], "condition");
+    }
+    if v.get("not_equals_hex").is_some() {
+        return deny_unknown_keys(v, &["offset", "not_equals_hex"], "condition");
+    }
+    deny_unknown_keys(
+        v,
+        &[
+            "offset",
+            "width",
+            "endianness",
+            "mask",
+            "signed",
+            "equals",
+            "not_equals",
+            "nonzero",
+            "greater_than",
+            "less_than",
+        ],
+        "condition",
+    )
+}
+
+/// Reject a `checksum_impl` entry carrying a key outside the fixed set its `kind` (if
+/// any) and the per-checksum rules accept, including the nested fixed-shape objects
+/// (`relative_to`, `covered_end_from`, `newest`, `len_from`, `repeat`, `active_if`).
+pub(crate) fn deny_unknown_entry_keys(e: Option<&Json>) -> Result<()> {
+    let Some(e) = e else {
+        return Ok(());
+    };
+    let mut allowed = RULE_KEYS.to_vec();
+    if let Some(k) = e.get("kind").and_then(Json::as_str) {
+        allowed.extend_from_slice(kind_keys(k));
+    }
+    deny_unknown_keys(e, &allowed, "checksum_impl")?;
+    if let Some(v) = e.get("relative_to") {
+        deny_unknown_keys(v, &field_ref_keys(&["signed"]), "relative_to")?;
+    }
+    if let Some(v) = e.get("covered_end_from") {
+        deny_unknown_keys(v, &field_ref_keys(&["add"]), "covered_end_from")?;
+    }
+    if let Some(v) = e.get("newest") {
+        deny_unknown_keys(v, &field_ref_keys(&[]), "newest")?;
+    }
+    if let Some(v) = e.get("len_from") {
+        deny_unknown_keys(v, &field_ref_keys(&[]), "len_from")?;
+    }
+    if let Some(v) = e.get("repeat") {
+        deny_unknown_keys(v, &["count", "stride"], "repeat")?;
+    }
+    if let Some(v) = e.get("active_if") {
+        deny_unknown_cond_keys(v)?;
+    }
+    Ok(())
+}
+
 /// `repeat` of an entry: `(count, stride)`.
 pub(crate) fn parse_repeat(e: Option<&Json>) -> Result<Option<(usize, usize)>> {
     let Some(r) = e.and_then(|e| e.get("repeat")) else {
@@ -415,23 +560,35 @@ impl CheckRules {
     }
 
     /// The rules of copy `i` of a repeated entry (every offset moved by `by`).
-    pub(crate) fn shifted(&self, by: usize, i: usize) -> Self {
-        Self {
-            active_if: self.active_if.as_ref().map(|c| c.shifted(by)),
+    pub(crate) fn shifted(&self, by: usize, i: usize) -> Result<Self> {
+        Ok(Self {
+            active_if: self.active_if.as_ref().map(|c| c.shifted(by)).transpose()?,
             group: self.group.as_ref().map(|g| format!("{g}[{i}]")),
             copy: self.copy.clone(),
             soft: self.soft,
             // a requirement on another repeated checksum means the same copy of it
             requires: self.requires.iter().map(|r| format!("{r}[{i}]")).collect(),
-            newest: self.newest.as_ref().map(|f| f.shifted(by)),
+            newest: self.newest.as_ref().map(|f| f.shifted(by)).transpose()?,
             reject_computed: self.reject_computed.clone(),
             covered_end_from: self
                 .covered_end_from
                 .as_ref()
-                .map(|(f, a)| (f.shifted(by), *a + by as i64)),
-            relative_to: self.relative_to.as_ref().map(|(f, s)| (f.shifted(by), *s)),
+                .map(|(f, a)| -> Result<_> {
+                    let by_i64 = i64::try_from(by)
+                        .map_err(|_| bad("repeat: shift does not fit in covered_end_from"))?;
+                    let add = a
+                        .checked_add(by_i64)
+                        .ok_or_else(|| bad("repeat: covered_end_from add overflows"))?;
+                    Ok((f.shifted(by)?, add))
+                })
+                .transpose()?,
+            relative_to: self
+                .relative_to
+                .as_ref()
+                .map(|(f, s)| -> Result<_> { Ok((f.shifted(by)?, *s)) })
+                .transpose()?,
             stored_bit: self.stored_bit,
-        }
+        })
     }
 
     /// Whether the checksum is in force on `data`.
@@ -463,19 +620,38 @@ impl CheckRules {
             last.end = end as usize;
         }
         if let Some((f, signed)) = &self.relative_to {
+            let pointer_overflow =
+                || bad(format!("pointer at 0x{:x} does not fit this target", f.offset));
             let base = if *signed {
                 let v = f.read_signed(data)?;
                 if v < 0 {
                     return Err(bad(format!("pointer at 0x{:x} is negative", f.offset)));
                 }
-                v as usize
+                usize::try_from(v).map_err(|_| pointer_overflow())?
             } else {
-                f.read(data)? as usize
+                usize::try_from(f.read(data)?).map_err(|_| pointer_overflow())?
             };
             for r in &mut cov {
-                *r = r.start + base..r.end + base;
+                let start = r.start.checked_add(base).ok_or_else(|| {
+                    bad(format!(
+                        "pointer at 0x{:x} overflows a covered range",
+                        f.offset
+                    ))
+                })?;
+                let end = r.end.checked_add(base).ok_or_else(|| {
+                    bad(format!(
+                        "pointer at 0x{:x} overflows a covered range",
+                        f.offset
+                    ))
+                })?;
+                *r = start..end;
             }
-            st += base;
+            st = st.checked_add(base).ok_or_else(|| {
+                bad(format!(
+                    "pointer at 0x{:x} overflows the stored offset",
+                    f.offset
+                ))
+            })?;
         }
         Ok((cov, st))
     }
@@ -717,80 +893,59 @@ pub fn fletcher_ones(b: &[u8]) -> u64 {
 }
 
 // ---- SHA-1 (FIPS 180-4) and HMAC (RFC 2104) -----------------------------------------------------
+//
+// Backed by RustCrypto's `sha1` / `hmac` (`default-features = false`, no_std + alloc, the
+// same family as the workspace's `sha2`) instead of a hand-rolled compression function.
+
+use hmac::{Hmac, Mac};
+use sha1::{Digest, Sha1};
 
 /// SHA-1 digest of `msg`.
 pub fn sha1(msg: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [
-        0x6745_2301,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let bit_len = (msg.len() as u64).wrapping_mul(8);
-    let mut tail = Vec::with_capacity(128);
-    let full = msg.len() / 64 * 64;
-    tail.extend_from_slice(&msg[full..]);
-    tail.push(0x80);
-    while tail.len() % 64 != 56 {
-        tail.push(0);
-    }
-    tail.extend_from_slice(&bit_len.to_be_bytes());
-    for block in msg[..full].chunks(64).chain(tail.chunks(64)) {
-        let mut w = [0u32; 80];
-        for (i, c) in block.chunks(4).enumerate() {
-            w[i] = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let t = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = t;
-        }
-        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
-            *x = x.wrapping_add(y);
-        }
-    }
-    let mut out = [0u8; 20];
-    for (i, x) in h.iter().enumerate() {
-        out[4 * i..4 * i + 4].copy_from_slice(&x.to_be_bytes());
-    }
-    out
+    Sha1::digest(msg).into()
 }
 
-/// HMAC-SHA1 of `msg` under `key`.
+/// HMAC-SHA1 of `msg` under `key`. HMAC accepts a key of any length (RFC 2104 pads a
+/// short key and hashes down a long one internally), so this never fails.
 pub fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
-    let mut k = [0u8; 64];
-    if key.len() > 64 {
-        k[..20].copy_from_slice(&sha1(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
+    let mut mac =
+        <Hmac<Sha1> as Mac>::new_from_slice(key).expect("HMAC-SHA1 accepts any key length");
+    mac.update(msg);
+    mac.finalize().into_bytes().into()
+}
+
+/// Pluggable digest provider, in the shape `formatkit_core::DigestProvider` has from
+/// formatkit-core 0.2.2 (this workspace is pinned to `=0.2.0`, so the real trait is not
+/// yet available; adopting it is then a type-only change, not a rewrite).
+pub trait DigestProvider {
+    /// An unkeyed digest identified by `algorithm` over `data`.
+    fn digest(&self, algorithm: &str, data: &[u8]) -> Result<Vec<u8>>;
+    /// A keyed digest (such as an HMAC) identified by `algorithm` over `data` under `key`.
+    fn keyed_digest(&self, algorithm: &str, key: &[u8], data: &[u8]) -> Result<Vec<u8>>;
+}
+
+/// [`DigestProvider`] for this crate's digest kinds (`"sha1"`, `"hmac_sha1"`), the
+/// pattern gbakit's `GbaDigestProvider` implements: a provider seam a future
+/// `formatkit-schema` bridge can reuse unchanged. [`Impl::digest`] calls
+/// [`sha1`]/[`hmac_sha1`] directly today; this type exists so that reuse needs no new
+/// digest code.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NdsDigestProvider;
+
+impl DigestProvider for NdsDigestProvider {
+    fn digest(&self, algorithm: &str, data: &[u8]) -> Result<Vec<u8>> {
+        match algorithm {
+            "sha1" => Ok(sha1(data).to_vec()),
+            other => Err(bad(format!("unsupported digest algorithm {other:?}"))),
+        }
     }
-    let mut inner = Vec::with_capacity(64 + msg.len());
-    inner.extend(k.iter().map(|b| b ^ 0x36));
-    inner.extend_from_slice(msg);
-    let ih = sha1(&inner);
-    let mut outer = Vec::with_capacity(84);
-    outer.extend(k.iter().map(|b| b ^ 0x5c));
-    outer.extend_from_slice(&ih);
-    sha1(&outer)
+
+    fn keyed_digest(&self, algorithm: &str, key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
+        match algorithm {
+            "hmac_sha1" => Ok(hmac_sha1(key, data).to_vec()),
+            other => Err(bad(format!("unsupported keyed digest algorithm {other:?}"))),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -826,6 +981,19 @@ mod tests {
             hx(&hmac_sha1(b"Jefe", b"what do ya want for nothing?")),
             "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
         );
+    }
+
+    #[test]
+    fn digest_provider_matches_the_plain_functions() {
+        let p = NdsDigestProvider;
+        assert_eq!(p.digest("sha1", b"abc").unwrap(), sha1(b"abc").to_vec());
+        assert_eq!(
+            p.keyed_digest("hmac_sha1", b"Jefe", b"what do ya want for nothing?")
+                .unwrap(),
+            hmac_sha1(b"Jefe", b"what do ya want for nothing?").to_vec()
+        );
+        assert!(p.digest("sha256", b"abc").is_err());
+        assert!(p.keyed_digest("hmac_sha256", b"k", b"abc").is_err());
     }
 
     #[test]
