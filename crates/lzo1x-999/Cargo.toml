@@ -1,0 +1,13 @@
+[package]
+name = "lzo1x-999"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Clean-room liblzo2 LZO1X-999 (level-9) encoder parse, reproduced byte for byte (no_std + alloc)"
+
+[dependencies]
+
+[dev-dependencies]
+formatkit-codec.workspace = true

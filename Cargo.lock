@@ -392,6 +392,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lzo1x-999"
+version = "0.1.0"
+dependencies = [
+ "formatkit-codec",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -445,6 +452,7 @@ dependencies = [
  "formatkit-codec",
  "formatkit-core",
  "formatkit-corpus-test",
+ "lzo1x-999",
  "nds-catalog",
  "nds-fs",
  "serde_json",

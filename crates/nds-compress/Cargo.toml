@@ -18,6 +18,7 @@ formatkit-codec.workspace = true
 nds-catalog.workspace = true
 nds-fs.workspace = true
 zlib-historic = { workspace = true, optional = true }
+lzo1x-999.workspace = true
 
 [dev-dependencies]
 formatkit-corpus-test.workspace = true
