@@ -317,7 +317,7 @@ impl Ntex {
                 let bits = gx_bits(h.gx_format).unwrap();
                 let lin;
                 let tex = if h.kind >= 2 {
-                    lin = untile(&h.texels[h.extra as usize..], w, ht, bits);
+                    lin = untile(&h.texels[h.extra as usize..], w, ht, bits)?;
                     &lin
                 } else {
                     &h.texels

@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use formatkit_core::Image;
 
-use crate::error::{Error, Result};
+use crate::error::{field, Error, Result};
 
 /// BGR555 to RGBA with 5-to-8-bit expansion.
 pub fn bgr555(c: u16, alpha: u8) -> [u8; 4] {
@@ -105,21 +105,21 @@ pub fn decode_gx(
 /// texels at `bits` per texel. When `h` is not a multiple of 8 the last row of
 /// characters holds only the remaining lines of each character. Missing data reads as
 /// zero.
-pub fn untile(chars: &[u8], w: usize, h: usize, bits: usize) -> Vec<u8> {
-    if w > 0 && h > 0 && w.is_multiple_of(8) && h.is_multiple_of(8) && bits > 0 && bits.is_multiple_of(8) {
-        let bpp = bits / 8;
-        let needed = w * h * bpp;
-        if let Some(src) = chars.get(..needed) {
-            if let Ok(out) =
-                formatkit_pixel::chunky::untile_chunky_8x8(src, w as u32, h as u32, bpp)
-            {
-                return out;
-            }
-        }
-    }
+///
+/// This is the one untiler for every `bits` the GX texel formats use (2, 4, 8 or 16):
+/// `formatkit_pixel::chunky::untile_chunky_8x8` only covers byte-aligned `bits` with `w`
+/// and `h` both multiples of 8 and the full input present, so it cannot replace this for
+/// the sub-byte (2/4-bit packed) or partial-last-row cases every GX file can carry
+/// (recorded as a FormatKit want).
+pub fn untile(chars: &[u8], w: usize, h: usize, bits: usize) -> Result<Vec<u8>> {
+    let total_bytes = w
+        .checked_mul(h)
+        .and_then(|wh| wh.checked_mul(bits))
+        .map(|total_bits| total_bits / 8)
+        .ok_or_else(|| field("untile: w * h * bits overflows", w as u64))?;
     let row = bits; // bytes per 8-texel character line
     let cols = w / 8;
-    let mut out = vec![0u8; w * h * bits / 8];
+    let mut out = vec![0u8; total_bytes];
     let mut src = 0;
     for cy in 0..h.div_ceil(8) {
         let lines = (h - cy * 8).min(8);
@@ -133,7 +133,7 @@ pub fn untile(chars: &[u8], w: usize, h: usize, bits: usize) -> Vec<u8> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Index of pixel (`x`, `y`) of character data laid out as 8×8 characters, 4bpp low
