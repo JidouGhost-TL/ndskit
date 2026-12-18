@@ -135,9 +135,10 @@ The `ndskit` binary follows the GameTL canonical kit CLI standard.
 
 ## no_std library crates
 
-Every library crate except the `ndskit` facade starts with
-`#![cfg_attr(not(feature = "std"), no_std)]` and `extern crate alloc;`, and has
-`default = ["std"]`. The `ndskit` facade and `ndskit-cli` stay `std`.
+Every library crate starts with `#![cfg_attr(not(feature = "std"), no_std)]` and
+`extern crate alloc;`, and has `default = ["std"]`. The `ndskit` facade declares the same
+attribute: without `std` it is the format-crate re-exports alone, and every operation module
+is behind `std`. `ndskit-cli` stays `std`.
 
 - Each module file imports `use crate::prelude::*;` (`Vec`, `String`, `Box`, `ToString`,
   `ToOwned`, `format!`, `vec!`; `HashMap`/`HashSet` where the crate uses them, which are

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Per-crate feature check for the no_std library crates.
 #
-# Every library crate except the `ndskit` facade is `no_std` + `alloc`, with `std`
-# (host files, process-wide engine registries, Vorbis decoding) behind its default
-# `std` feature. This checks each crate on its own, so no other workspace member's
+# Every library crate is `no_std` + `alloc`, with `std` (host files, process-wide
+# engine registries, Vorbis decoding; for the `ndskit` facade, every whole-image
+# operation) behind its default `std` feature. This checks each crate on its own, so no other workspace member's
 # features leak in:
 #
 #   1. `cargo clippy -p <crate> --no-default-features -- -D warnings`
@@ -27,7 +27,7 @@ else
     mapfile -t crates < <(for d in crates/*/src/lib.rs; do
         c=${d#crates/}
         c=${c%%/*}
-        [[ $c == ndskit ]] || echo "$c"
+        echo "$c"
     done)
 fi
 

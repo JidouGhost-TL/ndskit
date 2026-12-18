@@ -227,10 +227,12 @@ cargo clippy --all-targets -- -D warnings
 No other setup, environment variables or network access beyond crates.io is needed, apart
 from the sibling checkouts the workspace takes by path (`nitro-sequencer-rs`, `zlib-historic`).
 
-Every library crate except the `ndskit` facade is `no_std` + `alloc`, with a default `std`
-feature for what needs the host: writing extracted files, the process-wide encoder
-registries (`nds_compress::deflate::set_engine`, `nds_engine_codec::layer::set_*_engine`) and
-Ogg Vorbis decoding. Depend on a crate with `default-features = false` to drop it.
+Every library crate is `no_std` + `alloc`, with a default `std` feature for what needs the
+host: writing extracted files, the process-wide encoder registries
+(`nds_compress::deflate::set_engine`, `nds_engine_codec::layer::set_*_engine`) and Ogg Vorbis
+decoding. Depend on a crate with `default-features = false` to drop it. The `ndskit` facade
+without `std` is the format-crate re-exports alone; its whole-image operations (the ones the
+command line drives) need `std`.
 `nds-catalog`, `ndskit-patches`, `nds-nitro`, `nds-sad`, `nds-lzma`, `nds-slot2`, `nds-ircard` and
 `nds-wireless` build for bare-metal targets
 (`thumbv7em-none-eabi`); the others build on formatkit, which still needs `std`.
