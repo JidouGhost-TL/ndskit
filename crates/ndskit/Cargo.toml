@@ -7,39 +7,80 @@ license.workspace = true
 publish.workspace = true
 description = "Nintendo DS format toolkit facade"
 
+[features]
+default = ["std"]
+# std adds the whole-image operations the command line drives (files, JSON reports,
+# PNG/WAV export, SND rendering). Without it the crate is the no_std (alloc) facade:
+# the format-crate re-exports only.
+std = [
+    "nds-catalog/std",
+    "dep:serde_json",
+    "dep:sha2",
+    "formatkit-core/std",
+    "dep:formatkit-codec",
+    "dep:formatkit-image",
+    "dep:formatkit-patch",
+    "nds-rom/std",
+    "nds-compress/std",
+    "nds-fs/std",
+    "nds-nitro/std",
+    "nds-narc/std",
+    "nds-banner/std",
+    "nds-g2d/std",
+    "nds-g2d-cell/std",
+    "nds-font/std",
+    "nds-g3d/std",
+    "nds-g3d-anim/std",
+    "nds-snd/std",
+    "nds-snd-wave/std",
+    "dep:nitro-sequencer",
+    "nds-g2d-legacy/std",
+    "nds-media/std",
+    "nds-text/std",
+    "nds-save/std",
+    "nds-engine-gfx/std",
+    "nds-engine-codec/std",
+    "nds-engine-archive/std",
+    "nds-texobj/std",
+    "nds-enginetext/std",
+    "nds-sad/std",
+    "nds-onyx/std",
+    "nds-nspace/std",
+]
+
 [dependencies]
-nds-catalog = { workspace = true, features = ["std"] }
+nds-catalog.workspace = true
 ndskit-patches.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-formatkit-core = { workspace = true, features = ["std"] }
-formatkit-codec = { workspace = true, features = ["std", "lzma"] }
-formatkit-image = { workspace = true, features = ["std"] }
-formatkit-patch = { workspace = true, features = ["std"] }
-nds-rom = { workspace = true, features = ["std"] }
-nds-compress = { workspace = true, features = ["std"] }
-nds-fs = { workspace = true, features = ["std"] }
-nds-nitro = { workspace = true, features = ["std"] }
-nds-narc = { workspace = true, features = ["std"] }
-nds-banner = { workspace = true, features = ["std"] }
-nds-g2d = { workspace = true, features = ["std"] }
-nds-g2d-cell = { workspace = true, features = ["std"] }
-nds-font = { workspace = true, features = ["std"] }
-nds-g3d = { workspace = true, features = ["std"] }
-nds-g3d-anim = { workspace = true, features = ["std"] }
-nds-snd = { workspace = true, features = ["std"] }
-nds-snd-wave = { workspace = true, features = ["std"] }
-nitro-sequencer.workspace = true
-nds-g2d-legacy = { workspace = true, features = ["std"] }
-nds-media = { workspace = true, features = ["std"] }
-nds-text = { workspace = true, features = ["std"] }
-nds-save = { workspace = true, features = ["std"] }
-nds-engine-gfx = { workspace = true, features = ["std"] }
-nds-engine-codec = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+formatkit-core.workspace = true
+formatkit-codec = { workspace = true, optional = true, features = ["std", "lzma"] }
+formatkit-image = { workspace = true, optional = true, features = ["std"] }
+formatkit-patch = { workspace = true, optional = true, features = ["std"] }
+nds-rom.workspace = true
+nds-compress.workspace = true
+nds-fs.workspace = true
+nds-nitro.workspace = true
+nds-narc.workspace = true
+nds-banner.workspace = true
+nds-g2d.workspace = true
+nds-g2d-cell.workspace = true
+nds-font.workspace = true
+nds-g3d.workspace = true
+nds-g3d-anim.workspace = true
+nds-snd.workspace = true
+nds-snd-wave.workspace = true
+nitro-sequencer = { workspace = true, optional = true }
+nds-g2d-legacy.workspace = true
+nds-media.workspace = true
+nds-text.workspace = true
+nds-save.workspace = true
+nds-engine-gfx.workspace = true
+nds-engine-codec.workspace = true
 nds-lzma.workspace = true
-nds-engine-archive = { workspace = true, features = ["std"] }
-nds-texobj = { workspace = true, features = ["std"] }
-nds-enginetext = { workspace = true, features = ["std"] }
-nds-sad = { workspace = true, features = ["std"] }
-nds-onyx = { workspace = true, features = ["std"] }
-nds-nspace = { workspace = true, features = ["std"] }
+nds-engine-archive.workspace = true
+nds-texobj.workspace = true
+nds-enginetext.workspace = true
+nds-sad.workspace = true
+nds-onyx.workspace = true
+nds-nspace.workspace = true

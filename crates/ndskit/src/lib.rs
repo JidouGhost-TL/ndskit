@@ -2,6 +2,11 @@
 //! plus the whole-image operations the `ndskit` command line drives (asset export,
 //! rebuild, static layer, code modules, text and save editing, detection and the
 //! capability manifest).
+//!
+//! The operations need `std` (the default feature). With `default-features = false` the
+//! crate is `no_std` and is the re-exports alone: every format crate under one name, each
+//! built without its own `std` feature.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
 // The operation modules name the format crates through the facade paths.
@@ -33,23 +38,36 @@ pub use nds_snd as snd;
 pub use nds_snd_wave as snd_wave;
 pub use nds_texobj as texobj;
 pub use nds_text as text;
+#[cfg(feature = "std")]
 pub use nitro_sequencer;
 
+#[cfg(feature = "std")]
 pub mod assets;
+#[cfg(feature = "std")]
 pub mod catalog;
+#[cfg(feature = "std")]
 pub mod code;
+#[cfg(feature = "std")]
 pub mod detect;
+#[cfg(feature = "std")]
 pub mod dump;
+#[cfg(feature = "std")]
 pub mod patch_tool;
+#[cfg(feature = "std")]
 pub mod rebuild;
+#[cfg(feature = "std")]
 pub mod rom_tool;
+#[cfg(feature = "std")]
 pub mod save_tool;
+#[cfg(feature = "std")]
 pub mod snd_render;
+#[cfg(feature = "std")]
 pub mod text_edit;
 
 /// What an operation produced: human text, the same facts as JSON, and — for
 /// operations that finish their output and then judge it (verification, rebuild
 /// comparison, edit proofs) — a failure to report after the output.
+#[cfg(feature = "std")]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Report {
     pub text: String,
@@ -57,6 +75,7 @@ pub struct Report {
     pub failure: Option<String>,
 }
 
+#[cfg(feature = "std")]
 impl Report {
     pub fn new(text: String, json: serde_json::Value) -> Self {
         Self {
