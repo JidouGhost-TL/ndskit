@@ -793,6 +793,8 @@ dependencies = [
 [[package]]
 name = "nds-spu"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00057b8ceb11d771bd3e5b7b9c01bd3e29125903dc34f5e71ed93977f4740de6"
 
 [[package]]
 name = "nds-texobj"
@@ -891,6 +893,8 @@ version = "0.1.0"
 [[package]]
 name = "nitro-sequencer"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33c4c446abc4b26e333b9b7acefb697fb2afb1a4db819c23a6d5ab5945f0e445"
 dependencies = [
  "nds-spu",
 ]
@@ -936,24 +940,6 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
-
-[[package]]
-name = "oxiarc-core"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7105e98c1e12eb2d8a4e003419455b13747f5b31d02740f451f5413491d1cf84"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "oxiarc-deflate"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e1fff603e1bd7c3afd1b480fc4343dd27be81cf23c8ef04e408a4494dc8ff22"
-dependencies = [
- "oxiarc-core",
-]
 
 [[package]]
 name = "proc-macro2"
@@ -1142,9 +1128,10 @@ dependencies = [
 [[package]]
 name = "zlib-historic"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc312a4ca6134a6ae73c35ed6bc6b5f9be2563f544898b2c34b3bfad20b117b4"
 dependencies = [
  "miniz_oxide 0.9.1",
- "oxiarc-deflate",
 ]
 
 [[package]]
