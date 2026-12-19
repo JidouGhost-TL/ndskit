@@ -2,6 +2,8 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use formatkit_core::Image;
+use formatkit_pixel::palette::{render_palette_swatch, PaletteSwatchLayout};
+use formatkit_pixel::{Alpha555Policy, Pixel16Format};
 use nds_g3d::tex::{decode_texture, Decoded, TexFormat, TexParams};
 
 use crate::{Error, Result, Texels};
@@ -75,25 +77,18 @@ pub fn decode(
 
 /// A palette as a swatch image: 16 colors per row, `cell` pixels per color.
 pub fn swatch(colors: &[u16], cell: u32) -> Image {
-    let n = colors.len().max(1) as u32;
-    let cols = n.min(16);
-    let rows = n.div_ceil(16);
-    let (w, h) = (cols * cell, rows * cell);
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    for (i, &c) in colors.iter().enumerate() {
-        let (cx, cy) = (i as u32 % 16, i as u32 / 16);
-        let e = |v: u16| ((v << 3) | (v >> 2)) as u8;
-        let px = [e(c & 31), e((c >> 5) & 31), e((c >> 10) & 31), 255];
-        for y in 0..cell {
-            for x in 0..cell {
-                let o = (((cy * cell + y) * w + cx * cell + x) * 4) as usize;
-                rgba[o..o + 4].copy_from_slice(&px);
-            }
-        }
+    if colors.is_empty() || cell == 0 {
+        return Image {
+            width: cell,
+            height: cell,
+            rgba: vec![0u8; (cell * cell * 4) as usize],
+        };
     }
-    Image {
-        width: w,
-        height: h,
-        rgba,
-    }
+    let cols = colors.len().min(16) as u32;
+    let palette: Vec<[u8; 4]> = colors
+        .iter()
+        .map(|&c| Pixel16Format::Bgr555(Alpha555Policy::Opaque).decode(c))
+        .collect();
+    render_palette_swatch(&palette, PaletteSwatchLayout::new(cols, cell))
+        .expect("palette swatch dimensions overflow")
 }

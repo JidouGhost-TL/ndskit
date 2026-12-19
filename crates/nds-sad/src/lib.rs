@@ -62,6 +62,8 @@ pub mod catalog;
 
 use core::fmt;
 
+use formatkit_audio::ima_adpcm::ImaAdpcmState;
+use formatkit_audio::wav::wav_header_pcm;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,15 +88,6 @@ pub const MAGIC: &[u8; 4] = b"sadl";
 pub const PLAYER_RATE: u32 = 32728;
 /// The smallest data start seen (codec 0 files); the decompiled player reads 0x100.
 const MIN_START: usize = 0xc0;
-
-const STEP: [i32; 89] = [
-    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
-    73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
-    494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
-    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
-    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
-];
-const INDEX: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
 
 pub fn probe(d: &[u8]) -> bool {
     d.starts_with(MAGIC)
@@ -239,36 +232,15 @@ impl Sad {
         }
         let mut out = Vec::with_capacity(ch);
         for (c, (pred0, idx0)) in self.initial_states().into_iter().enumerate() {
-            if idx0 > 88 {
-                return Some(Err(bad(format!("sadl: initial step index {idx0}"))));
-            }
-            let (mut pred, mut idx) = (i32::from(pred0), i32::from(idx0));
+            let mut state = match ImaAdpcmState::new(pred0, idx0) {
+                Ok(s) => s,
+                Err(_) => return Some(Err(bad(format!("sadl: initial step index {idx0}")))),
+            };
             let mut o = Vec::with_capacity(self.data.len() * 2 / ch);
             for blk in self.data.chunks_exact(16).skip(c).step_by(ch) {
-                for w in blk.chunks_exact(4) {
-                    let mut w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-                    for _ in 0..8 {
-                        let n = (w & 15) as i32;
-                        w >>= 4;
-                        let s = STEP[idx as usize];
-                        let mut diff = s >> 3;
-                        if n & 1 != 0 {
-                            diff += s >> 2;
-                        }
-                        if n & 2 != 0 {
-                            diff += s >> 1;
-                        }
-                        if n & 4 != 0 {
-                            diff += s;
-                        }
-                        pred = if n & 8 != 0 {
-                            (pred - diff).max(-0x8000)
-                        } else {
-                            (pred + diff).min(0x7fff)
-                        };
-                        idx = (idx + INDEX[(n & 7) as usize]).clamp(0, 88);
-                        o.push(pred as i16);
-                    }
+                for &b in blk {
+                    o.push(state.decode_code(b & 0x0f));
+                    o.push(state.decode_code(b >> 4));
                 }
             }
             out.push(o);
@@ -286,19 +258,12 @@ impl Sad {
         let ch = pcm.len() as u16;
         let n = pcm.first().map_or(0, Vec::len);
         let bytes = n * ch as usize * 2;
-        let mut w = Vec::with_capacity(44 + bytes);
-        w.extend_from_slice(b"RIFF");
-        w.extend_from_slice(&((36 + bytes) as u32).to_le_bytes());
-        w.extend_from_slice(b"WAVEfmt ");
-        w.extend_from_slice(&16u32.to_le_bytes());
-        w.extend_from_slice(&1u16.to_le_bytes());
-        w.extend_from_slice(&ch.to_le_bytes());
-        w.extend_from_slice(&rate.to_le_bytes());
-        w.extend_from_slice(&(rate * u32::from(ch) * 2).to_le_bytes());
-        w.extend_from_slice(&(ch * 2).to_le_bytes());
-        w.extend_from_slice(&16u16.to_le_bytes());
-        w.extend_from_slice(b"data");
-        w.extend_from_slice(&(bytes as u32).to_le_bytes());
+        let header = match wav_header_pcm(rate, ch, 16, bytes as u64) {
+            Ok(h) => h,
+            Err(e) => return Some(Err(bad(format!("sadl: {e}")))),
+        };
+        let mut w = Vec::with_capacity(header.len() + bytes);
+        w.extend_from_slice(&header);
         for i in 0..n {
             for c in &pcm {
                 w.extend_from_slice(&c[i].to_le_bytes());

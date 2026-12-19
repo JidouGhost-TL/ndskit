@@ -4,6 +4,7 @@
 use crate::prelude::*;
 
 use formatkit_core::Image;
+use formatkit_pixel::palette::{render_palette_swatch_into, PaletteSwatchLayout};
 use formatkit_pixel::tilemap::{blit_indexed_tile_8x8, IndexedTileBlit};
 use formatkit_pixel::{Alpha555Policy, BlitOptions, Pixel16Format, RgbaView, RgbaViewMut};
 
@@ -99,19 +100,13 @@ fn new_image(width: usize, height: usize) -> Result<Image> {
 /// A palette swatch: one `cell`×`cell` square per color, 16 colors per row (one row per
 /// 16-color palette; a 256-color palette spans 16 rows).
 pub fn palette_swatch(colors: &[u16], cell: u32) -> Result<Image> {
-    let cell = cell.max(1) as usize;
+    let cell = cell.max(1);
     let rows = colors.len().div_ceil(16).max(1);
-    let mut img = new_image(16 * cell, rows * cell)?;
-    let w = img.width as usize;
-    for (i, &c) in colors.iter().enumerate() {
-        let (cx, cy) = (i % 16 * cell, i / 16 * cell);
-        let px = color_rgba(c);
-        for y in cy..cy + cell {
-            for x in cx..cx + cell {
-                let o = (y * w + x) * 4;
-                img.rgba[o..o + 4].copy_from_slice(&px);
-            }
-        }
+    let mut img = new_image(16 * cell as usize, rows * cell as usize)?;
+    if !colors.is_empty() {
+        let palette: Vec<[u8; 4]> = colors.iter().map(|&c| color_rgba(c)).collect();
+        render_palette_swatch_into(&palette, PaletteSwatchLayout::new(16, cell), &mut img.rgba)
+            .map_err(|e| G2dError::Render(e.to_string()))?;
     }
     Ok(img)
 }
