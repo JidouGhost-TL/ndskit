@@ -180,6 +180,9 @@ impl Digest for StrmSubject {
         if !s.data_padding.is_empty() {
             coverage.insert("framing:data-padding".into());
         }
+        if s.framing == nds_snd_wave::StrmFraming::PayloadSizedData {
+            coverage.insert("framing:payload-sized-data".into());
+        }
         if !s.trailing.is_empty() {
             coverage.insert("framing:trailing".into());
         }

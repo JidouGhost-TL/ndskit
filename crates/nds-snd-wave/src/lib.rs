@@ -60,7 +60,7 @@ mod voice_tables;
 pub mod wav;
 pub mod wave;
 
-pub use strm::{Strm, StrmHead};
+pub use strm::{Strm, StrmFraming, StrmHead};
 pub use swar::Swar;
 pub use swav::Swav;
 pub use voice::VoiceStream;

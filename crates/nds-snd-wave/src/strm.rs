@@ -25,10 +25,15 @@
 //! A few single-block ADPCM streams count the last block without its header (their last
 //! block is `last_block_len + 4` bytes per channel); [`Strm::last_stride`] records the
 //! actual size so the write stays exact.
+//!
+//! One game's own converter writes a different frame ([`StrmFraming::PayloadSizedData`]): the
+//! byte-order mark is stored as `FE FF`, the `DATA` block's `size` counts the payload without
+//! its 8-byte header (`HEAD` and `fileSize` follow the rule), and `sample_count` is one less
+//! than the samples of its single block. The fields are little-endian as usual.
 #[allow(unused_imports)]
 use crate::prelude::*;
 
-use nds_nitro::{NitroFile, Signature};
+use nds_nitro::{NitroError, NitroFile, Signature};
 
 use crate::wave::{decode_samples, encode_samples, WaveFormat};
 use crate::{adpcm, u16_at, u32_at, WaveError};
@@ -148,7 +153,9 @@ impl StrmHead {
             && u32::from(self.rate) == crate::NNS_SND_STRM_TIMER_CLOCK / u32::from(self.timer)
     }
 
-    fn validate(&self) -> Result<(), WaveError> {
+    /// `count_short` is how many samples `sample_count` may leave out of the blocks' total
+    /// (0 for `strmconv` streams).
+    fn validate(&self, count_short: u64) -> Result<(), WaveError> {
         let bad = |what, value: u64| Err(WaveError::InvalidField { what, value });
         if self.channels == 0 || self.channels > crate::NNS_SND_STRM_CHANNEL_MAX {
             return bad("STRM channel count", self.channels.into());
@@ -186,7 +193,7 @@ impl StrmHead {
         }
         let total = u64::from(self.block_count - 1) * u64::from(self.block_samples)
             + u64::from(self.last_block_samples);
-        if total != u64::from(self.sample_count) {
+        if total != u64::from(self.sample_count) + count_short {
             return Err(WaveError::Inconsistent(format!(
                 "sample count {} != blocks {}",
                 self.sample_count, total
@@ -202,9 +209,21 @@ impl StrmHead {
     }
 }
 
+/// How the file frames its two blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StrmFraming {
+    /// The documented frame, as `strmconv` writes it.
+    #[default]
+    Standard,
+    /// Byte-order mark stored as `FE FF`, `DATA` `size` without its block header, and
+    /// `sample_count` one less than the block total (one game's own converter).
+    PayloadSizedData,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strm {
     pub version: u16,
+    pub framing: StrmFraming,
     pub head: StrmHead,
     /// Per channel: its blocks concatenated (`block_len` bytes each, then `last_stride`).
     pub channels: Vec<Vec<u8>>,
@@ -219,7 +238,13 @@ pub struct Strm {
 
 impl Strm {
     pub fn parse(data: &[u8]) -> Result<Self, WaveError> {
-        let file = NitroFile::parse(data)?;
+        let file = match NitroFile::parse(data) {
+            Ok(file) => file,
+            Err(NitroError::ByteOrder(nds_nitro::BYTE_ORDER_MARK_SWAPPED)) => {
+                return Self::parse_payload_sized(data)
+            }
+            Err(e) => return Err(e.into()),
+        };
         if file.header.signature.as_stored() != SIGNATURE {
             return Err(WaveError::Blocks(format!(
                 "signature {:?} is not STRM",
@@ -228,7 +253,7 @@ impl Strm {
         }
         crate::swav::expect_blocks(&file, &[HEAD, DATA])?;
         let head = StrmHead::parse(file.blocks[0].payload)?;
-        head.validate()?;
+        head.validate(0)?;
         let data_block = &file.blocks[1];
         if head.data_offset as usize != data_block.offset + 8 {
             return Err(WaveError::Inconsistent(format!(
@@ -237,7 +262,62 @@ impl Strm {
                 data_block.offset + 8
             )));
         }
-        let payload = data_block.payload;
+        Self::from_blocks(
+            file.header.version,
+            StrmFraming::Standard,
+            head,
+            data_block.payload,
+            file.trailing,
+        )
+    }
+
+    /// The [`StrmFraming::PayloadSizedData`] frame, accepted only in the exact shape found:
+    /// a 16-byte file header, `HEAD` with the documented size, then `DATA` whose `size` is
+    /// its payload length and ends the file.
+    fn parse_payload_sized(data: &[u8]) -> Result<Self, WaveError> {
+        let header = nds_nitro::read_header_allowing(data, &[nds_nitro::BYTE_ORDER_MARK_SWAPPED])?;
+        let head_at = nds_nitro::FILE_HEADER_SIZE;
+        let data_at = head_at + nds_nitro::BLOCK_HEADER_SIZE + HEAD_SIZE;
+        let payload_at = data_at + nds_nitro::BLOCK_HEADER_SIZE;
+        let file_size = header.file_size as usize;
+        if header.signature.as_stored() != SIGNATURE
+            || header.header_size as usize != head_at
+            || header.data_blocks != 2
+            || file_size < payload_at
+            || file_size > data.len()
+            || data[head_at..head_at + 4] != HEAD
+            || u32_at(data, head_at + 4) as usize != nds_nitro::BLOCK_HEADER_SIZE + HEAD_SIZE
+            || data[data_at..data_at + 4] != DATA
+            || u32_at(data, data_at + 4) as usize != file_size - payload_at
+        {
+            return Err(WaveError::Blocks(
+                "byte-order mark FE FF without the payload-sized DATA frame".into(),
+            ));
+        }
+        let head = StrmHead::parse(&data[head_at + 8..data_at])?;
+        head.validate(1)?;
+        if head.data_offset as usize != payload_at {
+            return Err(WaveError::Inconsistent(format!(
+                "data offset {:#x}, DATA payload at {payload_at:#x}",
+                head.data_offset
+            )));
+        }
+        Self::from_blocks(
+            header.version,
+            StrmFraming::PayloadSizedData,
+            head,
+            &data[payload_at..file_size],
+            &data[file_size..],
+        )
+    }
+
+    fn from_blocks(
+        version: u16,
+        framing: StrmFraming,
+        head: StrmHead,
+        payload: &[u8],
+        trailing: &[u8],
+    ) -> Result<Self, WaveError> {
         let ch = head.channels as usize;
         if head.block_count == 0 {
             if payload.len() >= 4 {
@@ -247,12 +327,13 @@ impl Strm {
                 )));
             }
             return Ok(Self {
-                version: file.header.version,
+                version,
+                framing,
                 head,
                 channels: vec![Vec::new(); ch],
                 last_stride: 0,
                 data_padding: payload.to_vec(),
-                trailing: file.trailing.to_vec(),
+                trailing: trailing.to_vec(),
             });
         }
         let full = (head.block_count as usize - 1)
@@ -291,12 +372,13 @@ impl Strm {
             out.extend_from_slice(&payload[o..o + stride]);
         }
         let strm = Self {
-            version: file.header.version,
+            version,
+            framing,
             head,
             channels,
             last_stride: stride as u32,
             data_padding: payload[full + ch * stride..].to_vec(),
-            trailing: file.trailing.to_vec(),
+            trailing: trailing.to_vec(),
         };
         // ADPCM headers must be valid in every block.
         if strm.head.format == WaveFormat::Adpcm {
@@ -359,6 +441,26 @@ impl Strm {
             }
         }
         data.extend_from_slice(&self.data_padding);
+        if self.framing == StrmFraming::PayloadSizedData {
+            let head = self.head.to_bytes();
+            let block = nds_nitro::BLOCK_HEADER_SIZE;
+            let size = nds_nitro::FILE_HEADER_SIZE + 2 * block + head.len() + data.len();
+            let mut out = Vec::with_capacity(size + self.trailing.len());
+            out.extend_from_slice(&SIGNATURE);
+            out.extend_from_slice(&nds_nitro::BYTE_ORDER_MARK_SWAPPED.to_le_bytes());
+            out.extend_from_slice(&self.version.to_le_bytes());
+            out.extend_from_slice(&(size as u32).to_le_bytes());
+            out.extend_from_slice(&(nds_nitro::FILE_HEADER_SIZE as u16).to_le_bytes());
+            out.extend_from_slice(&2u16.to_le_bytes());
+            out.extend_from_slice(&HEAD);
+            out.extend_from_slice(&((block + head.len()) as u32).to_le_bytes());
+            out.extend_from_slice(&head);
+            out.extend_from_slice(&DATA);
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&data);
+            out.extend_from_slice(&self.trailing);
+            return out;
+        }
         crate::write_framed(
             Signature(SIGNATURE),
             self.version,
@@ -370,7 +472,16 @@ impl Strm {
         )
     }
 
-    /// Decode every channel to signed 16-bit PCM (PCM8 scaled by 256).
+    /// Samples per channel the blocks hold: `sample_count`, or one more in
+    /// [`StrmFraming::PayloadSizedData`].
+    pub fn block_sample_total(&self) -> usize {
+        (0..self.head.block_count as usize)
+            .map(|b| self.block_sample_count(b))
+            .sum()
+    }
+
+    /// Decode every channel to signed 16-bit PCM (PCM8 scaled by 256): every sample the
+    /// blocks hold ([`Strm::block_sample_total`]).
     pub fn decode(&self) -> Result<Vec<Vec<i16>>, WaveError> {
         let mut out = Vec::with_capacity(self.channels.len());
         for c in 0..self.channels.len() {
@@ -390,11 +501,8 @@ impl Strm {
     /// Re-encode from decoded PCM into the same layout. ADPCM blocks restart from their
     /// stored headers; bytes no sample covers (padding nibbles) are kept.
     pub fn with_pcm(&self, pcm: &[Vec<i16>]) -> Result<Self, WaveError> {
-        if pcm.len() != self.channels.len()
-            || pcm
-                .iter()
-                .any(|p| p.len() != self.head.sample_count as usize)
-        {
+        let total = self.block_sample_total();
+        if pcm.len() != self.channels.len() || pcm.iter().any(|p| p.len() != total) {
             return Err(WaveError::Inconsistent(
                 "PCM shape does not match the stream".into(),
             ));
@@ -491,6 +599,7 @@ mod tests {
         ch1.extend(adpcm_block(16, 5));
         ch1.extend(adpcm_block(9, 6));
         let s = Strm {
+            framing: StrmFraming::Standard,
             version: 0x100,
             head: h,
             channels: vec![ch0, ch1],
@@ -511,12 +620,61 @@ mod tests {
     }
 
     #[test]
+    fn payload_sized_data_frame() {
+        // PCM8, one channel, one block of 6 bytes; the header counts 5 samples
+        let mut h = head(WaveFormat::Pcm8, 1, 1, 6, 6);
+        h.sample_count = 5;
+        h.loop_start = 0;
+        let s = Strm {
+            framing: StrmFraming::PayloadSizedData,
+            version: 0x100,
+            head: h,
+            channels: vec![vec![1, 2, 3, 4, 5, 6]],
+            last_stride: 6,
+            data_padding: vec![],
+            trailing: vec![0; 3],
+        };
+        let b = s.to_bytes();
+        assert_eq!(&b[4..6], &[0xFE, 0xFF]);
+        assert_eq!(u32_at(&b, 8) as usize, b.len() - 3);
+        assert_eq!(u32_at(&b, 0x14), 8 + HEAD_SIZE as u32);
+        assert_eq!(u32_at(&b, 0x64), 6, "DATA size is the payload only");
+        let p = Strm::parse(&b).unwrap();
+        assert_eq!(p, s);
+        assert_eq!(p.to_bytes(), b);
+        let pcm = p.decode().unwrap();
+        assert_eq!(pcm[0].len(), 6);
+        assert_eq!(p.with_pcm(&pcm).unwrap(), p);
+        p.to_wav().unwrap();
+
+        // the swapped mark alone is not accepted: the frame must be the payload-sized one
+        let mut standard = Strm {
+            framing: StrmFraming::Standard,
+            ..s.clone()
+        };
+        standard.head.sample_count = 6;
+        let mut swapped = standard.to_bytes();
+        Strm::parse(&swapped).unwrap();
+        swapped[4..6].copy_from_slice(&[0xFE, 0xFF]);
+        assert!(Strm::parse(&swapped).is_err());
+        // and the sample count must be exactly one short
+        let mut exact = s.clone();
+        exact.head.sample_count = 6;
+        assert!(Strm::parse(&exact.to_bytes()).is_err());
+        // a truncated buffer is refused, not read out of bounds
+        for n in 0..b.len() - 3 {
+            assert!(Strm::parse(&b[..n]).is_err(), "prefix of {n} bytes");
+        }
+    }
+
+    #[test]
     fn empty_stream() {
         let mut h = head(WaveFormat::Adpcm, 1, 1, 16, 16);
         h.block_count = 0;
         h.sample_count = 0;
         h.loop_flag = false;
         let s = Strm {
+            framing: StrmFraming::Standard,
             version: 0x100,
             head: h,
             channels: vec![vec![]],
@@ -535,6 +693,7 @@ mod tests {
     fn pcm16_reencode_exact_and_rejects_bad_fields() {
         let h = head(WaveFormat::Pcm16, 1, 2, 8, 6);
         let s = Strm {
+            framing: StrmFraming::Standard,
             version: 0x100,
             head: h,
             channels: vec![(0..14u8).collect()],
