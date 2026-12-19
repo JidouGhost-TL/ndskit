@@ -217,3 +217,35 @@ fn set_title_respects_version() {
     b.verify().unwrap();
     assert_eq!(b.title(Language::French).as_deref(), Some("Bonjour"));
 }
+
+#[test]
+fn stored_kind_follows_the_checksums() {
+    let titles = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    for kind in [Kind::V1, Kind::V2, Kind::V3, Kind::Twl] {
+        let bytes = Banner::new(kind, icon(), &titles[..kind.titles()])
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        // A well-formed banner is the kind its header names.
+        assert_eq!(Kind::stored(&bytes), Some(kind));
+    }
+    // A version 1 banner whose header carries version 3: only the version 1 checksum
+    // verifies, so the stored banner is version 1 sized, whatever follows it.
+    let mut v1 = Banner::new(Kind::V1, icon(), &titles[..6])
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    v1[0] = 3;
+    assert_eq!(Kind::sniff(&v1), Some(Kind::V3));
+    assert_eq!(Kind::stored(&v1), Some(Kind::V1));
+    v1.extend_from_slice(&[0xE5; 0x400]);
+    assert_eq!(Kind::stored(&v1), Some(Kind::V1));
+    // No checksum verifies at all: keep the named kind.
+    let mut bad = Banner::new(Kind::V3, icon(), &titles)
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    bad[0x30] ^= 1;
+    assert_eq!(Kind::stored(&bad), Some(Kind::V3));
+    assert_eq!(Kind::stored(&[9, 9]), None);
+}

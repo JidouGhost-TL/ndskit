@@ -210,6 +210,42 @@ impl Kind {
     pub fn sniff(data: &[u8]) -> Option<Self> {
         Self::from_header(*data.first()?, *data.get(1)?)
     }
+
+    /// The kind whose bytes are actually stored at the start of `data`.
+    ///
+    /// The header's version names the kind, and its checksums say how far the stored
+    /// banner reaches: an image may carry a later version number over a shorter banner
+    /// (the later checksums then do not verify and the next region starts inside the
+    /// span the version implies). When the checksum of the named kind does not verify
+    /// but one of an earlier version does, the stored banner is that earlier, shorter
+    /// kind; otherwise it is the named kind.
+    pub fn stored(data: &[u8]) -> Option<Self> {
+        let named = Self::sniff(data)?;
+        let verifies = |slot: CrcSlot| {
+            let r = slot.range();
+            let at = slot.offset();
+            data.len() >= r.end
+                && crc16(&data[r]) == u16::from_le_bytes([data[at], data[at + 1]])
+        };
+        let own = match named {
+            Self::V1 => return Some(named),
+            Self::V2 => CrcSlot::V2,
+            Self::V3 | Self::Twl => CrcSlot::V3,
+        };
+        if verifies(own) {
+            return Some(named);
+        }
+        let shorter: &[(CrcSlot, Kind)] = match named {
+            Self::V2 => &[(CrcSlot::V1, Self::V1)],
+            _ => &[(CrcSlot::V2, Self::V2), (CrcSlot::V1, Self::V1)],
+        };
+        Some(
+            shorter
+                .iter()
+                .find(|(slot, _)| verifies(*slot))
+                .map_or(named, |(_, kind)| *kind),
+        )
+    }
 }
 
 /// Which checksum.

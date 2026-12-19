@@ -485,7 +485,9 @@ impl<'p> Unpacker<'p> {
         // Banner.
         if h.banner_offset != 0 && (h.banner_offset as usize) < image.len() {
             let off = h.banner_offset as usize;
-            let len = ndskit::banner::Kind::sniff(&image[off..])
+            // The stored kind, not only the version byte: a later version number over a
+            // shorter banner would otherwise claim bytes of the region that follows.
+            let len = ndskit::banner::Kind::stored(&image[off..])
                 .map(|k| k.size())
                 .unwrap_or(0x840)
                 .min(image.len() - off);
