@@ -244,37 +244,23 @@ pub fn render_codes(font: &Font, codes: &[u16], opts: &RenderOptions) -> Result<
             }
         }
     }
-    let (values, w, h) = if opts.as_stored {
-        rotate_cw(values, w, h, g.rotation_degrees())
+    let img = colorize(&values, w, h, g.bpp, opts)?;
+    let rot = if opts.as_stored {
+        match g.rotation_degrees() {
+            90 => Some(formatkit_pixel::atlas::Rotation::Cw90),
+            180 => Some(formatkit_pixel::atlas::Rotation::Deg180),
+            270 => Some(formatkit_pixel::atlas::Rotation::Ccw90),
+            _ => None,
+        }
     } else {
-        (values, w, h)
+        None
     };
-    colorize(&values, w, h, g.bpp, opts)
-}
-
-/// Rotate a value grid clockwise by 0/90/180/270 degrees.
-fn rotate_cw(v: Vec<u8>, w: usize, h: usize, deg: u16) -> (Vec<u8>, usize, usize) {
-    match deg {
-        90 => {
-            let mut o = vec![0u8; w * h];
-            for y in 0..h {
-                for x in 0..w {
-                    o[x * h + (h - 1 - y)] = v[y * w + x];
-                }
-            }
-            (o, h, w)
-        }
-        180 => (v.into_iter().rev().collect(), w, h),
-        270 => {
-            let mut o = vec![0u8; w * h];
-            for y in 0..h {
-                for x in 0..w {
-                    o[(w - 1 - x) * h + y] = v[y * w + x];
-                }
-            }
-            (o, h, w)
-        }
-        _ => (v, w, h),
+    if let Some(rot) = rot {
+        let view = formatkit_pixel::atlas::RgbaView::from_image(&img)
+            .map_err(|e| Error::Malformed(e.to_string()))?;
+        formatkit_pixel::atlas::rotate_rgba(view, rot).map_err(|e| Error::Malformed(e.to_string()))
+    } else {
+        Ok(img)
     }
 }
 

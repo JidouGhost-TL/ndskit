@@ -7,6 +7,7 @@
 //! stored-deflate PNGs in place.
 
 use formatkit_core::Image;
+use formatkit_gltf::glb::{read_glb, write_glb};
 use formatkit_image::png::{
     decode_png_rgba, encode_png_rgba, PngCompression, PngEncodeOptions, PngFilter,
 };
@@ -30,24 +31,9 @@ pub fn encode(image: &Image, level: u8) -> Result<Vec<u8>, String> {
 /// plain single-buffer GLB or nothing got smaller.
 pub fn recompress_glb(glb: &[u8], level: u8) -> Option<Vec<u8>> {
     use serde_json::{json, Value};
-    let u32_at = |o: usize| -> Option<usize> {
-        glb.get(o..o + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
-    };
-    if glb.get(..4)? != b"glTF" || u32_at(4)? != 2 {
-        return None;
-    }
-    let jlen = u32_at(12)?;
-    if glb.get(16..20)? != b"JSON" {
-        return None;
-    }
-    let mut doc: Value = serde_json::from_slice(glb.get(20..20 + jlen)?).ok()?;
-    let bo = 20 + jlen;
-    let blen = u32_at(bo)?;
-    if glb.get(bo + 4..bo + 8)? != b"BIN\0" {
-        return None;
-    }
-    let bin = glb.get(bo + 8..bo + 8 + blen)?;
+    let (json_bytes, bin) = read_glb(glb).ok()?;
+    let bin = bin?;
+    let mut doc: Value = serde_json::from_slice(json_bytes).ok()?;
     if doc["buffers"].as_array().map_or(0, Vec::len) != 1 {
         return None;
     }
@@ -100,22 +86,8 @@ pub fn recompress_glb(glb: &[u8], level: u8) -> Option<Vec<u8>> {
     }
     doc["bufferViews"] = Value::Array(nviews);
     doc["buffers"][0]["byteLength"] = json!(nbin.len());
-    let mut j = serde_json::to_vec(&doc).ok()?;
-    while !j.len().is_multiple_of(4) {
-        j.push(b' ');
-    }
-    let total = 12 + 8 + j.len() + 8 + nbin.len();
-    let mut out = Vec::with_capacity(total);
-    out.extend_from_slice(b"glTF");
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&(total as u32).to_le_bytes());
-    out.extend_from_slice(&(j.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"JSON");
-    out.extend_from_slice(&j);
-    out.extend_from_slice(&(nbin.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"BIN\0");
-    out.extend_from_slice(&nbin);
-    Some(out)
+    let j = serde_json::to_vec(&doc).ok()?;
+    write_glb(&j, Some(&nbin)).ok()
 }
 
 #[cfg(test)]

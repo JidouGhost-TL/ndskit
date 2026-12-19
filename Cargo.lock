@@ -226,18 +226,18 @@ dependencies = [
 
 [[package]]
 name = "formatkit-audio"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a32bfd1014b1fc82c1ed30e748e3793e230747fef171990e517c8488c10819a3"
+checksum = "58f5d3563aec4465a69270bbdb66ebe2c8185ca0045fc27e1fe7932d0c4c2f9f"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-codec"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c6d8be313b6a33a7445b1585bf878e35344d6baab599737d22a25a3c99d3bc8"
+checksum = "77a3a6184cfae97169d8c57eb66d9df28db62d7e65ec461e877ed1c014496f2f"
 dependencies = [
  "formatkit-core",
  "lzma-rs",
@@ -246,9 +246,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-core"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d72c0669de8c25bd849adeabff62a0c99a0b690914b4cc9a5f1fbbd513229c12"
+checksum = "4b941552ae61181f3bb4797a3824433cdd9bc10fb2fec253d658cbbd06cd67a7"
 dependencies = [
  "libm",
  "sha2",
@@ -258,15 +258,15 @@ dependencies = [
 
 [[package]]
 name = "formatkit-corpus"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5284e0de990b67db3ad7b94472f87212741c848c95e9c30858e7dcb27d0d219"
+checksum = "5413be6a6606f91b5045cdf50e7f8360bb016af997407f288c48ce4291e4d01d"
 
 [[package]]
 name = "formatkit-corpus-test"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb3de712fc019d201c1371629042be5eafda3f71f52c5a66b56fe3ecf94ba837"
+checksum = "50191c3c39b23a01d37e54c2909562893f09f086d671842026bca6cb7c767fc9"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus",
@@ -278,9 +278,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-gltf"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28fe5f07974c812527567a1ec09cbc554c5d14ab05a286318b5c9dd18d5e25da"
+checksum = "c5bd565a5728524123931aba8024d65c752b9834577cbfdac3b5ba2ba9aae563"
 dependencies = [
  "formatkit-core",
  "formatkit-image",
@@ -289,9 +289,9 @@ dependencies = [
 
 [[package]]
 name = "formatkit-image"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81fd1fe806ceb65193a16fd26f3eb6241f44bae8572533fdb29be955e5da4b7e"
+checksum = "6a8294d40e99e6a34fda87735571d359c80c9c966308a48d32153b278b4a4fb6"
 dependencies = [
  "formatkit-codec",
  "formatkit-core",
@@ -300,27 +300,27 @@ dependencies = [
 
 [[package]]
 name = "formatkit-layout"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ed107d535bb4961f557a230e926c101a707bd0820cd70b7791eee7286a0c894"
+checksum = "1b2f259ecb039da6d0d2995858fe660c48ab05eef13c4fe54238310f15b22a94"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-patch"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa3ae05adad0d61e5e031d45f37b1d3b0a14b65031573574d801b381ee1e3402"
+checksum = "91c312d1325bedba6e8d36f51b1ff815fad246924e09c8470c30f4248572c79b"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-pixel"
-version = "0.2.0"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1134ee622cc9e68bc84d614ddf60c34f1d77dd8d1e98e4bdaf84a8fb0de58891"
+checksum = "894d773c34bbbdc49c4d2887ab1918000077cc19fcceb35dab883c208a0d0088"
 dependencies = [
  "formatkit-core",
 ]
@@ -841,6 +841,7 @@ version = "0.1.0"
 dependencies = [
  "formatkit-codec",
  "formatkit-core",
+ "formatkit-gltf",
  "formatkit-image",
  "formatkit-patch",
  "nds-banner",

@@ -914,15 +914,7 @@ pub fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
     mac.finalize().into_bytes().into()
 }
 
-/// Pluggable digest provider, in the shape `formatkit_core::DigestProvider` has from
-/// formatkit-core 0.2.2 (this workspace is pinned to `=0.2.0`, so the real trait is not
-/// yet available; adopting it is then a type-only change, not a rewrite).
-pub trait DigestProvider {
-    /// An unkeyed digest identified by `algorithm` over `data`.
-    fn digest(&self, algorithm: &str, data: &[u8]) -> Result<Vec<u8>>;
-    /// A keyed digest (such as an HMAC) identified by `algorithm` over `data` under `key`.
-    fn keyed_digest(&self, algorithm: &str, key: &[u8], data: &[u8]) -> Result<Vec<u8>>;
-}
+pub use formatkit_core::checksum::DigestProvider;
 
 /// [`DigestProvider`] for this crate's digest kinds (`"sha1"`, `"hmac_sha1"`), the
 /// pattern gbakit's `GbaDigestProvider` implements: a provider seam a future
@@ -936,14 +928,16 @@ impl DigestProvider for NdsDigestProvider {
     fn digest(&self, algorithm: &str, data: &[u8]) -> Result<Vec<u8>> {
         match algorithm {
             "sha1" => Ok(sha1(data).to_vec()),
-            other => Err(bad(format!("unsupported digest algorithm {other:?}"))),
+            other => Err(Error::Unsupported(format!("digest algorithm `{other}`"))),
         }
     }
 
     fn keyed_digest(&self, algorithm: &str, key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
         match algorithm {
             "hmac_sha1" => Ok(hmac_sha1(key, data).to_vec()),
-            other => Err(bad(format!("unsupported keyed digest algorithm {other:?}"))),
+            other => Err(Error::Unsupported(format!(
+                "keyed digest algorithm `{other}`"
+            ))),
         }
     }
 }

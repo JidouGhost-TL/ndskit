@@ -54,21 +54,19 @@ impl From<NitroError> for G2dError {
 pub type Result<T> = core::result::Result<T, G2dError>;
 
 pub(crate) fn u16_at(b: &[u8], o: usize) -> u16 {
-    u16::from_le_bytes([b[o], b[o + 1]])
+    formatkit_core::u16_at(b, o).expect("caller checked bounds")
 }
 
 pub(crate) fn u32_at(b: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+    formatkit_core::u32_at(b, o).expect("caller checked bounds")
 }
 
 pub(crate) fn need(what: &'static str, b: &[u8], n: usize) -> Result<()> {
-    if b.len() < n {
-        Err(G2dError::Truncated {
+    formatkit_core::bytes_at(b, 0, n)
+        .map(|_| ())
+        .map_err(|_| G2dError::Truncated {
             what,
             need: n,
             have: b.len(),
         })
-    } else {
-        Ok(())
-    }
 }

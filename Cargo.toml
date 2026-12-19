@@ -45,16 +45,15 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-formatkit-core = { version = "=0.2.0", default-features = false, features = ["shift-jis"] }
-formatkit-codec = { version = "=0.2.0", default-features = false, features = ["deflate"] }
-formatkit-pixel = { version = "=0.2.0", default-features = false }
-formatkit-archive = { version = "=0.2.0", default-features = false }
-formatkit-layout = { version = "=0.2.0", default-features = false }
-formatkit-gltf = { version = "=0.2.0", default-features = false, features = ["png", "libm"] }
-formatkit-image = { version = "=0.2.0", default-features = false, features = ["png", "gif", "deflate"] }
-formatkit-audio = { version = "=0.2.0", default-features = false, features = ["wav", "ima-adpcm", "smf"] }
-formatkit-corpus-test = "=0.2.0"
-formatkit-patch = { version = "=0.2.0", default-features = false }
+formatkit-core = { version = "=0.2.4", default-features = false, features = ["shift-jis"] }
+formatkit-codec = { version = "=0.2.4", default-features = false, features = ["deflate"] }
+formatkit-pixel = { version = "=0.2.4", default-features = false }
+formatkit-layout = { version = "=0.2.4", default-features = false }
+formatkit-gltf = { version = "=0.2.4", default-features = false, features = ["png", "libm"] }
+formatkit-image = { version = "=0.2.4", default-features = false, features = ["png", "gif", "deflate"] }
+formatkit-audio = { version = "=0.2.4", default-features = false, features = ["wav", "ima-adpcm", "smf"] }
+formatkit-corpus-test = "=0.2.4"
+formatkit-patch = { version = "=0.2.4", default-features = false }
 sha2 = "0.10"
 sha1 = "0.10"
 hmac = "0.12"
