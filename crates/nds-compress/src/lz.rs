@@ -83,6 +83,7 @@ fn hash3(d: &[u8], i: usize) -> usize {
 fn greedy(
     data: &[u8],
     rules: Rules,
+    literal_tail: bool,
     max_len: usize,
     out: &mut Vec<u8>,
     emit: impl Fn(&mut Vec<u8>, usize, usize),
@@ -111,7 +112,8 @@ fn greedy(
             }
             let limit = max_len.min(n - i);
             let (mut best_len, mut best_dist) = (0usize, 0usize);
-            if limit >= MIN_LEN {
+            // `literal_tail`: no search once only the minimum match length is left.
+            if limit >= MIN_LEN && !(literal_tail && n - i == MIN_LEN) {
                 // Candidates nearest first; scanned in preference order so the first
                 // one reaching `limit` ends the search.
                 chain.clear();
@@ -156,12 +158,36 @@ fn greedy(
 pub fn encode(data: &[u8], rules: Rules) -> formatkit_core::Result<Vec<u8>> {
     let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 8);
     write_tagged_header(&mut out, 0x10, data.len())?;
-    greedy(data, rules, MAX_LEN, &mut out, |out, d, l| {
-        let (l, d) = (l - MIN_LEN, d - 1);
-        out.push(((l << 4) | (d >> 8)) as u8);
-        out.push(d as u8);
-    });
+    greedy(data, rules, false, MAX_LEN, &mut out, emit_compact);
     Ok(out)
+}
+
+fn emit_compact(out: &mut Vec<u8>, d: usize, l: usize) {
+    let (l, d) = (l - MIN_LEN, d - 1);
+    out.push(((l << 4) | (d >> 8)) as u8);
+    out.push(d as u8);
+}
+
+/// [`encode`] for the encoders that stop searching when exactly three bytes of input
+/// are left and write them as literals, even where they repeat earlier bytes
+/// (corpus-derived, like the rules: such a stream is greedy everywhere else, and a
+/// match that starts earlier still runs to the last byte).
+pub fn encode_literal_tail(data: &[u8], rules: Rules) -> formatkit_core::Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 8);
+    write_tagged_header(&mut out, 0x10, data.len())?;
+    greedy(data, rules, true, MAX_LEN, &mut out, emit_compact);
+    Ok(out)
+}
+
+/// The rule sets seen with the literal tail of [`encode_literal_tail`].
+pub const LITERAL_TAIL_RULES: [Rules; 1] = [Rules {
+    min_distance: 2,
+    tie: Tie::Farthest,
+}];
+
+/// Log name of a literal-tail policy (`min2-far-tail3`).
+pub fn literal_tail_name(rules: Rules) -> String {
+    format!("{}-tail3", rules.name())
 }
 
 /// Encode `data` as an extended tagged `0x11` stream under `rules` (a 4-byte header up
@@ -173,24 +199,31 @@ pub fn encode_extended(data: &[u8], rules: Rules) -> formatkit_core::Result<Vec<
     } else {
         formatkit_codec::write_tagged_header_extended(&mut out, 0x11, data.len())?;
     }
-    greedy(data, rules, MAX_LEN_EXTENDED, &mut out, |out, d, l| {
-        let d = d - 1;
-        if l <= 16 {
-            out.push((((l - 1) << 4) | (d >> 8)) as u8);
-            out.push(d as u8);
-        } else if l <= 0x110 {
-            let l = l - 0x11;
-            out.push((l >> 4) as u8);
-            out.push((((l & 0xF) << 4) | (d >> 8)) as u8);
-            out.push(d as u8);
-        } else {
-            let l = l - 0x111;
-            out.push((0x10 | (l >> 12)) as u8);
-            out.push((l >> 4) as u8);
-            out.push((((l & 0xF) << 4) | (d >> 8)) as u8);
-            out.push(d as u8);
-        }
-    });
+    greedy(
+        data,
+        rules,
+        false,
+        MAX_LEN_EXTENDED,
+        &mut out,
+        |out, d, l| {
+            let d = d - 1;
+            if l <= 16 {
+                out.push((((l - 1) << 4) | (d >> 8)) as u8);
+                out.push(d as u8);
+            } else if l <= 0x110 {
+                let l = l - 0x11;
+                out.push((l >> 4) as u8);
+                out.push((((l & 0xF) << 4) | (d >> 8)) as u8);
+                out.push(d as u8);
+            } else {
+                let l = l - 0x111;
+                out.push((0x10 | (l >> 12)) as u8);
+                out.push((l >> 4) as u8);
+                out.push((((l & 0xF) << 4) | (d >> 8)) as u8);
+                out.push(d as u8);
+            }
+        },
+    );
     Ok(out)
 }
 
@@ -470,7 +503,8 @@ pub struct Framing {
 /// Reproduce a stored tagged LZ stream from its decoded bytes with the first encoder
 /// policy that gives it byte for byte: every greedy rule set ([`Rules::ALL`]), the
 /// stream's own minimum distance with either tie (encoders that never copy from
-/// closer), then (`0x10` only) the tree match finder ([`TreeRules::ALL`]). Later
+/// closer), then (`0x10` only) the literal-tail encoders ([`LITERAL_TAIL_RULES`]) and
+/// the tree match finder ([`TreeRules::ALL`]). Later
 /// policies run only when the earlier ones miss.
 pub fn reproduce(stored: &[u8], data: &[u8], framing: Framing) -> crate::reproduce::Outcome {
     let Framing {
@@ -511,6 +545,12 @@ pub fn reproduce(stored: &[u8], data: &[u8], framing: Framing) -> crate::reprodu
         }
     }
     if !extended {
+        for r in LITERAL_TAIL_RULES {
+            policies.push((
+                literal_tail_name(r),
+                Box::new(move || frame(encode_literal_tail(data, r))),
+            ));
+        }
         for t in TreeRules::ALL {
             policies.push((t.name(), Box::new(move || frame(encode_tree(data, t)))));
         }
@@ -606,9 +646,9 @@ fn scan_tokens(stream: &[u8]) -> Option<(Option<usize>, usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[allow(unused_imports)]
     use crate::prelude::*;
-    use super::*;
     use formatkit_codec::{
         decode_tagged_lz77, decode_tagged_lz77_extended, encode_tagged_lz77,
         encode_tagged_lz77_extended, encode_tagged_lz77_with_min_distance,
@@ -729,6 +769,48 @@ mod tests {
         assert_eq!(min_distance_used(&e), Some(2));
         let literals = 2 + (30 - 16);
         assert_eq!(e.len(), 4 + 3 + literals + 2 + 2);
+    }
+
+    #[test]
+    fn literal_tail_differs_only_on_a_repeat_of_the_last_three_bytes() {
+        let far2 = LITERAL_TAIL_RULES[0];
+        // Ends in a repeat of exactly three earlier bytes: the plain encoder copies
+        // them, the literal-tail encoder writes three literals.
+        let mut d: Vec<u8> = (0u8..40).collect();
+        d.extend(10u8..20);
+        d.extend_from_slice(&[0x99, 7, 8, 9]);
+        let plain = encode(&d, far2).unwrap();
+        let tail = encode_literal_tail(&d, far2).unwrap();
+        assert_ne!(plain, tail);
+        assert_eq!(tail.len(), plain.len() + 1);
+        assert_eq!(tail[tail.len() - 3..], [7, 8, 9]);
+        assert_eq!(decode_tagged_lz77(&tail, d.len()).unwrap().bytes, d);
+        // A longer match may still reach the last byte.
+        let mut e: Vec<u8> = (0u8..40).collect();
+        e.extend_from_slice(&[0x99, 6, 7, 8, 9]);
+        assert_eq!(
+            encode(&e, far2).unwrap(),
+            encode_literal_tail(&e, far2).unwrap()
+        );
+        for s in samples() {
+            let t = encode_literal_tail(&s, far2).unwrap();
+            assert_eq!(decode_tagged_lz77(&t, s.len()).unwrap().bytes, s);
+        }
+        // reproduce() names the policy.
+        match reproduce(
+            &tail,
+            &d,
+            Framing {
+                extended: false,
+                prefix: &[],
+                pad4: false,
+            },
+        ) {
+            crate::reproduce::Outcome::Exact { variant, .. } => {
+                assert_eq!(variant, "min2-far-tail3")
+            }
+            _ => panic!("literal-tail stream not reproduced"),
+        }
     }
 
     #[test]

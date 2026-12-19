@@ -15,7 +15,8 @@
 //!
 //! - `tagged-lz-reproduce`: one tagged `0x10` or `0x11` stream per sample, as a rebuild
 //!   re-encodes it: a hash of the decoded bytes and the encoder policy
-//!   (`lz::reproduce`: greedy rule sets, the stream's own minimum distance, the tree
+//!   (`lz::reproduce`: greedy rule sets, the stream's own minimum distance, the literal
+//!   tail, the tree
 //!   match finder) that gives the stored bytes back, or `no-policy-match`.
 //!
 //! Tagged LZ and Huffman digests also record which shipped-rule encoder (if any)
@@ -250,7 +251,9 @@ impl Digest for LzReproduce {
                 // The family, not the measured distance (`min4-near`, `tree-fill00`).
                 let family = if variant.starts_with("tree") {
                     variant.clone()
-                } else if lz::Rules::ALL.iter().any(|r| r.name() == variant) {
+                } else if lz::Rules::ALL.iter().any(|r| r.name() == variant)
+                    || variant.ends_with("-tail3")
+                {
                     format!("greedy-{variant}")
                 } else {
                     "greedy-own-minimum".to_owned()
