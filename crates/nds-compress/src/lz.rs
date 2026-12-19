@@ -527,6 +527,23 @@ pub fn reproduce(stored: &[u8], data: &[u8], framing: Framing) -> crate::reprodu
 /// encoder's true limit: a distance the encoder allows but never chose was never the
 /// match the rules prefer, so excluding it changes no choice.
 pub fn min_distance_used(stream: &[u8]) -> Option<usize> {
+    scan_tokens(stream)?.0
+}
+
+/// Whether the last copy of a tagged `0x10` or `0x11` stream runs past the declared
+/// decoded size (`false` for a stream that does not parse).
+///
+/// An encoder copies only bytes that exist, so its last token ends exactly at the
+/// declared size. A decoder that stops at the declared size still accepts bytes whose
+/// final "copy" is longer than what is left; such bytes are plain data that happens to
+/// begin like a stream header (a table of small integers, say), not a stream.
+pub fn last_copy_overruns(stream: &[u8]) -> bool {
+    scan_tokens(stream).is_some_and(|(_, out, n)| out > n)
+}
+
+/// Walk the tokens of a tagged `0x10` or `0x11` stream: the smallest copy distance, the
+/// bytes its tokens produce, and the declared decoded size.
+fn scan_tokens(stream: &[u8]) -> Option<(Option<usize>, usize, usize)> {
     let tag = *stream.first()?;
     if tag != 0x10 && tag != 0x11 {
         return None;
@@ -584,7 +601,7 @@ pub fn min_distance_used(stream: &[u8]) -> Option<usize> {
             min = Some(min.map_or(dist, |m: usize| m.min(dist)));
         }
     }
-    min
+    Some((min, out, n))
 }
 
 #[cfg(test)]
@@ -712,6 +729,26 @@ mod tests {
         assert_eq!(min_distance_used(&e), Some(2));
         let literals = 2 + (30 - 16);
         assert_eq!(e.len(), 4 + 3 + literals + 2 + 2);
+    }
+
+    #[test]
+    fn last_copy_overrun_marks_plain_data() {
+        // Encoder output never overruns, in either form.
+        for d in samples() {
+            for r in Rules::ALL {
+                assert!(!last_copy_overruns(&encode(&d, r).unwrap()));
+                assert!(!last_copy_overruns(&encode_extended(&d, r).unwrap()));
+            }
+        }
+        // Four little-endian words 0x11, 0x10, 0x13, 0: read as a stream this is the
+        // 8-byte header form declaring 16 bytes, three literals and a 17-byte copy.
+        let words: Vec<u8> = [0x11u32, 0x10, 0x13, 0]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        assert!(last_copy_overruns(&words));
+        assert!(!last_copy_overruns(&[0x10, 0, 0, 0]));
+        assert!(!last_copy_overruns(b"plain"));
     }
 
     #[test]

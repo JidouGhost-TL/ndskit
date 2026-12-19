@@ -243,7 +243,9 @@ pub(crate) fn decompress(data: &[u8], ext: &str) -> Option<(&'static str, Vec<u8
             return Some(("zlib", out));
         }
     }
-    if plausible_tagged(data) {
+    // A final copy that runs past the declared size is not what an encoder writes: the
+    // bytes are plain data that begins like a stream header.
+    if plausible_tagged(data) && !compress::lz::last_copy_overruns(data) {
         if let Some(out) = compress::probe(data, DEFAULT_MAX_OUTPUT) {
             return Some((method_name(data[0]), out.bytes));
         }
@@ -1229,5 +1231,20 @@ mod tests {
             let (name, out) = decompress(&w, "bin").unwrap();
             assert_eq!((name, out.as_slice()), (shape.name(), plain.as_slice()));
         }
+    }
+
+    #[test]
+    fn a_word_table_that_begins_like_a_stream_header_is_plain_data() {
+        // 0x11, 0x10, 0x13, 0 as words decode as an extended LZ77 stream only if the
+        // last copy may run past the declared size.
+        let words: Vec<u8> = [0x11u32, 0x10, 0x13, 0]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        assert!(decompress(&words, "bin").is_none());
+        // A real stream of the same method still expands.
+        let plain = b"abcabcabcabcabcabcabcabc".repeat(8);
+        let enc = compress::encode(0x11, &plain).unwrap();
+        assert_eq!(decompress(&enc, "bin"), Some(("lz11", plain)));
     }
 }
